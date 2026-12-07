@@ -17,8 +17,11 @@ export class ApiError extends Error {
 
 const JSON_HEADERS = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' };
 
-export function ok(data: unknown = {}, status = 200): Response {
-  return new Response(JSON.stringify({ ok: true, data: data ?? {} }), { status, headers: JSON_HEADERS });
+export function ok(data: unknown = {}, status = 200, extraHeaders?: Record<string, string>): Response {
+  return new Response(JSON.stringify({ ok: true, data: data ?? {} }), {
+    status,
+    headers: { ...JSON_HEADERS, ...(extraHeaders ?? {}) },
+  });
 }
 
 export function fail(code: string, message: string, status?: number): Response {

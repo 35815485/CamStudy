@@ -11,6 +11,7 @@
     "dev:api": "npm --workspace @camstudy/api run dev",
     "dev:web": "npm --workspace @camstudy/web run dev",
     "db:migrate:local": "npm --workspace @camstudy/api run db:migrate:local",
+    "db:seed:admin": "node scripts/seed-admin.mjs",
     "test": "npm --workspace @camstudy/api run test",
     "typecheck": "npm --workspace @camstudy/shared run typecheck && npm --workspace @camstudy/api run typecheck && npm --workspace @camstudy/web run typecheck"
   },
