@@ -9,3 +9,4 @@ coverage/
 .uploads/
 .vscode/
 *.local
+.tmp/
