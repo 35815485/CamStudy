@@ -107,4 +107,25 @@
 | H1 | 多版本共存 | 0580 同时存在 2025–2027 与 2028–2030 | 可按 `exam_year` 选择，互不覆盖 |
 | H2 | 版本隔离 | 旧版本题不得出现在新版本模考 | 组卷过滤生效 |
 
+---
+
+## P. 阶段 3 · AS 独立认证与 A Level 依赖
+
+> 全部已进 `scripts/acceptance.mjs`（P3-01 ~ P3-07），`node scripts/acceptance.mjs` 一次跑完。
+
+| # | 用例 | 操作 | 预期 |
+|---|---|---|---|
+| P3-01 | AS 出成绩单 | AS 模考提交后 `POST /attempts/:id/result` | `201`，`percentage` 按 `marks_gained / SUM(marks_max)`；`grading_scales` 未配分数线时 `grade=null`、`band_configured=false` |
+| P3-02 | 成绩单幂等 | 对同一 attempt 再次 `POST /attempts/:id/result` | `201`，返回同一 `result.id`，不覆盖快照 |
+| P3-03 | A Level 缺 AS 成绩 | 学生 `POST /attempts`（A_LEVEL，同科目无 AS 结果） | `400 AS_RESULT_REQUIRED` |
+| P3-04 | carry_forward 放行 | 先 `POST /me/carry-forward`，再带 `carry_forward_id` 作答 | `201`，`attempt.as_dependency.source=carry_forward` |
+| P3-05 | carry_forward 过期 | 登记 `expires_at` 已过期的记录后作答 | `400 CARRY_FORWARD_INVALID` |
+| P3-06 | 已有 AS 成绩放行 | 同科目先签发 AS 成绩单，再开始 A_LEVEL | `201`，`as_dependency.source=as_result` |
+| P3-07 | 成绩单列表 | `GET /me/results?qualification=AS` | 返回本人成绩单列表 |
+| P3-08 | 非 AS 不出单 | 对 A_LEVEL/A2 作答调用 `POST /attempts/:id/result` | `400 VALIDATION_FAIL`（提示只有 AS 可出独立成绩单） |
+| P3-09 | A2 独立仍被拒 | `POST /exams {code:9709, qualification:"A2"}` | `400 VALIDATION_FAIL`（沿用 A9） |
+| P3-10 | 未提交不出单 | 对未提交的 AS 作答签发 | `409 CONFLICT` |
+
+> 当前自动化截止 P3-07；P3-08 ~ P3-10 为人工核对项（同样已在本次实现中验证）。
+
 > （注：部分内容由豆包 AI 生成）

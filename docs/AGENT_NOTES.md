@@ -14,8 +14,10 @@
 2. **A2 不能独立**
    - 创建"独立 A2 考试/证书"一律拒绝（`VALIDATION_FAIL`）。
    - A Level = AS + A2；**AS 是独立资格**，可单独出 a–e 成绩。
+   - AS 成绩单 = `qualification_results` 快照（一次签发不随判分变化）；`grading_scales` 未配 `min_percent` 时只出百分比、`grade=null`，不得臆造分数线。
+   - A Level 依赖校验在**学生开始作答**（`POST /attempts`）做：显式 `carry_forward_id` → 同科目未过期 carry_forward → 已签发 AS 成绩单，否则 `400 AS_RESULT_REQUIRED`。`exams` 是公共卷、不绑学生，因此不能在建卷时校验。
 3. **等级换算分开**：IGCSE `A*–G`、AS `a–e`、A Level `A*–E`，不得共用同一函数。
-4. **代码不能靠前缀猜资格**：`4024` 是 O Level、`9709` 是 AS/A Level；一律以 `subject_codes.qual_type` 为准。新增科目只插数据，不改表结构。
+4. **代码不能靠前缀猜资格**：`4024` 是 O Level、`9709` 是 AS/A Level；一律以 `subjects.qualification_set_json` 为准（`subject_codes` 只有 `site_section / canonical_url` 等索引字段，没有 `qual_type`）。新增科目只插数据，不改表结构。
 5. **卷组规则全部配置化**（`paper_combos` JSON），禁止硬编码 `P1+P2`；同时支持**卷内选题规则**（0460 三选一、0495 必答+选答、9696 Section A 必答 + B 选一）。
 6. **两种判分模式都要支持**：`mark_points`（得分点）与 `rubric`（band 量表，用于 0511 口语、0460 coursework、essay）。
 
@@ -129,7 +131,8 @@
 4. HTTP 入口保持轻薄：Worker 的 `fetch(request, env, ctx)` 只做三件事：读取环境绑定、实例化存储 / AI 等依赖实例、转交通用路由；业务规则不能写在 Worker 入口内。
 5. 后台任务：Cron、`ctx.waitUntil` 仅作为触发器，任务业务本身抽成独立纯函数，未来可由 node cron / Bull 等调度器执行。
 6. 环境变量：业务配置由统一配置模块注入，不要散落在业务函数内部。
-7. 存量阶段 1 代码：优先保证验收通过，不改动已经通过的验收用例；在后续新增功能、修复 bug 的重构时机，顺带将直接访问 `env.D1` / `env.R2` 的代码收拢到 Repository 层。
-8. 本架构目标为长期规范，不作为当前阶段验收阻塞项。
+7. 存量阶段 1/2 代码：**已于 2026-12-07 完成收拢**（等价重构、接口零变更）：业务层不再直接使用 `env.DB` / `env.BUCKET` / `env.AI` / Cron；SQL 只允许出现在 `adapters/d1/*`。
+8. 落地结构（新代码必须沿用）：`ports/`（config / blob / llm / tasks / repositories）定义业务接口；`adapters/`（d1、r2、llmClient、taskScheduler）提供平台实现；`container.ts` 的 `createPorts(env)` 是唯一装配点；`tasks/` 放与平台无关的后台任务。新增聚合时先加端口方法，再写 D1 适配器，禁止在路由/服务里拼 SQL。
+9. LLM 能力统一走 `LlmClient`（`streamTutor` / `completeScore` / provider 管理 / `probeProviders`），provider 配置、Key 加解密、冷却与调用日志都在适配器内。
 
 > （注：部分内容由豆包 AI 生成）
