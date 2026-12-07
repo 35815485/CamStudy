@@ -32,6 +32,14 @@ PBKDF2_ITERATIONS = "100000"
 SESSION_TTL_HOURS = "168"
 LLM_COOLDOWN_MINUTES = "30"
 PAPER_FETCH_MIN_INTERVAL_SEC = "30"
+# Cloudflare Workers AI 作为降级链里的第三方 provider（需同时配置 [ai] binding 并打开开关）
+LLM_CF_ENABLED = "false"
+LLM_CF_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+LLM_CF_PRIORITY = "900"
+
+# 生产启用 Workers AI 时取消下面两行注释，并把 LLM_CF_ENABLED 改为 "true"
+# [ai]
+# binding = "AI"
 
 [triggers]
 crons = ["*/15 * * * *"]

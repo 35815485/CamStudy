@@ -50,6 +50,7 @@ aiRoutes.post('/ai/tutor', async (c) => {
     purpose: 'tutor',
     providers,
     allow3p: c.env.LLM_ALLOW_3P_FALLBACK === 'true',
+    aiBinding: c.env.AI,
     messages,
     stream: true,
   });
@@ -90,6 +91,7 @@ aiRoutes.post('/ai/draft-score', async (c) => {
     purpose: 'score',
     providers,
     allow3p: c.env.LLM_ALLOW_3P_FALLBACK === 'true',
+    aiBinding: c.env.AI,
     messages,
     stream: false,
   });

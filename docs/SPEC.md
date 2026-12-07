@@ -155,6 +155,7 @@
 - 全部自备组失效后，才进入降级链（Cloudflare Workers AI → 用户配置的免费档），受 `LLM_ALLOW_3P_FALLBACK` 总开关控制
 - **按能力限用途**：辅导对话与主观题评分只允许 `capability=strong`；仅剩弱模型时**禁用评分并提示"AI 评分暂不可用"**，禁止弱模型硬评
 - 全部失效 → **优雅关闭 AI**，判分/错题/FSRS/词汇必须照常可用
+- Cloudflare Workers AI 以 `cf_worker_ai` 虚拟 provider 进入降级链：`LLM_CF_ENABLED=true` 且配置 `[ai]` binding 时生效，**排在全部自备组之后、普通第三方之前**；不落库、不需要 API Key，仍受 `LLM_ALLOW_3P_FALLBACK` 总开关约束
 - 每次调用写 `llm_call_logs`；Cron 每 15 分钟健康检查写 `llm_health_logs`
 
 ### 1.8 检索（RAG 三模式）

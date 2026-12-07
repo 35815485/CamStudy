@@ -50,6 +50,8 @@ export interface CallLlmOptions {
   fetchImpl?: typeof fetch;
   now?: Date;
   requireCapability?: LlmCapability;
+  /** Cloudflare Workers AI binding；cf_worker_ai 类型 provider 走它而不是 fetch */
+  aiBinding?: { run(model: string, input: Record<string, unknown>): Promise<unknown> };
 }
 
 export interface CallLlmSuccess {
@@ -114,6 +116,19 @@ function endpointOf(provider: LlmProviderConfig): string {
   return base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
 }
 
+function normalizeCfAiText(result: unknown): string | null {
+  if (typeof result === 'string') return result;
+  if (result && typeof result === 'object') {
+    const record = result as Record<string, unknown>;
+    if (typeof record.response === 'string') return record.response;
+    if (Array.isArray(record.choices)) {
+      const first = record.choices[0] as { message?: { content?: string } } | undefined;
+      if (first?.message?.content) return first.message.content;
+    }
+  }
+  return null;
+}
+
 export async function callLlm(options: CallLlmOptions): Promise<CallLlmSuccess | CallLlmFailure> {
   const now = options.now ?? new Date();
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -148,6 +163,51 @@ export async function callLlm(options: CallLlmOptions): Promise<CallLlmSuccess |
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), provider.timeout_ms || 15_000);
     try {
+      // Cloudflare Workers AI：binding 直达，不拼 base_url / 不发送 API Key
+      if (provider.type === 'cf_worker_ai') {
+        if (!options.aiBinding) {
+          logs.push({
+            provider_id: provider.id,
+            provider_name: provider.name,
+            status: 'failed',
+            error_code: 'BINDING_UNAVAILABLE',
+            latency_ms: Date.now() - startedAt,
+          });
+          continue;
+        }
+        const result = await options.aiBinding.run(provider.model_name, {
+          messages: options.messages,
+          temperature: options.temperature ?? 0.3,
+          max_tokens: options.maxTokens ?? 1024,
+        });
+        const text = normalizeCfAiText(result);
+        if (!text) {
+          logs.push({
+            provider_id: provider.id,
+            provider_name: provider.name,
+            status: 'failed',
+            error_code: 'EMPTY_RESPONSE',
+            latency_ms: Date.now() - startedAt,
+          });
+          continue;
+        }
+        logs.push({
+          provider_id: provider.id,
+          provider_name: provider.name,
+          status: 'ok',
+          latency_ms: Date.now() - startedAt,
+        });
+        return {
+          ok: true,
+          provider,
+          response: new Response(JSON.stringify({ choices: [{ message: { content: text } }] }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+          logs,
+        };
+      }
+
       const response = await fetchImpl(endpointOf(provider), {
         method: 'POST',
         headers: {

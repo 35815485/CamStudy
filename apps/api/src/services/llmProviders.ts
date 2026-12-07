@@ -59,6 +59,25 @@ export async function loadProviderConfigs(env: Env): Promise<LlmProviderConfig[]
         .run();
     }
   }
+
+  // Cloudflare Workers AI：有 binding 且开关打开时，作为降级链里的第三方 provider（不落库、不需要 Key）
+  if (env.LLM_CF_ENABLED === 'true' && env.AI && !configs.some((config) => config.id === 'cf_worker_ai')) {
+    configs.push({
+      id: 'cf_worker_ai',
+      name: 'Cloudflare Workers AI',
+      type: 'cf_worker_ai',
+      base_url: '',
+      model_name: env.LLM_CF_MODEL ?? '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+      api_key: '',
+      priority: Number(env.LLM_CF_PRIORITY ?? '900'),
+      enabled: true,
+      timeout_ms: 30_000,
+      allowed_use: ['tutor', 'score'],
+      capability: 'strong',
+      fail_count: 0,
+      cooldown_until: null,
+    });
+  }
   return configs;
 }
 

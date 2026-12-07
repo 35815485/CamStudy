@@ -122,4 +122,44 @@ describe('LLM 调度顺序与降级', () => {
     });
     expect(eligible).toHaveLength(0);
   });
+
+  it('cf_worker_ai 走 AI binding 而不是 fetch', async () => {
+    const fetchImpl = vi.fn();
+    const aiBinding = {
+      run: vi.fn().mockResolvedValue({ response: '绑定返回的答案' }),
+    };
+    const result = await callLlm({
+      purpose: 'tutor',
+      providers: [provider({ id: 'cf_worker_ai', type: 'cf_worker_ai', base_url: '', api_key: '', priority: 900 })],
+      allow3p: true,
+      messages,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      aiBinding,
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.provider.id).toBe('cf_worker_ai');
+      const payload = (await result.response.json()) as { choices: Array<{ message: { content: string } }> };
+      expect(payload.choices[0].message.content).toBe('绑定返回的答案');
+    }
+    expect(aiBinding.run).toHaveBeenCalledWith('model', expect.objectContaining({ messages }));
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('cf_worker_ai 缺少 binding 时记为失败，不影响自备优先顺序', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(jsonResponse({}, 500));
+    const result = await callLlm({
+      purpose: 'tutor',
+      providers: [
+        provider({ id: 'cf_worker_ai', type: 'cf_worker_ai', base_url: '', api_key: '', priority: 1 }),
+        provider({ id: 'own', priority: 2 }),
+      ],
+      allow3p: true,
+      messages,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+    });
+    expect(result.ok).toBe(false);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(result.logs.some((log) => log.error_code === 'BINDING_UNAVAILABLE')).toBe(true);
+  });
 });

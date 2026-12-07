@@ -14,6 +14,12 @@ export interface Env {
 
   SESSION_SECRET: string;
   LLM_KEY_SECRET: string;
+
+  /** Cloudflare Workers AI binding（可选；未配置时退化为普通第三方 provider 列表） */
+  AI?: { run(model: string, input: Record<string, unknown>): Promise<unknown> };
+  LLM_CF_ENABLED?: string;
+  LLM_CF_MODEL?: string;
+  LLM_CF_PRIORITY?: string;
 }
 
 export type AppEnv = { Bindings: Env };
