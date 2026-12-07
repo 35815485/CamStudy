@@ -89,7 +89,7 @@
 
 1. 先做阶段 1（P1-01～P1-12），自测过再进下一阶段，不要一次堆全功能。
 2. 一个功能一个 PR/commit，附验收命令；提交前按 `ACCEPTANCE.md` 自测。
-3. 接口统一 `/api/v1`；成功 `{ok:true,data}`，失败 `{ok:false,code,msg}`。
+3. 接口统一 `/api/v1`（健康检查 `/api/health`、`/api/v1/health` 并存）；成功 `{ok:true,data}`，失败 `{ok:false,error:{code,message}}`（不再使用扁平 `code/msg`）。
 4. 权限三分：admin / tutor / student；抓取、模型配置、建档仅 admin。
 5. 删除走高危软删/归档，保留追溯；资格校验、卷组校验、LLM 熔断处写业务注释。
 6. 不新建重复表；扩字段用迁移，不手改线上结构。

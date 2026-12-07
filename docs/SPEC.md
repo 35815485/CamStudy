@@ -306,7 +306,9 @@ carry_forward(id, student_id, subject_id, as_series, papers_json, marks, expires
 
 ---
 
-## 3. API 契约（Hono，统一前缀 `/api`）
+## 3. API 契约（Hono，业务接口统一前缀 `/api/v1`）
+
+> 健康检查例外：`/api/health` 与 `/api/v1/health` 同时存在（均返回 200），其余业务接口一律 `/api/v1/*`。
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -336,6 +338,32 @@ carry_forward(id, student_id, subject_id, as_series, papers_json, marks, expires
 
 统一响应：`{ ok: true, data }` / `{ ok: false, error: { code, message } }`。
 鉴权：Cookie `sid`（HttpOnly, SameSite=Lax）；`role` 从 session 查表，不信任前端。
+
+### 3.1 阶段 1 补充接口（上表未列但验收必需，2026-12 与需求方确认后追加）
+
+| 方法 | 路径 | 说明 | 对应验收 |
+|---|---|---|---|
+| GET | `/auth/me` | 当前会话用户与角色（前端判角色必需） | P1-03 |
+| POST | `/import/file` | PDF 原文上传 R2（仅存 key，解析在浏览器），返回 `job_id` | P1-11 / G2 |
+| GET/PATCH | `/admin/import-drafts` `/admin/import-drafts/:id` | 草稿列表与审核（approve/reject），审核前学生端不可见 | P1-11 |
+| PATCH | `/admin/questions/:id/status` | 题目审核（pending→approved/rejected） | P1-06 / P1-11 |
+| PATCH | `/admin/vocab/:id/status` | 词条校对（pending→approved/rejected） | P1-10 |
+| POST | `/admin/vocab/extract` | 从 LO/题干抽取术语，产出 `vocabulary(pending)` | P1-10 |
+| POST | `/admin/vocab/bookmark` 或 `/vocab/:id/bookmark` | 加入生词本（Tooltip 按钮） | E7 |
+| GET | `/vocab/:id/audio` | Worker 代理 R2 音频流，`Cache-Control: immutable`，不暴露桶直链 | 1.9 / E1–E3 |
+| PATCH | `/attempt-answers/:id/score` | 结构化题人工/复核判分（阶段 1 无 AI 判分时用） | B4 |
+| POST | `/ai/draft-score` | 主观题建议分；弱模型时返回 `AI_SCORE_UNAVAILABLE` | C6 |
+
+### 3.2 阶段 1 对第 2 章表结构的补充字段（需阶段 3 兼容，先建好）
+
+| 表 | 补充字段 | 原因 |
+|---|---|---|
+| `paper_combos` | `weights_json TEXT NULL` | 9709/9702 等同一科目 AS 与 AL 各卷权重不同，单列 `weight` 装不下 |
+| `exams` | `tier TEXT NULL` | 0580 Core/Extended 建卷需记录分层 |
+| `vocabulary` | `audio_status TEXT NOT NULL DEFAULT 'none'` | 1.9 要求 `none/generating/ready/failed` |
+
+卷内选题规则的建卷请求约定：当某卷存在 `paper_sections` 时，`POST /exams` 必须按 `sections: [{paper_type, section_key, question_ids[]}]` 提交覆盖情况；缺 section 或数量不符一律 400 `VALIDATION_FAIL`，不允许静默成功。
+
 
 ---
 
@@ -392,7 +420,7 @@ LO 热力图、薄弱链（回溯 AS 缺口）、模考趋势、按资格独立�
 
 | ID | 任务 | 验收标准 |
 |---|---|---|
-| P1-01 | 仓库骨架：`apps/web`、`apps/api`、`packages/shared`、`migrations`、`wrangler.toml` | `wrangler dev` 可起；`/api/health` 返回 200 |
+| P1-01 | 仓库骨架：`apps/web`、`apps/api`、`packages/shared`、`migrations`、`wrangler.toml` | `wrangler dev` 可起；`/api/health` 与 `/api/v1/health` 均返回 200 |
 | P1-02 | D1 迁移（第 2 章全部表） | `wrangler d1 migrations apply` 成功；重复执行幂等 |
 | P1-03 | 认证与角色 | 注册/登录/登出；学生访问 `/admin/*` 返回 403 |
 | P1-04 | 代码索引 | 8 个代码全部命中且资格正确：0580/0625/0610/0620/0606/0460/0495/0511 → IGCSE；`4024` → O Level；`9709` → AS/A Level |
