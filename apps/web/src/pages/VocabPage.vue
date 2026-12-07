@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue';
 import { api } from '../api';
 import { langMode, showEn, showZh } from '../lib/i18n';
+import { downloadCsv } from '../lib/csv';
 import PlayButton from '../components/PlayButton.vue';
 
 interface VocabTerm {
@@ -57,6 +58,20 @@ async function bookmark(term: VocabTerm): Promise<void> {
   }
 }
 
+function exportCsv(): void {
+  downloadCsv(`vocabulary-${new Date().toISOString().slice(0, 10)}.csv`, [
+    ['term_en', 'term_zh', 'ipa', 'definition_en', 'definition_zh', 'subject_code'],
+    ...terms.value.map((term) => [
+      term.term_en,
+      term.term_zh,
+      term.ipa,
+      term.definition_en,
+      term.definition_zh,
+      term.subject_code,
+    ]),
+  ]);
+}
+
 onMounted(() => {
   void loadSubjects();
   void load();
@@ -84,6 +99,7 @@ onMounted(() => {
         <label>
           &nbsp;
           <button class="btn" type="button" :disabled="loading" @click="load">{{ loading ? '加载中…' : '查询' }}</button>
+          <button class="btn ghost" type="button" :disabled="terms.length === 0" @click="exportCsv">导出 CSV</button>
         </label>
       </div>
       <p v-if="error" class="badge bad">{{ error }}</p>

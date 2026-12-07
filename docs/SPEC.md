@@ -385,6 +385,36 @@ carry_forward(id, student_id, subject_id, as_series, papers_json, marks, expires
 - 同一管理员两次抓取间隔小于 `PAPER_FETCH_MIN_INTERVAL_SEC` 返回 429 `RATE_LIMITED`；批量 URL 因入参只接受单条字符串而直接 400。
 - 阶段 2 新增表：`subject_build_jobs`、`question_learning_outcomes`、`ai_score_drafts`（迁移 `0005_phase2.sql`）；`attempts` 增 `deadline_at` / `is_overtime`；`paper_fetch_jobs` 增 `content_type` / `size_bytes` / `file_name`。
 
+### 3.4 阶段 2 补充：Excel 导入固定列模板（2026-12 确认）
+
+> 解析在浏览器（SheetJS）完成，逐行调用 `POST /questions` 走同一套 Zod + 业务校验；任一行失败只记录日志，不中断其它行。
+> 多选题/多值列用 `|` 分隔；得分点列用 `|` 分隔条目、条目内用 `::分数` 指定分值（省略按 1 分）。
+
+| 列名 | 必填 | 说明 |
+|---|---|---|
+| 题号 | 否 | 写入 `source_ref`；命中 LO 编号时自动建立 `question_learning_outcomes` 关联 |
+| 科目代码 | 是 | 必须是已存在科目（如 `9709`） |
+| 资格 | 否 | 缺省取科目首个资格；A2 仍受"不允许独立 A2"约束 |
+| tier | 否 | 仅 IGCSE 分层科目填写 Core/Extended；AS/A2/A_LEVEL 必须留空 |
+| 试卷 | 是 | 卷号，如 `P1` |
+| 题型 | 是 | 如 `single_choice` / `multiple_choice` / `structured` |
+| 题干EN | 是 | 英文题干 |
+| 题干ZH | 是 | 中文题干（禁止前端机翻兜底） |
+| 选项EN | 否 | `A. ...|B. ...` |
+| 选项ZH | 否 | 与 EN 一一对应 |
+| 正确答案 | 否 | 客观题必填 |
+| 满分 | 是 | 正整数 |
+| 评分方式 | 否 | `mark_points`（默认）/ `rubric` |
+| rubric_key | 否 | `grading_mode=rubric` 时填写（如 `0511_speaking`） |
+| 得分点EN | 条件 | `mark_points` 必填，格式 `point::2|point2` |
+| 得分点ZH | 否 | 与 EN 条目顺序对应 |
+| 解析EN | 否 | 英文解析 |
+| 解析ZH | 否 | 中文解析 |
+| 考官提示EN | 否 | 写入 `examiner_note_en`（教师版 PDF 展示） |
+| 考官提示ZH | 否 | 写入 `examiner_note_zh` |
+
+
+
 
 
 

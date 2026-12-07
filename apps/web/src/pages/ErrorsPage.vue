@@ -2,6 +2,7 @@
 import { onMounted, ref } from 'vue';
 import { api } from '../api';
 import { langMode, showEn, showZh } from '../lib/i18n';
+import { downloadCsv } from '../lib/csv';
 
 interface ErrorRecord {
   id: string;
@@ -48,6 +49,21 @@ async function markMastered(record: ErrorRecord): Promise<void> {
   }
 }
 
+function exportCsv(): void {
+  downloadCsv(`wrong-answers-${new Date().toISOString().slice(0, 10)}.csv`, [
+    ['question_id', 'stem_en', 'stem_zh', 'lo_codes', 'error_tags', 'due_at', 'is_mastered'],
+    ...records.value.map((record) => [
+      record.question_id,
+      record.question?.stem_en ?? '',
+      record.question?.stem_zh ?? '',
+      record.lo_codes.join('|'),
+      record.error_tags.join('|'),
+      record.due_at,
+      record.is_mastered ? '1' : '0',
+    ]),
+  ]);
+}
+
 onMounted(() => {
   void load();
 });
@@ -63,6 +79,7 @@ onMounted(() => {
         <button class="btn" :class="{ primary: filter === 'unmastered' }" type="button" @click="filter = 'unmastered'; load()">未掌握</button>
         <button class="btn" :class="{ primary: filter === 'today' }" type="button" @click="filter = 'today'; load()">今日到期</button>
         <button class="btn" :class="{ primary: filter === 'all' }" type="button" @click="filter = 'all'; load()">全部</button>
+        <button class="btn ghost" type="button" :disabled="records.length === 0" @click="exportCsv">导出 CSV</button>
         <span v-if="loading" class="muted small">加载中…</span>
       </div>
       <p v-if="error" class="badge bad">{{ error }}</p>
