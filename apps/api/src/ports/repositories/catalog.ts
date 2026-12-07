@@ -307,6 +307,8 @@ export interface QuestionRepository {
   updateFields(id: string, fields: Record<string, unknown>): Promise<void>;
   updateStatus(id: string, status: string): Promise<void>;
   syncLearningOutcomeLink(questionId: string, sourceRef: string | null): Promise<void>;
+  /** E 项批量导入专用：只 INSERT，不 DELETE 已有关联（支持多 LO 累加） */
+  addLearningOutcomeLink(questionId: string, sourceRef: string): Promise<void>;
 }
 
 export interface ExamRepository {

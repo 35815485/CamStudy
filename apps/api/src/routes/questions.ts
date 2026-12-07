@@ -1,5 +1,10 @@
 import { Hono } from 'hono';
-import { questionCreateSchema, questionStatusSchema, questionUpdateSchema } from '@camstudy/shared';
+import {
+  questionBatchImportSchema,
+  questionCreateSchema,
+  questionStatusSchema,
+  questionUpdateSchema,
+} from '@camstudy/shared';
 import type { AppEnv } from '../env';
 import type { QuestionInsertRecord } from '../ports';
 import { ApiError, ok, parseJson } from '../lib/http';
@@ -157,4 +162,93 @@ questionRoutes.patch('/admin/questions/:id/status', async (c) => {
   if (!row) throw new ApiError('NOT_FOUND', '题目不存在');
   await ports.repositories.questions.updateStatus(row.id, input.status);
   return ok({ id: row.id, status: input.status, reviewed_by: user.id, review_note: input.review_note ?? null });
+});
+
+/** P3-05 E：批量导入（浏览器解析 xlsx/csv → POST 本端点）逐行转 question 草稿 */
+questionRoutes.post('/admin/questions/batch', async (c) => {
+  const ports = c.get('ports');
+  const user = await requireRole(c, ['admin', 'tutor']);
+  const input = await parseJson(c.req.raw, questionBatchImportSchema);
+
+  const created = [];
+  const errors = [];
+  let index = 0;
+  for (const row of input.rows) {
+    index += 1;
+    const base = {
+      subject_id: input.subject_id,
+      qualification: input.qualification,
+      paper_type: input.paper_type,
+      question_type: row.question_type,
+      marks_max: row.marks_max,
+      grading_mode: row.grading_mode,
+    };
+    try {
+      await validateQuestionPayload(ports.repositories.subjects, {
+        ...base,
+        tier: input.tier ?? null,
+        options_en_json: row.options_en_json,
+        mark_scheme_en_json: row.mark_scheme_en_json,
+        mark_scheme_zh_json: row.mark_scheme_zh_json,
+        rubric_key: undefined,
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '校验失败';
+      errors.push({ row: index, stem: row.stem_en.slice(0, 60), reason: message });
+      continue;
+    }
+
+    const id = `q_${randomHex(8)}`;
+    await ports.repositories.questions.insert({
+      id,
+      subject_id: input.subject_id,
+      qualification: input.qualification,
+      tier: input.tier ?? null,
+      syllabus_version_id: null,
+      paper_type: input.paper_type,
+      question_type: row.question_type,
+      difficulty: null,
+      source_type: 'imported',
+      source_ref: row.lo_source_refs?.[0] ?? null,
+      source_url: null,
+      stem_en: row.stem_en,
+      stem_zh: row.stem_zh ?? '',
+      options_en_json: row.options_en_json?.length ? JSON.stringify(row.options_en_json) : null,
+      options_zh_json: row.options_zh_json?.length ? JSON.stringify(row.options_zh_json) : null,
+      correct_answer: row.correct_answer || null,
+      marks_max: row.marks_max,
+      mark_scheme_en_json: row.mark_scheme_en_json?.length ? JSON.stringify(row.mark_scheme_en_json) : null,
+      mark_scheme_zh_json: row.mark_scheme_zh_json?.length ? JSON.stringify(row.mark_scheme_zh_json) : null,
+      grading_mode: row.grading_mode,
+      rubric_key: null,
+      explanation_en: null,
+      explanation_zh: null,
+      examiner_note_en: null,
+      examiner_note_zh: null,
+      vocab_ids_json: null,
+      status: 'pending',
+      created_by: user.id,
+    });
+
+    // 多个 LO source_ref：逐个 INSERT 关联行（不能循环调 syncLearningOutcomeLink，
+    // 因为它每次调用都会 DELETE 旧的关联行）
+    for (const ref of row.lo_source_refs ?? []) {
+      if (!ref) continue;
+      await ports.repositories.questions.addLearningOutcomeLink(id, ref);
+    }
+
+    const questionRow = await getQuestionRow(ports.repositories.questions, id);
+    created.push(mapQuestion(questionRow!, { includeAnswer: true }));
+  }
+
+  return ok(
+    {
+      created,
+      errors,
+      total: input.rows.length,
+      succeeded: created.length,
+      failed: errors.length,
+    },
+    201,
+  );
 });

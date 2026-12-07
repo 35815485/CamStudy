@@ -1,14 +1,15 @@
 import { Hono } from 'hono';
-import { aiDraftReviewSchema, draftScoreSchema, tutorSchema } from '@camstudy/shared';
+import { aiDraftReviewSchema, draftScoreSchema, tutorSchema, variantRequestSchema } from '@camstudy/shared';
 import type { AppEnv } from '../env';
 import type { AppPorts } from '../ports';
 import { ApiError, fail, ok, parseJson } from '../lib/http';
 import { requireRole, requireUser } from '../lib/auth';
 import { randomHex } from '../lib/crypto';
 import { buildScoreMessages, buildTutorMessages, extractJson, type TutorContext } from '../services/prompts';
+import { buildVariantMessages, validateVariantQuestion } from '../services/variant';
 import { retrieve, type RagMode } from '../services/rag';
 import { parseMarkPoints } from '../services/grading';
-import { getQuestionRow } from '../services/questions';
+import { getQuestionRow, mapQuestion, syncQuestionLoLink } from '../services/questions';
 import { recordWrongAnswer } from '../services/wrongAnswers';
 
 export const aiRoutes = new Hono<AppEnv>();
@@ -214,4 +215,90 @@ aiRoutes.patch('/admin/ai-score-drafts/:id', async (c) => {
     attempt_score: totals?.score ?? 0,
     pending_review: totals?.pending ?? 0,
   });
+});
+
+/** P3-05 D：AI 变式题生成（管理员/教师），LLM 产出 → machine+pending 草稿入 question_bank */
+aiRoutes.post('/ai/variant', async (c) => {
+  const ports = c.get('ports');
+  const user = await requireRole(c, ['admin', 'tutor']);
+  const input = await parseJson(c.req.raw, variantRequestSchema);
+
+  const question = await getQuestionRow(ports.repositories.questions, input.question_id);
+  if (!question) throw new ApiError('NOT_FOUND', '题目不存在');
+  if (question.status !== 'approved') {
+    throw new ApiError('VALIDATION_FAIL', '只有已审核的题目才能生成变式题');
+  }
+
+  const markSchemeEn = parseMarkPoints(question.mark_scheme_en_json);
+  const messages = buildVariantMessages({
+    stemEn: question.stem_en,
+    stemZh: question.stem_zh,
+    questionType: question.question_type,
+    marksMax: question.marks_max,
+    markSchemeEn: markSchemeEn.map((point) => ({ point_en: point.point_en ?? '', marks: point.marks ?? 0 })),
+    count: input.count,
+  });
+
+  const result = await ports.llm.completeScore({ purpose: 'variant', messages, stream: false });
+  if (!result.ok) return fail(result.code, result.message, 503);
+
+  const parsed = extractJson(result.content);
+  const list = Array.isArray(parsed) ? parsed : parsed?.questions;
+  if (!Array.isArray(list) || list.length === 0) {
+    throw new ApiError('VALIDATION_FAIL', `AI 返回不是合法的变式题数组`);
+  }
+
+  const drafts = [];
+  for (const raw of list.slice(0, input.count)) {
+    const variant = validateVariantQuestion(raw);
+    if (!variant) continue;
+
+    const id = `q_${randomHex(8)}`;
+    await ports.repositories.questions.insert({
+      id,
+      subject_id: question.subject_id,
+      qualification: question.qualification,
+      tier: question.tier,
+      syllabus_version_id: question.syllabus_version_id,
+      paper_type: question.paper_type,
+      question_type: variant.question_type,
+      difficulty: question.difficulty,
+      source_type: 'machine',
+      source_ref: question.source_ref,
+      source_url: null,
+      stem_en: variant.stem_en,
+      stem_zh: variant.stem_zh,
+      options_en_json: variant.options_en_json.length ? JSON.stringify(variant.options_en_json) : null,
+      options_zh_json: variant.options_zh_json.length ? JSON.stringify(variant.options_zh_json) : null,
+      correct_answer: variant.correct_answer || null,
+      marks_max: variant.marks_max,
+      mark_scheme_en_json: variant.mark_scheme_en_json.length
+        ? JSON.stringify(variant.mark_scheme_en_json)
+        : null,
+      mark_scheme_zh_json: variant.mark_scheme_zh_json.length
+        ? JSON.stringify(variant.mark_scheme_zh_json)
+        : null,
+      grading_mode: question.grading_mode,
+      rubric_key: question.rubric_key,
+      explanation_en: `AI 变式题（基于 ${question.id} 生成，provider=${result.providerId}）`,
+      explanation_zh: null,
+      examiner_note_en: null,
+      examiner_note_zh: null,
+      vocab_ids_json: null,
+      status: 'pending',
+      created_by: user.id,
+    });
+
+    // 变式题沿用原题的 LO 关联（source_ref 相同）
+    await syncQuestionLoLink(ports.repositories.questions, id, question.source_ref);
+
+    const row = await getQuestionRow(ports.repositories.questions, id);
+    drafts.push(mapQuestion(row!, { includeAnswer: true }));
+  }
+
+  if (drafts.length === 0) {
+    throw new ApiError('VALIDATION_FAIL', `AI 输出未通过校验，未生成任何变式题草稿`);
+  }
+
+  return ok({ drafts, provider_id: result.providerId }, 201);
 });

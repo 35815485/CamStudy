@@ -68,7 +68,7 @@ export type LangMode = (typeof LANG_MODES)[number];
 export const VOCAB_AUDIO_STATUS = ['none', 'generating', 'ready', 'failed'] as const;
 export type VocabAudioStatus = (typeof VOCAB_AUDIO_STATUS)[number];
 
-export const LLM_PURPOSES = ['tutor', 'score', 'translate', 'extract'] as const;
+export const LLM_PURPOSES = ['tutor', 'score', 'translate', 'extract', 'variant'] as const;
 export type LlmPurpose = (typeof LLM_PURPOSES)[number];
 
 export const LLM_CAPABILITIES = ['strong', 'weak'] as const;

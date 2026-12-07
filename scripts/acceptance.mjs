@@ -15,7 +15,7 @@ const accounts = {
   student: { email: process.env.STUDENT_EMAIL ?? 'student@camstudy.local', password: process.env.STUDENT_PASSWORD ?? 'Student@2026' },
 };
 
-const jar = { admin: '', student: '', p3: '' };
+const jar = { admin: '', student: '', p3: '', p3diag: '' };
 const results = [];
 const createdProviderIds = [];
 
@@ -555,6 +555,239 @@ async function testP3Review() {
   );
 }
 
+// ---------- P3-13. C 项：学情诊断（薄弱 LO + AS 缺口回溯） ----------
+async function testP3Diagnose() {
+  const stamp = Date.now();
+  const email = `p3diag_${stamp}@camstudy.local`;
+  await request('POST', api('/auth/register'), { body: { email, password: 'Student@2026', name_en: 'P3 Diag' } });
+  jar.p3diag = '';
+  await request('POST', api('/auth/login'), { role: 'p3diag', body: { email, password: 'Student@2026' } });
+
+  // 未登录 → 401
+  const noAuth = await fetch(`${BASE}${api('/me/diagnose')}`);
+  check('P3-13a', '未登录诊断 → 401', noAuth.status === 401, `status=${noAuth.status}`);
+
+  // 新学生无作答 → 空 weak 和空 gaps
+  const empty = await request('GET', api('/me/diagnose'), { role: 'p3diag' });
+  const emptyData = empty.json?.data?.diagnosis ?? {};
+  check(
+    'P3-13b',
+    '新学生诊断 → 空 weak 和空 prerequisite_gaps',
+    empty.status === 200 && Array.isArray(emptyData.weak) && emptyData.weak.length === 0 && Array.isArray(emptyData.prerequisite_gaps) && emptyData.prerequisite_gaps.length === 0,
+    `weak=${emptyData.weak?.length} gaps=${emptyData.prerequisite_gaps?.length}`,
+  );
+
+  // 造题：single_choice 满分 10，学生全对 → 100%，不在 weak 里
+  const q = await request('POST', api('/questions'), {
+    role: 'admin',
+    body: {
+      subject_id: 's_0625',
+      qualification: 'IGCSE',
+      tier: 'CORE',
+      paper_type: 'P1',
+      question_type: 'single_choice',
+      stem_en: `P3Diag Q ${stamp}`,
+      stem_zh: `P3Diag Q ${stamp} 中文`,
+      options_en_json: ['A', 'B'],
+      correct_answer: 'A',
+      marks_max: 10,
+      grading_mode: 'mark_points',
+      mark_scheme_en_json: [{ point_en: 'A', point_zh: 'A', marks: 10 }],
+      mark_scheme_zh_json: [{ point_en: 'A', point_zh: 'A', marks: 10 }],
+      source_ref: '0625.1.1',
+    },
+  });
+  if (q.status !== 201) throw new Error(`P3-13 造题失败：${q.status} ${JSON.stringify(q.json)}`);
+  const qid = q.json?.data?.question?.id;
+  await approve(qid);
+
+  const exam = await request('POST', api('/exams'), {
+    role: 'admin',
+    body: { subject_id: 's_0625', qualification: 'IGCSE', tier: 'EXTENDED', exam_type: 'topic', question_ids: [qid] },
+  });
+  const attempt = await request('POST', api('/attempts'), { role: 'p3diag', body: { exam_id: exam.json?.data?.exam?.id } });
+  await request('POST', api(`/attempts/${attempt.json?.data?.attempt?.id}/submit`), {
+    role: 'p3diag',
+    body: { answers: [{ question_id: qid, answer_json: 'A' }] },
+  });
+
+  // 答对 → 该 LO 不应出现在 weak
+  const after = await request('GET', api('/me/diagnose'), { role: 'p3diag' });
+  const afterData = after.json?.data?.diagnosis ?? {};
+  const inWeak = afterData.weak.some((item) => item.code === '0625.1.1');
+  check('P3-13c', '全对后 LO 0625.1.1 不在 weak', !inWeak, `weak_codes=${afterData.weak.map((w) => w.code).join(',')}`);
+
+  // 再造题：同 LO，但答错 → 0%，应出现在 weak
+  const q2 = await request('POST', api('/questions'), {
+    role: 'admin',
+    body: {
+      subject_id: 's_0625',
+      qualification: 'IGCSE',
+      tier: 'CORE',
+      paper_type: 'P1',
+      question_type: 'single_choice',
+      stem_en: `P3Diag Q2 ${stamp}`,
+      stem_zh: `P3Diag Q2 ${stamp} 中文`,
+      options_en_json: ['A', 'B'],
+      correct_answer: 'B',
+      marks_max: 10,
+      grading_mode: 'mark_points',
+      mark_scheme_en_json: [{ point_en: 'B', point_zh: 'B', marks: 10 }],
+      mark_scheme_zh_json: [{ point_en: 'B', point_zh: 'B', marks: 10 }],
+      source_ref: '0625.1.2',
+    },
+  });
+  if (q2.status !== 201) throw new Error(`P3-13 Q2 造题失败：${q2.status} ${JSON.stringify(q2.json)}`);
+  const qid2 = q2.json?.data?.question?.id;
+  await approve(qid2);
+  const exam2 = await request('POST', api('/exams'), {
+    role: 'admin',
+    body: { subject_id: 's_0625', qualification: 'IGCSE', tier: 'EXTENDED', exam_type: 'topic', question_ids: [qid2] },
+  });
+  const attempt2 = await request('POST', api('/attempts'), { role: 'p3diag', body: { exam_id: exam2.json?.data?.exam?.id } });
+  await request('POST', api(`/attempts/${attempt2.json?.data?.attempt?.id}/submit`), {
+    role: 'p3diag',
+    body: { answers: [{ question_id: qid2, answer_json: 'A' }] },
+  });
+
+  // 0625.1.2 得分 0/10 → 应在 weak
+  const final = await request('GET', api('/me/diagnose'), { role: 'p3diag' });
+  const finalData = final.json?.data?.diagnosis ?? {};
+  const weakItem = finalData.weak.find((item) => item.code === '0625.1.2');
+  check(
+    'P3-13d',
+    '答错后 LO 0625.1.2 出现在 weak（percentage=0）',
+    Boolean(weakItem) && weakItem.percentage === 0,
+    `weak=${finalData.weak.map((w) => `${w.code}:${w.percentage}%`).join(',')}`,
+  );
+}
+
+// ---------- P3-14. D 项：AI 变式题（无 LLM provider 时走 503 失败） ----------
+async function testP3Variant() {
+  const stamp = Date.now();
+
+  // 未登录 → 401
+  const noAuth = await fetch(`${BASE}${api('/ai/variant')}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ question_id: 'x', count: 1 }) });
+  check('P3-14a', '未登录变式题 → 401', noAuth.status === 401, `status=${noAuth.status}`);
+
+  // 学生（非 admin/tutor）→ 403
+  const student = await request('POST', api('/ai/variant'), { role: 'student', body: { question_id: 'x', count: 1 } });
+  check('P3-14b', '学生访问变式题 → 403', student.status === 403, `status=${student.status}`);
+
+  // 造 approved 题
+  const created = await request('POST', api('/questions'), {
+    role: 'admin',
+    body: {
+      subject_id: 's_0625',
+      qualification: 'IGCSE',
+      tier: 'CORE',
+      paper_type: 'P1',
+      question_type: 'single_choice',
+      stem_en: `P3Variant ${stamp}`,
+      stem_zh: `P3Variant ${stamp} 中文`,
+      options_en_json: ['A', 'B'],
+      correct_answer: 'A',
+      marks_max: 10,
+      grading_mode: 'mark_points',
+      mark_scheme_en_json: [{ point_en: 'A', point_zh: 'A', marks: 10 }],
+      mark_scheme_zh_json: [{ point_en: 'A', point_zh: 'A', marks: 10 }],
+      source_ref: '0625.1.1',
+    },
+  });
+  if (created.status !== 201) throw new Error(`P3-14 造题失败：${created.status} ${JSON.stringify(created.json)}`);
+  const qid = created.json?.data?.question?.id;
+  await approve(qid);
+
+  // 无 LLM provider（本地 dev 无 key）→ 503
+  const variant = await request('POST', api('/ai/variant'), { role: 'admin', body: { question_id: qid, count: 1 } });
+  check(
+    'P3-14c',
+    'admin 请求变式题（无 provider）→ 503',
+    variant.status === 503,
+    `status=${variant.status} code=${variant.json?.error?.code}`,
+  );
+
+  // count 超范围 → 400
+  const badCount = await request('POST', api('/ai/variant'), { role: 'admin', body: { question_id: qid, count: 6 } });
+  check('P3-14d', 'count=6 超范围 → 400', badCount.status === 400, `status=${badCount.status}`);
+}
+
+// ---------- P3-15. E 项：批量导入（xlsx/csv 前端解析 → /admin/questions/batch） ----------
+async function testP3BatchImport() {
+  // 未登录 → 401
+  const noAuth = await fetch(`${BASE}${api('/admin/questions/batch')}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ subject_id: 's_0625', qualification: 'IGCSE', paper_type: 'P1', rows: [{ stem_en: 'x', question_type: 'single_choice', marks_max: 1 }] }) });
+  check('P3-15a', '未登录批量导入 → 401', noAuth.status === 401, `status=${noAuth.status}`);
+
+  // 学生 → 403
+  const student = await request('POST', api('/admin/questions/batch'), {
+    role: 'student',
+    body: { subject_id: 's_0625', qualification: 'IGCSE', paper_type: 'P1', rows: [{ stem_en: 'x', question_type: 'single_choice', marks_max: 1 }] },
+  });
+  check('P3-15b', '学生批量导入 → 403', student.status === 403, `status=${student.status}`);
+
+  // admin 批量导入：1 行正确 + 1 行缺 mark_scheme（structured）
+  const stamp = Date.now();
+  const batch = await request('POST', api('/admin/questions/batch'), {
+    role: 'admin',
+    body: {
+      subject_id: 's_0625',
+      qualification: 'IGCSE',
+      tier: 'CORE',
+      paper_type: 'P1',
+      rows: [
+        {
+          stem_en: `Batch Q1 ${stamp}`,
+          stem_zh: `Batch Q1 ${stamp} 中文`,
+          question_type: 'single_choice',
+          marks_max: 10,
+          grading_mode: 'mark_points',
+          correct_answer: 'A',
+          options_en_json: ['A', 'B'],
+          mark_scheme_en_json: [{ point_en: 'A', point_zh: 'A', marks: 10 }],
+          mark_scheme_zh_json: [{ point_en: 'A', point_zh: 'A', marks: 10 }],
+          lo_source_refs: ['0625.1.1'],
+        },
+        {
+          stem_en: `Batch Q2 ${stamp}`,
+          stem_zh: `Batch Q2 ${stamp} 中文`,
+          question_type: 'structured',
+          marks_max: 5,
+          grading_mode: 'mark_points',
+          // 缺 mark_scheme_en_json，应失败
+        },
+      ],
+    },
+  });
+
+  const data = batch.json?.data ?? {};
+  check(
+    'P3-15c',
+    '批量导入：1 行成功 + 1 行失败',
+    batch.status === 201 && data.succeeded === 1 && data.failed === 1 && Array.isArray(data.created) && data.created.length === 1 && Array.isArray(data.errors) && data.errors.length === 1,
+    `total=${data.total} ok=${data.succeeded} err=${data.failed}`,
+  );
+
+  // 空行数组 → 400（min(1) 校验）
+  const emptyRows = await request('POST', api('/admin/questions/batch'), {
+    role: 'admin',
+    body: { subject_id: 's_0625', qualification: 'IGCSE', paper_type: 'P1', rows: [] },
+  });
+  check('P3-15d', '空行数组 → 400', emptyRows.status === 400, `status=${emptyRows.status}`);
+
+  // 验证已创建题目的 source_ref（第一个 LO code，mapQuestion 返回单值字段）
+  if (data.created?.length === 1) {
+    const qid = data.created[0].id;
+    const fetched = await request('GET', api(`/questions/${qid}`), { role: 'admin' });
+    const sourceRef = fetched.json?.data?.question?.source_ref ?? null;
+    check(
+      'P3-15e',
+      '批量导入题目 source_ref 关联（0625.1.1）',
+      fetched.status === 200 && sourceRef === '0625.1.1',
+      `source_ref=${sourceRef}`,
+    );
+  }
+}
+
 async function main() {
   await ensureAccounts();
   await testA();
@@ -567,6 +800,9 @@ async function main() {
   await testP3();
   await testP3Rag();
   await testP3Review();
+  await testP3Diagnose();
+  await testP3Variant();
+  await testP3BatchImport();
 
   const failed = results.filter((item) => !item.pass);
   console.log(`\nAPI 自测（阶段 1 + 阶段 3）：共 ${results.length} 项，通过 ${results.length - failed.length}，失败 ${failed.length}`);

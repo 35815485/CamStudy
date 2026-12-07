@@ -6,6 +6,7 @@ import { ApiError, ok, parseJson, parseQuery } from '../lib/http';
 import { requireRole, requireUser } from '../lib/auth';
 import { randomHex } from '../lib/crypto';
 import { issueAsResult } from '../services/qualificationResults';
+import { diagnoseStudent } from '../services/diagnosis';
 
 export const resultRoutes = new Hono<AppEnv>();
 
@@ -145,4 +146,11 @@ resultRoutes.patch('/admin/carry-forward/:id', async (c) => {
   );
   const row = await ports.repositories.carryForward.findById(existing.id);
   return ok({ carry_forward: carryForwardView(row!) });
+});
+
+/** P3-05 C：我的学情诊断（薄弱 LO + AS 缺口回溯） */
+resultRoutes.get('/me/diagnose', async (c) => {
+  const user = await requireUser(c);
+  const diagnosis = await diagnoseStudent(c.get('ports'), user);
+  return ok({ diagnosis });
 });

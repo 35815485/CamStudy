@@ -459,6 +459,16 @@ export class D1QuestionRepository implements QuestionRepository {
       [questionId, lo.id],
     );
   }
+
+  async addLearningOutcomeLink(questionId: string, sourceRef: string): Promise<void> {
+    const lo = await firstRow<{ id: string }>(this.db, 'SELECT id FROM learning_outcomes WHERE code = ?', [sourceRef]);
+    if (!lo) return;
+    await runSql(
+      this.db,
+      'INSERT OR IGNORE INTO question_learning_outcomes (question_id, lo_id) VALUES (?, ?)',
+      [questionId, lo.id],
+    );
+  }
 }
 
 export class D1ExamRepository implements ExamRepository {

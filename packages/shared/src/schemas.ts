@@ -323,9 +323,42 @@ export const aiDraftReviewSchema = z.object({
   feedback_zh: z.string().max(4000).optional(),
 });
 
+// ---------------- 阶段 3 · P3-05 D/E ----------------
+
+export const variantRequestSchema = z.object({
+  question_id: z.string().trim().min(1),
+  count: z.number().int().min(1).max(5).default(1),
+});
+
+export const questionBatchImportSchema = z.object({
+  subject_id: z.string().trim().min(1),
+  qualification: qualificationSchema,
+  tier: tierSchema.nullish(),
+  paper_type: z.string().trim().min(1),
+  rows: z
+    .array(
+      z.object({
+        stem_en: z.string().trim().min(1),
+        stem_zh: z.string().trim().optional(),
+        question_type: questionTypeSchema,
+        marks_max: z.number().int().positive(),
+        grading_mode: gradingModeSchema.default('mark_points'),
+        correct_answer: z.string().trim().optional(),
+        options_en_json: z.array(z.string().trim()).optional(),
+        options_zh_json: z.array(z.string().trim()).optional(),
+        mark_scheme_en_json: z.array(markPointSchema).optional(),
+        mark_scheme_zh_json: z.array(markPointSchema).optional(),
+        lo_source_refs: z.array(z.string().trim()).optional(),
+      }),
+    )
+    .min(1, '至少一行数据'),
+});
+
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type QuestionCreateInput = z.infer<typeof questionCreateSchema>;
 export type ExamCreateInput = z.infer<typeof examCreateSchema>;
 export type LlmProviderCreateInput = z.infer<typeof llmProviderCreateSchema>;
 export type MarkPoint = z.infer<typeof markPointSchema>;
+export type VariantRequestInput = z.infer<typeof variantRequestSchema>;
+export type QuestionBatchImportInput = z.infer<typeof questionBatchImportSchema>;

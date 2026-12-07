@@ -4,6 +4,7 @@ import type {
   AttemptRepository,
   AttemptTotals,
   CreateAttemptInput,
+  DiagnosisLoRow,
   ErrorRecordFsrsSnapshot,
   ErrorRecordRow,
   ErrorRecordViewRow,
@@ -130,6 +131,27 @@ export class D1AttemptRepository implements AttemptRepository {
        GROUP BY lo.id
        ORDER BY lo.code`,
       [attemptId],
+    );
+  }
+
+  diagnoseByStudent(studentId: string): Promise<DiagnosisLoRow[]> {
+    return allRows<DiagnosisLoRow>(
+      this.db,
+      `SELECT lo.id AS lo_id, lo.code, lo.title_en, lo.title_zh, lo.content_stage,
+         u.subject_id,
+         COALESCE(SUM(COALESCE(aa.marks_gained, 0)), 0) AS marks_gained,
+         COALESCE(SUM(aa.marks_max), 0) AS marks_max,
+         COUNT(DISTINCT aa.attempt_id) AS attempt_count,
+         lo.prerequisite_ids_json
+       FROM attempt_answers aa
+       JOIN attempts a ON a.id = aa.attempt_id
+       JOIN question_learning_outcomes ql ON ql.question_id = aa.question_id
+       JOIN learning_outcomes lo ON lo.id = ql.lo_id
+       JOIN units u ON u.id = lo.unit_id
+       WHERE a.student_id = ? AND a.submitted_at IS NOT NULL
+       GROUP BY lo.id
+       ORDER BY lo.code`,
+      [studentId],
     );
   }
 

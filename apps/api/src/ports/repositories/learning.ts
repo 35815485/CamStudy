@@ -52,6 +52,30 @@ export interface LearningOutcomeReportRow {
   pending_review: number;
 }
 
+/** 学情诊断：按 LO 聚合学生在所有作答里的得分，含 LO 所属科目、内容阶段与前置 LO */
+export interface DiagnosisLoRow {
+  lo_id: string;
+  code: string;
+  title_en: string;
+  title_zh: string | null;
+  content_stage: string | null;
+  subject_id: string;
+  marks_gained: number;
+  marks_max: number;
+  attempt_count: number;
+  prerequisite_ids_json: string;
+}
+
+/** 学情诊断的 LO 名称查询（用于回溯 AS 缺口的 LO 标题） */
+export interface DiagnosisLoBrief {
+  lo_id: string;
+  code: string;
+  title_en: string;
+  title_zh: string | null;
+  content_stage: string | null;
+  subject_id: string;
+}
+
 export interface ScoreDraftRow {
   id: string;
   attempt_id: string;
@@ -97,6 +121,8 @@ export interface AttemptRepository {
   updateTotals(attemptId: string, score: number, reviewStatus: string): Promise<void>;
   totals(attemptId: string): Promise<AttemptTotals | null>;
   reportByLearningOutcome(attemptId: string): Promise<LearningOutcomeReportRow[]>;
+  /** 学情诊断（C 项）：按 LO 聚合学生所有已提交作答的得分，用于找薄弱 LO */
+  diagnoseByStudent(studentId: string): Promise<DiagnosisLoRow[]>;
   createScoreDraft(input: {
     id: string;
     attemptId: string;
