@@ -117,4 +117,19 @@
 - ❌ 绕过合规勾选与抓取日志
 - ❌ **发音先 Web Speech 再 mp3（顺序反了即返工）**
 
+## 可移植性目标：支持未来脱离 Cloudflare Workers，迁移至自建 Node 服务
+
+阶段 1、阶段 2 存量代码尽量在不破坏现有自测的前提下逐步对齐；后续所有新开发代码必须遵守：
+所有业务核心逻辑（组卷资格校验、判分、词汇、审核、错题、LLM 调用）**不直接强绑定 Cloudflare Workers 平台原语**。
+
+规则清单：
+1. 数据库：不要直接裸写 `env.D1`。封装 Repository 层，对外暴露 `getXXX / saveXXX` 这类纯业务接口；D1 只是该接口的一个实现。后续迁移到 Postgres / SQLite 时，仅替换 Repository 实现即可。
+2. 对象存储（音频、附件）：抽象 BlobStorage 接口（`getAudio`、`putFile`），R2 只是该接口的实现。
+3. AI 提供者：抽象统一的 LLM 客户端接口，`env.AI`（Workers AI）、OpenAI 兼容地址都是不同 provider 实现。业务层只调用统一的评分 / 解释方法。
+4. HTTP 入口保持轻薄：Worker 的 `fetch(request, env, ctx)` 只做三件事：读取环境绑定、实例化存储 / AI 等依赖实例、转交通用路由；业务规则不能写在 Worker 入口内。
+5. 后台任务：Cron、`ctx.waitUntil` 仅作为触发器，任务业务本身抽成独立纯函数，未来可由 node cron / Bull 等调度器执行。
+6. 环境变量：业务配置由统一配置模块注入，不要散落在业务函数内部。
+7. 存量阶段 1 代码：优先保证验收通过，不改动已经通过的验收用例；在后续新增功能、修复 bug 的重构时机，顺带将直接访问 `env.D1` / `env.R2` 的代码收拢到 Repository 层。
+8. 本架构目标为长期规范，不作为当前阶段验收阻塞项。
+
 > （注：部分内容由豆包 AI 生成）
