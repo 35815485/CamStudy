@@ -1,4 +1,4 @@
-import type { Env } from '../env';
+import type { SubjectRepository } from '../ports';
 
 /**
  * 科目代码索引：抓 sitemap 只建立「代码 → site_section → 资格」索引。
@@ -65,7 +65,7 @@ export function parseSitemap(xml: string): IndexCandidate[] {
   return candidates;
 }
 
-export async function buildSubjectIndex(env: Env): Promise<IndexResult> {
+export async function buildSubjectIndex(repo: SubjectRepository): Promise<IndexResult> {
   const sourceUrl = 'https://www.cambridgeinternational.org/sitemap_seo.xml';
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
@@ -86,47 +86,20 @@ export async function buildSubjectIndex(env: Env): Promise<IndexResult> {
 
   for (const candidate of candidates) {
     bySection[candidate.site_section] = (bySection[candidate.site_section] ?? 0) + 1;
-    const existing = await env.DB.prepare('SELECT code, site_section, qualifications_json FROM subject_codes WHERE code = ?')
-      .bind(candidate.code)
-      .first<{ code: string; site_section: string; qualifications_json: string }>();
+    const existing = await repo.findCodeIndex(candidate.code);
 
     if (!existing) {
-      await env.DB.prepare(
-        `INSERT INTO subject_codes (code, site_section, title_en, canonical_url, qualifications_json, has_tier, status, confidence, last_synced_at)
-         VALUES (?, ?, ?, ?, ?, 0, 'indexed', 0.9, datetime('now'))`,
-      )
-        .bind(
-          candidate.code,
-          candidate.site_section,
-          candidate.title_en,
-          candidate.canonical_url,
-          JSON.stringify(candidate.qualifications),
-        )
-        .run();
+      await repo.insertCodeIndex(candidate);
       inserted += 1;
       continue;
     }
 
     // 已有记录（含种子数据）以 site_section 为准；section 变化才覆盖资格，避免 4024 被误判
     if (existing.site_section !== candidate.site_section) {
-      await env.DB.prepare(
-        `UPDATE subject_codes SET site_section = ?, qualifications_json = ?, canonical_url = ?, last_synced_at = datetime('now'), updated_at = datetime('now')
-         WHERE code = ?`,
-      )
-        .bind(
-          candidate.site_section,
-          JSON.stringify(candidate.qualifications),
-          candidate.canonical_url,
-          candidate.code,
-        )
-        .run();
+      await repo.updateCodeIndexSection(candidate);
       updated += 1;
     } else {
-      await env.DB.prepare(
-        `UPDATE subject_codes SET canonical_url = COALESCE(canonical_url, ?), last_synced_at = datetime('now'), updated_at = datetime('now') WHERE code = ?`,
-      )
-        .bind(candidate.canonical_url, candidate.code)
-        .run();
+      await repo.touchCodeIndexCanonicalUrl(candidate.code, candidate.canonical_url);
       skipped += 1;
     }
   }

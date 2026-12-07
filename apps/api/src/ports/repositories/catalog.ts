@@ -244,6 +244,8 @@ export interface ExamInsertRecord {
 export interface SubjectRepository {
   list(filter?: { q?: string; qualification?: string }): Promise<SubjectRecord[]>;
   findWithIndex(key: { code?: string; id?: string }): Promise<SubjectRecord | null>;
+  /** 按 id 或 code 同时匹配（大纲/知识点接口用） */
+  findDetailByIdOrCode(value: string): Promise<SubjectRecord | null>;
   /** 题目/导入/词表等场景下按 id 或 code 查科目（id OR code 同时匹配） */
   findByIdOrCode(value: string): Promise<SubjectRuleRecord | null>;
   findRuleById(id: string): Promise<SubjectRuleRecord | null>;

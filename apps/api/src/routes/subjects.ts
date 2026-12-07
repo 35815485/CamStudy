@@ -10,22 +10,23 @@ export const subjectRoutes = new Hono<AppEnv>();
 
 /** 公开：按代码/ID 查科目详情，或列出科目 */
 subjectRoutes.get('/subjects', async (c) => {
+  const repo = c.get('ports').repositories.subjects;
   const params = Object.fromEntries(new URL(c.req.url).searchParams.entries());
   const query = parseQuery(params, subjectQuerySchema);
 
   if (query.code || query.id) {
-    const detail = await loadSubjectDetail(c.env, { code: query.code, id: query.id });
+    const detail = await loadSubjectDetail(repo, { code: query.code, id: query.id });
     if (!detail) throw new ApiError('NOT_FOUND', `未找到科目 ${query.code ?? query.id}`);
     return ok(detail);
   }
 
-  const subjects = await listSubjects(c.env, { q: query.q, qualification: query.qualification });
+  const subjects = await listSubjects(repo, { q: query.q, qualification: query.qualification });
   return ok({ subjects });
 });
 
 /** 管理员：抓 sitemap 建代码索引（只建索引，不抓内容） */
 subjectRoutes.post('/admin/subjects/index', async (c) => {
   await requireRole(c, ['admin']);
-  const result = await buildSubjectIndex(c.env);
+  const result = await buildSubjectIndex(c.get('ports').repositories.subjects);
   return ok(result);
 });

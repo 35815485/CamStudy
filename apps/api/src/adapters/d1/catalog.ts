@@ -57,6 +57,10 @@ export class D1SubjectRepository implements SubjectRepository {
     );
   }
 
+  findDetailByIdOrCode(value: string): Promise<SubjectRecord | null> {
+    return firstRow<SubjectRecord>(this.db, `${SUBJECT_SELECT} WHERE s.id = ? OR s.code = ?`, [value, value]);
+  }
+
   findByIdOrCode(value: string): Promise<SubjectRuleRecord | null> {
     return firstRow<SubjectRuleRecord>(
       this.db,
