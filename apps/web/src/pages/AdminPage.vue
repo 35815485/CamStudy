@@ -76,7 +76,7 @@ interface BuildJob {
   confirmed: BuildDraft | null;
 }
 
-type Tab = 'questions' | 'import' | 'vocab' | 'llm' | 'build' | 'papers' | 'index';
+type Tab = 'questions' | 'import' | 'vocab' | 'llm' | 'build' | 'papers' | 'ai' | 'index';
 const tab = ref<Tab>('questions');
 const error = ref('');
 const message = ref('');
@@ -140,6 +140,38 @@ const paperCompliant = ref(false);
 const paperJobs = ref<
   Array<{ id: string; subject_code: string; source_url: string; file_name: string | null; size_bytes: number | null; created_at: string }>
 >([]);
+
+const aiDrafts = ref<
+  Array<{ id: string; attempt_id: string; question_id: string; draft_marks: number; status: string; draft_feedback_en: string | null }>
+>([]);
+const aiFinal = ref<Record<string, number>>({});
+
+// Excel 导入（浏览器 SheetJS 解析，逐题走 /questions 校验）
+const EXCEL_HEADERS = [
+  '题号',
+  '科目代码',
+  '资格',
+  'tier',
+  '试卷',
+  '题型',
+  '题干EN',
+  '题干ZH',
+  '选项EN',
+  '选项ZH',
+  '正确答案',
+  '满分',
+  '评分方式',
+  'rubric_key',
+  '得分点EN',
+  '得分点ZH',
+  '解析EN',
+  '解析ZH',
+  '考官提示EN',
+  '考官提示ZH',
+];
+const excelRows = ref<Array<Record<string, unknown>>>([]);
+const excelLog = ref<string[]>([]);
+const excelBusy = ref(false);
 
 async function guard<T>(action: () => Promise<T>): Promise<T | null> {
   error.value = '';
@@ -512,6 +544,123 @@ async function deletePaper(id: string): Promise<void> {
   });
 }
 
+async function loadAiDrafts(): Promise<void> {
+  await guard(async () => {
+    const data = await api<{ drafts: typeof aiDrafts.value }>('/admin/ai-score-drafts?status=pending');
+    aiDrafts.value = data.drafts ?? [];
+    aiFinal.value = Object.fromEntries(aiDrafts.value.map((draft) => [draft.id, draft.draft_marks]));
+  });
+}
+
+/** AI 只给建议分，人工确认后才写 marks_gained */
+async function reviewAiDraft(id: string, action: 'accept' | 'reject'): Promise<void> {
+  await guard(async () => {
+    const data = await api<{ status: string; marks_gained?: number }>(`/admin/ai-score-drafts/${id}`, {
+      method: 'PATCH',
+      json: { action, final_marks: action === 'accept' ? Number(aiFinal.value[id]) : undefined },
+    });
+    message.value =
+      data.status === 'accepted' ? `已确认，写入 ${data.marks_gained} 分` : '已驳回该 AI 建议分';
+    await loadAiDrafts();
+  });
+}
+
+function splitExcelList(value: unknown): string[] {
+  return String(value ?? '')
+    .split('|')
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function parseExcelScheme(value: unknown): Array<{ point_en: string; point_zh: string; marks?: number }> {
+  return splitExcelList(value)
+    .map((entry) => {
+      const [text, marksText] = entry.split('::');
+      const marks = Number(marksText);
+      return { text: text.trim(), marks: Number.isFinite(marks) && marks > 0 ? marks : undefined };
+    })
+    .filter((entry) => entry.text)
+    .map((entry) => ({ point_en: entry.text, point_zh: entry.text, ...(entry.marks ? { marks: entry.marks } : {}) }));
+}
+
+/** 下载固定列模板（SheetJS 按需加载，避免主包变大） */
+async function downloadExcelTemplate(): Promise<void> {
+  const XLSX = await import('xlsx');
+  const sheet = XLSX.utils.aoa_to_sheet([EXCEL_HEADERS]);
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, sheet, 'questions');
+  XLSX.writeFile(book, 'camstudy-questions-template.xlsx');
+}
+
+async function readExcel(event: Event): Promise<void> {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  if (!file) return;
+  try {
+    const XLSX = await import('xlsx');
+    const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+    const sheet = workbook.Sheets[workbook.SheetNames[0]];
+    const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
+    excelRows.value = rows;
+    excelLog.value = [`读取 ${rows.length} 行；表头：${Object.keys(rows[0] ?? {}).join(' / ')}`];
+    if (rows.length === 0) excelLog.value.push('文件里没有数据行');
+  } catch (e) {
+    excelLog.value = [`Excel 解析失败：${e instanceof Error ? e.message : '未知错误'}`];
+  }
+}
+
+/** 逐题建题：每行都走现有 /questions 校验，失败只见错误日志，不中断其它行 */
+async function importExcel(): Promise<void> {
+  if (excelRows.value.length === 0) return;
+  excelBusy.value = true;
+  const log: string[] = [];
+  try {
+    for (const [index, row] of excelRows.value.entries()) {
+      const line = index + 2;
+      const code = String(row['科目代码'] ?? '').trim();
+      const subject = subjects.value.find((item) => item.code === code);
+      if (!subject) {
+        log.push(`第 ${line} 行：科目 ${code || '(空)'} 不存在`);
+        continue;
+      }
+      const gradingMode = String(row['评分方式'] ?? 'mark_points').trim() || 'mark_points';
+      const scheme = parseExcelScheme(row['得分点EN']);
+      const zhScheme = parseExcelScheme(row['得分点ZH']);
+      const payload: Record<string, unknown> = {
+        subject_id: subject.id,
+        qualification: String(row['资格'] ?? subject.qualifications[0] ?? 'IGCSE').trim(),
+        tier: String(row['tier'] ?? '').trim() || null,
+        paper_type: String(row['试卷'] ?? '').trim(),
+        question_type: String(row['题型'] ?? '').trim(),
+        source_type: 'excel',
+        source_ref: String(row['题号'] ?? '').trim() || null,
+        stem_en: String(row['题干EN'] ?? '').trim(),
+        stem_zh: String(row['题干ZH'] ?? '').trim(),
+        options_en_json: splitExcelList(row['选项EN']).length ? splitExcelList(row['选项EN']) : null,
+        options_zh_json: splitExcelList(row['选项ZH']).length ? splitExcelList(row['选项ZH']) : null,
+        correct_answer: String(row['正确答案'] ?? '').trim() || null,
+        marks_max: Number(row['满分']),
+        grading_mode: gradingMode,
+        rubric_key: String(row['rubric_key'] ?? '').trim() || null,
+        mark_scheme_en_json: scheme.length ? scheme : null,
+        mark_scheme_zh_json: zhScheme.length ? zhScheme : null,
+        explanation_en: String(row['解析EN'] ?? '').trim() || null,
+        explanation_zh: String(row['解析ZH'] ?? '').trim() || null,
+        examiner_note_en: String(row['考官提示EN'] ?? '').trim() || null,
+        examiner_note_zh: String(row['考官提示ZH'] ?? '').trim() || null,
+      };
+      try {
+        const created = await api<{ question: { id: string } }>('/questions', { method: 'POST', json: payload });
+        log.push(`第 ${line} 行：成功 ${created.question.id}`);
+      } catch (e) {
+        log.push(`第 ${line} 行：失败 ${e instanceof Error ? e.message : '未知错误'}`);
+      }
+    }
+  } finally {
+    excelBusy.value = false;
+    excelLog.value = log;
+  }
+}
+
 onMounted(() => {
   void loadAll();
 });
@@ -528,6 +677,7 @@ onMounted(() => {
       <button class="tab" :class="{ active: tab === 'import' }" type="button" @click="tab = 'import'">导入</button>
       <button class="tab" :class="{ active: tab === 'build' }" type="button" @click="tab = 'build'">科目建档</button>
       <button class="tab" :class="{ active: tab === 'papers' }" type="button" @click="tab = 'papers'; loadPapers()">真题抓取</button>
+      <button class="tab" :class="{ active: tab === 'ai' }" type="button" @click="tab = 'ai'; loadAiDrafts()">AI 建议分</button>
       <button class="tab" :class="{ active: tab === 'vocab' }" type="button" @click="tab = 'vocab'">词汇校对</button>
       <button class="tab" :class="{ active: tab === 'llm' }" type="button" @click="tab = 'llm'">LLM 配置</button>
       <button class="tab" :class="{ active: tab === 'index' }" type="button" @click="tab = 'index'">代码索引</button>
@@ -662,6 +812,23 @@ onMounted(() => {
           <button class="btn primary" type="button" :disabled="!importText.trim()" @click="submitText">解析为草稿</button>
           <button class="btn ghost" type="button" @click="loadDrafts">刷新草稿</button>
         </div>
+      </div>
+
+      <div class="card">
+        <h2>Excel 批量导入（固定列模板）</h2>
+        <p class="small muted">
+          浏览器 SheetJS 解析后逐题调用 /questions 校验；多选题选项用 <code>|</code> 分隔，得分点用
+          <code>|</code> 分隔、条内用 <code>::分数</code>。任一行失败只记日志，不影响其它行。
+        </p>
+        <p class="small muted">列：{{ EXCEL_HEADERS.join(' / ') }}</p>
+        <div class="btn-row">
+          <button class="btn ghost" type="button" @click="downloadExcelTemplate">下载模板</button>
+          <input class="input" type="file" accept=".xlsx,.xls,.csv" @change="readExcel" />
+          <button class="btn primary" type="button" :disabled="excelBusy || excelRows.length === 0" @click="importExcel">
+            {{ excelBusy ? '导入中…' : `导入 ${excelRows.length} 行` }}
+          </button>
+        </div>
+        <pre v-if="excelLog.length" class="payload">{{ excelLog.join('\n') }}</pre>
       </div>
 
       <div class="card">
@@ -800,6 +967,32 @@ onMounted(() => {
           <div class="btn-row">
             <a class="btn ghost" :href="`/api/v1/papers/${job.id}/file`" target="_blank" rel="noreferrer">管理员查看</a>
             <button class="btn ghost" type="button" @click="deletePaper(job.id)">删除快照</button>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <template v-if="tab === 'ai'">
+      <div class="card">
+        <h2>AI 建议分 · 人工确认</h2>
+        <p class="small muted">
+          AI 只产出待审核草稿（ai_score_drafts）；只有人工点「确认写入」才会写 attempt_answers.marks_gained。
+          弱模型不参与主观评分（AI_SCORE_UNAVAILABLE）。
+        </p>
+        <div class="btn-row">
+          <button class="btn ghost" type="button" @click="loadAiDrafts">刷新待确认</button>
+        </div>
+        <p v-if="aiDrafts.length === 0" class="muted small">暂无待确认的 AI 建议分。</p>
+        <div v-for="draft in aiDrafts" :key="draft.id" class="draft-item">
+          <div class="small muted">{{ draft.id }} · {{ draft.question_id }} · {{ draft.attempt_id }}</div>
+          <p class="small">{{ draft.draft_feedback_en ?? '（无反馈文本）' }}</p>
+          <div class="btn-row">
+            <label class="small">
+              确认分数
+              <input v-model.number="aiFinal[draft.id]" class="input inline" type="number" min="0" />
+            </label>
+            <button class="btn primary" type="button" @click="reviewAiDraft(draft.id, 'accept')">确认写入</button>
+            <button class="btn ghost" type="button" @click="reviewAiDraft(draft.id, 'reject')">驳回</button>
           </div>
         </div>
       </div>
