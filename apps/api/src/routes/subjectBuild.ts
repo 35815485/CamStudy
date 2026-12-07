@@ -10,7 +10,6 @@ import {
   startBuild,
   submitBuildDraft,
   updateBuildDraft,
-  type BuildJobRow,
 } from '../services/subjectBuild';
 
 export const subjectBuildRoutes = new Hono<AppEnv>();
@@ -19,20 +18,16 @@ export const subjectBuildRoutes = new Hono<AppEnv>();
 subjectBuildRoutes.get('/admin/subjects/build', async (c) => {
   await requireRole(c, ['admin']);
   const code = new URL(c.req.url).searchParams.get('code');
-  const statement = c.env.DB.prepare(
-    `SELECT * FROM subject_build_jobs ${code ? 'WHERE subject_code = ?' : ''} ORDER BY created_at DESC LIMIT 50`,
-  );
-  const rows = code
-    ? await statement.bind(code).all<BuildJobRow>()
-    : await statement.all<BuildJobRow>();
-  return ok({ jobs: (rows.results ?? []).map((row) => jobView(row)) });
+  const rows = await c.get('ports').repositories.build.list({ code: code ?? undefined, limit: 50 });
+  return ok({ jobs: rows.map((row) => jobView(row)) });
 });
 
 /** M13 第一步：输入代码 → 索引命中 → 抓主页 → 取 syllabus PDF → 存 R2 → 建任务 */
 subjectBuildRoutes.post('/admin/subjects/:code/build', async (c) => {
+  const ports = c.get('ports');
   const admin = await requireRole(c, ['admin']);
   const input = await parseJson(c.req.raw, buildStartSchema);
-  const result = await startBuild(c.env, {
+  const result = await startBuild(ports, {
     code: c.req.param('code'),
     homepageUrl: input.homepage_url,
     syllabusUrl: input.syllabus_url,
@@ -45,16 +40,17 @@ subjectBuildRoutes.post('/admin/subjects/:code/build', async (c) => {
 /** M13 任务详情：含解析草稿与人工确认后的版本 */
 subjectBuildRoutes.get('/admin/subjects/build/:jobId', async (c) => {
   await requireRole(c, ['admin']);
-  const job = await getBuildJob(c.env, c.req.param('jobId'));
+  const job = await getBuildJob(c.get('ports').repositories.build, c.req.param('jobId'));
   return ok({ job: jobView(job) });
 });
 
 /** 管理员取回 syllabus PDF 原文，供浏览器 pdf.js 解析；不提供公开直链 */
 subjectBuildRoutes.get('/admin/subjects/build/:jobId/file', async (c) => {
+  const ports = c.get('ports');
   await requireRole(c, ['admin']);
-  const job = await getBuildJob(c.env, c.req.param('jobId'));
+  const job = await getBuildJob(ports.repositories.build, c.req.param('jobId'));
   if (!job.syllabus_r2_key) throw new ApiError('NOT_FOUND', '该任务没有 syllabus 文件');
-  const object = await c.env.BUCKET.get(job.syllabus_r2_key);
+  const object = await ports.blob.get(job.syllabus_r2_key);
   if (!object) throw new ApiError('NOT_FOUND', 'R2 中找不到 syllabus 文件');
   return new Response(object.body, {
     headers: {
@@ -67,10 +63,11 @@ subjectBuildRoutes.get('/admin/subjects/build/:jobId/file', async (c) => {
 
 /** M13 第二步：浏览器 pdf.js 抽出的文本回传，生成 LO / 试卷表草稿 */
 subjectBuildRoutes.post('/admin/subjects/build/:jobId/draft', async (c) => {
+  const ports = c.get('ports');
   await requireRole(c, ['admin']);
-  const job = await getBuildJob(c.env, c.req.param('jobId'));
+  const job = await getBuildJob(ports.repositories.build, c.req.param('jobId'));
   const input = await parseJson(c.req.raw, buildDraftSubmitSchema);
-  const draft = await submitBuildDraft(c.env, job, input.text);
+  const draft = await submitBuildDraft(ports, job, input.text);
   return ok({
     job_id: job.id,
     status: 'parsed',
@@ -86,18 +83,20 @@ subjectBuildRoutes.post('/admin/subjects/build/:jobId/draft', async (c) => {
 
 /** M13 第三步：人工修订草稿（单元/LO/试卷表/卷组） */
 subjectBuildRoutes.patch('/admin/subjects/build/:jobId', async (c) => {
+  const ports = c.get('ports');
   await requireRole(c, ['admin']);
-  const job = await getBuildJob(c.env, c.req.param('jobId'));
+  const job = await getBuildJob(ports.repositories.build, c.req.param('jobId'));
   const input = await parseJson(c.req.raw, buildDraftUpdateSchema);
-  const draft = await updateBuildDraft(c.env, job, input);
+  const draft = await updateBuildDraft(ports.repositories.build, job, input);
   return ok({ job_id: job.id, status: 'previewed', draft });
 });
 
 /** M13 第四步：人工确认后发布（写 units / LOs / 试卷表 / 卷组） */
 subjectBuildRoutes.post('/admin/subjects/build/:jobId/publish', async (c) => {
+  const ports = c.get('ports');
   const admin = await requireRole(c, ['admin']);
-  const job = await getBuildJob(c.env, c.req.param('jobId'));
+  const job = await getBuildJob(ports.repositories.build, c.req.param('jobId'));
   if (job.status === 'published') throw new ApiError('CONFLICT', '该建档任务已发布');
-  const result = await publishBuild(c.env, job, admin.id);
+  const result = await publishBuild(ports, job, admin.id);
   return ok(result);
 });

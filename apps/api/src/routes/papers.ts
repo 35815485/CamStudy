@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { paperFetchSchema, paperPreviewSchema } from '@camstudy/shared';
 import type { AppEnv } from '../env';
+import type { PaperJobRow } from '../ports';
 import { ApiError, ok, parseJson } from '../lib/http';
 import { requireRole } from '../lib/auth';
 import { randomHex, toHex } from '../lib/crypto';
@@ -17,25 +18,6 @@ export const paperRoutes = new Hono<AppEnv>();
 
 const MAX_PAPER_BYTES = 25 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 25_000;
-
-interface PaperJobRow {
-  id: string;
-  admin_id: string;
-  subject_code: string;
-  exam_year: number | null;
-  series: string | null;
-  paper: string | null;
-  variant: string | null;
-  source_url: string;
-  r2_key: string | null;
-  hash: string | null;
-  declaration_accepted: number;
-  status: string;
-  content_type: string | null;
-  size_bytes: number | null;
-  file_name: string | null;
-  created_at: string;
-}
 
 function assertFetchableUrl(value: string, label: string): URL {
   let url: URL;
@@ -88,13 +70,12 @@ function jobView(row: PaperJobRow) {
 /** 抓取留痕列表（管理员） */
 paperRoutes.get('/admin/papers', async (c) => {
   await requireRole(c, ['admin']);
-  const params = new URL(c.req.url).searchParams;
-  const code = params.get('subject_code');
-  const statement = c.env.DB.prepare(
-    `SELECT * FROM paper_fetch_jobs ${code ? 'WHERE subject_code = ?' : ''} ORDER BY created_at DESC LIMIT 100`,
-  );
-  const rows = code ? await statement.bind(code).all<PaperJobRow>() : await statement.all<PaperJobRow>();
-  return ok({ papers: (rows.results ?? []).map((row) => jobView(row)) });
+  const code = new URL(c.req.url).searchParams.get('subject_code');
+  const rows = await c.get('ports').repositories.papers.list({
+    subjectCode: code ?? undefined,
+    limit: 100,
+  });
+  return ok({ papers: rows.map((row) => jobView(row)) });
 });
 
 /** 列候选（只读页面链接，不下载文件） */
@@ -135,6 +116,7 @@ paperRoutes.post('/papers/preview', async (c) => {
 
 /** 逐份抓取：必须单 URL + 合规勾选 + 总开关 + 限速，全部留痕 */
 paperRoutes.post('/papers/fetch', async (c) => {
+  const ports = c.get('ports');
   const admin = await requireRole(c, ['admin']);
   const input = await parseJson(c.req.raw, paperFetchSchema);
 
@@ -142,17 +124,13 @@ paperRoutes.post('/papers/fetch', async (c) => {
   if (input.compliance_confirm !== true) {
     throw new ApiError('COMPLIANCE_REQUIRED', '必须勾选合规声明后才能抓取', 400);
   }
-  if ((c.env.PAPER_FETCH_ENABLED ?? 'false') !== 'true') {
+  if (!ports.config.paperFetchEnabled) {
     throw new ApiError('PAPER_FETCH_DISABLED', '真题抓取总开关未开启（PAPER_FETCH_ENABLED）', 403);
   }
 
   // 限速：同一管理员两次抓取之间至少间隔 PAPER_FETCH_MIN_INTERVAL_SEC 秒
-  const intervalSec = Number(c.env.PAPER_FETCH_MIN_INTERVAL_SEC ?? '30');
-  const last = await c.env.DB.prepare(
-    'SELECT created_at FROM paper_fetch_jobs WHERE admin_id = ? ORDER BY created_at DESC LIMIT 1',
-  )
-    .bind(admin.id)
-    .first<{ created_at: string }>();
+  const intervalSec = ports.config.paperFetchMinIntervalSec;
+  const last = await ports.repositories.papers.findLastByAdmin(admin.id);
   if (last && intervalSec > 0) {
     const lastMs = new Date(`${last.created_at.replace(' ', 'T')}Z`).getTime();
     const elapsed = (Date.now() - lastMs) / 1000;
@@ -189,30 +167,24 @@ paperRoutes.post('/papers/fetch', async (c) => {
   const hash = toHex(await crypto.subtle.digest('SHA-256', bytes));
   const jobId = `pf_${randomHex(8)}`;
   const r2Key = `papers/${input.subject_code}/${jobId}.pdf`;
-  await c.env.BUCKET.put(r2Key, bytes, { httpMetadata: { contentType: 'application/pdf' } });
+  await ports.blob.put(r2Key, bytes, { contentType: 'application/pdf' });
 
   const fileName = input.file_name ?? decodeURIComponent(pdfUrl.split('/').pop() ?? `${jobId}.pdf`);
-  await c.env.DB.prepare(
-    `INSERT INTO paper_fetch_jobs (id, admin_id, subject_code, exam_year, series, paper, variant, source_url,
-      r2_key, hash, declaration_accepted, status, content_type, size_bytes, file_name)
-     VALUES (?,?,?,?,?,?,?,?,?,?,1, 'fetched', ?,?,?)`,
-  )
-    .bind(
-      jobId,
-      admin.id,
-      input.subject_code,
-      input.exam_year ?? null,
-      input.series ?? null,
-      input.paper ?? null,
-      input.variant ?? null,
-      pdfUrl,
-      r2Key,
-      hash,
-      contentType,
-      bytes.byteLength,
-      fileName,
-    )
-    .run();
+  await ports.repositories.papers.insert({
+    id: jobId,
+    adminId: admin.id,
+    subjectCode: input.subject_code,
+    examYear: input.exam_year ?? null,
+    series: input.series ?? null,
+    paper: input.paper ?? null,
+    variant: input.variant ?? null,
+    sourceUrl: pdfUrl,
+    r2Key,
+    hash,
+    contentType,
+    sizeBytes: bytes.byteLength,
+    fileName,
+  });
 
   return ok(
     {
@@ -234,13 +206,12 @@ paperRoutes.post('/papers/fetch', async (c) => {
 
 /** 原始真题只允许管理员取回（D4：学生 403），且不提供公开直链 */
 paperRoutes.get('/papers/:id/file', async (c) => {
+  const ports = c.get('ports');
   await requireRole(c, ['admin']);
-  const job = await c.env.DB.prepare('SELECT * FROM paper_fetch_jobs WHERE id = ?')
-    .bind(c.req.param('id'))
-    .first<PaperJobRow>();
+  const job = await ports.repositories.papers.findById(c.req.param('id'));
   if (!job) throw new ApiError('NOT_FOUND', '抓取记录不存在');
   if (!job.r2_key) throw new ApiError('NOT_FOUND', '该记录没有文件');
-  const object = await c.env.BUCKET.get(job.r2_key);
+  const object = await ports.blob.get(job.r2_key);
   if (!object) throw new ApiError('NOT_FOUND', 'R2 中找不到文件');
 
   return new Response(object.body, {
@@ -252,21 +223,18 @@ paperRoutes.get('/papers/:id/file', async (c) => {
   });
 });
 
-/** 一键删除：R2 文件 + 由该来源派生的草稿 + 留痕记录（D5） */
+/** 一键删除：对象存储文件 + 由该来源派生的草稿 + 留痕记录（D5） */
 paperRoutes.delete('/papers/:id', async (c) => {
+  const ports = c.get('ports');
   await requireRole(c, ['admin']);
-  const job = await c.env.DB.prepare('SELECT * FROM paper_fetch_jobs WHERE id = ?')
-    .bind(c.req.param('id'))
-    .first<PaperJobRow>();
+  const job = await ports.repositories.papers.findById(c.req.param('id'));
   if (!job) throw new ApiError('NOT_FOUND', '抓取记录不存在');
 
-  if (job.r2_key) await c.env.BUCKET.delete(job.r2_key);
+  if (job.r2_key) await ports.blob.delete(job.r2_key);
 
-  const drafts = await c.env.DB.prepare('SELECT COUNT(*) AS total FROM import_drafts WHERE source_url = ?')
-    .bind(job.source_url)
-    .first<{ total: number }>();
-  await c.env.DB.prepare('DELETE FROM import_drafts WHERE source_url = ?').bind(job.source_url).run();
-  await c.env.DB.prepare('DELETE FROM paper_fetch_jobs WHERE id = ?').bind(job.id).run();
+  const draftsDeleted = await ports.repositories.imports.countDraftsBySourceUrl(job.source_url);
+  await ports.repositories.imports.deleteDraftsBySourceUrl(job.source_url);
+  await ports.repositories.papers.deleteById(job.id);
 
-  return ok({ id: job.id, r2_deleted: Boolean(job.r2_key), drafts_deleted: Number(drafts?.total ?? 0) });
+  return ok({ id: job.id, r2_deleted: Boolean(job.r2_key), drafts_deleted: draftsDeleted });
 });

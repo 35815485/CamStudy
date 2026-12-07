@@ -9,6 +9,7 @@ import type {
   ErrorRepository,
   FsrsSnapshot,
   LearningOutcomeReportRow,
+  ScoreDraftRow,
   VocabInsertRecord,
   VocabRepository,
   VocabRow,
@@ -128,6 +129,75 @@ export class D1AttemptRepository implements AttemptRepository {
        GROUP BY lo.id
        ORDER BY lo.code`,
       [attemptId],
+    );
+  }
+
+  async createScoreDraft(input: {
+    id: string;
+    attemptId: string;
+    answerId: string;
+    questionId: string;
+    studentId: string;
+    providerId: string | null;
+    draftMarks: number;
+    feedbackEn: string | null;
+    feedbackZh: string | null;
+  }): Promise<void> {
+    await runSql(
+      this.db,
+      `INSERT INTO ai_score_drafts (id, attempt_id, answer_id, question_id, student_id, provider_id,
+        draft_marks, draft_feedback_en, draft_feedback_zh, status) VALUES (?,?,?,?,?,?,?,?,?, 'pending')`,
+      [
+        input.id,
+        input.attemptId,
+        input.answerId,
+        input.questionId,
+        input.studentId,
+        input.providerId,
+        input.draftMarks,
+        input.feedbackEn,
+        input.feedbackZh,
+      ],
+    );
+  }
+
+  listScoreDrafts(filter: { attemptId?: string; status?: string; limit: number }): Promise<ScoreDraftRow[]> {
+    const conditions: string[] = [];
+    const bindings: string[] = [];
+    if (filter.attemptId) {
+      conditions.push('attempt_id = ?');
+      bindings.push(filter.attemptId);
+    }
+    if (filter.status) {
+      conditions.push('status = ?');
+      bindings.push(filter.status);
+    }
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    return allRows<ScoreDraftRow>(
+      this.db,
+      `SELECT * FROM ai_score_drafts ${where} ORDER BY created_at DESC LIMIT ${filter.limit}`,
+      bindings,
+    );
+  }
+
+  findScoreDraft(id: string): Promise<ScoreDraftRow | null> {
+    return firstRow<ScoreDraftRow>(this.db, 'SELECT * FROM ai_score_drafts WHERE id = ?', [id]);
+  }
+
+  async rejectScoreDraft(id: string, reviewerId: string): Promise<void> {
+    await runSql(
+      this.db,
+      "UPDATE ai_score_drafts SET status = 'rejected', reviewed_by = ?, reviewed_at = datetime('now'), updated_at = datetime('now') WHERE id = ?",
+      [reviewerId, id],
+    );
+  }
+
+  async acceptScoreDraft(input: { id: string; reviewerId: string; finalMarks: number }): Promise<void> {
+    await runSql(
+      this.db,
+      `UPDATE ai_score_drafts SET status = 'accepted', reviewed_by = ?, reviewed_at = datetime('now'),
+        final_marks = ?, updated_at = datetime('now') WHERE id = ?`,
+      [input.reviewerId, input.finalMarks, input.id],
     );
   }
 }

@@ -50,6 +50,21 @@ export interface LearningOutcomeReportRow {
   pending_review: number;
 }
 
+export interface ScoreDraftRow {
+  id: string;
+  attempt_id: string;
+  answer_id: string;
+  question_id: string;
+  student_id: string;
+  provider_id: string | null;
+  draft_marks: number;
+  draft_feedback_en: string | null;
+  draft_feedback_zh: string | null;
+  status: string;
+  final_marks: number | null;
+  created_at: string;
+}
+
 export interface AttemptRepository {
   findById(id: string): Promise<AttemptRecord | null>;
   create(input: CreateAttemptInput): Promise<void>;
@@ -80,6 +95,21 @@ export interface AttemptRepository {
   updateTotals(attemptId: string, score: number, reviewStatus: string): Promise<void>;
   totals(attemptId: string): Promise<AttemptTotals | null>;
   reportByLearningOutcome(attemptId: string): Promise<LearningOutcomeReportRow[]>;
+  createScoreDraft(input: {
+    id: string;
+    attemptId: string;
+    answerId: string;
+    questionId: string;
+    studentId: string;
+    providerId: string | null;
+    draftMarks: number;
+    feedbackEn: string | null;
+    feedbackZh: string | null;
+  }): Promise<void>;
+  listScoreDrafts(filter: { attemptId?: string; status?: string; limit: number }): Promise<ScoreDraftRow[]>;
+  findScoreDraft(id: string): Promise<ScoreDraftRow | null>;
+  rejectScoreDraft(id: string, reviewerId: string): Promise<void>;
+  acceptScoreDraft(input: { id: string; reviewerId: string; finalMarks: number }): Promise<void>;
 }
 
 export interface ErrorRecordRow {

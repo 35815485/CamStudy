@@ -1,6 +1,8 @@
-import type { Env } from '../env';
+import type { AppPorts, BuildJobRow, BuildRepository, PublishBundle, SubjectRepository } from '../ports';
 import { ApiError } from '../lib/http';
 import { randomHex, toHex } from '../lib/crypto';
+
+export type { BuildJobRow };
 
 /**
  * M13 科目代码建档流水线（服务端只做 I/O 与结构化字段提取，PDF 解析在浏览器 pdf.js 完成）：
@@ -56,26 +58,6 @@ export interface BuildDraft {
 
 const MAX_SYLLABUS_BYTES = 20 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 20_000;
-
-export interface BuildJobRow {
-  id: string;
-  subject_code: string;
-  subject_id: string | null;
-  homepage_url: string | null;
-  syllabus_url: string | null;
-  syllabus_r2_key: string | null;
-  syllabus_hash: string | null;
-  syllabus_version: string | null;
-  status: string;
-  draft_json: string | null;
-  confirmed_json: string | null;
-  error: string | null;
-  created_by: string;
-  confirmed_by: string | null;
-  published_at: string | null;
-  created_at: string;
-  updated_at: string;
-}
 
 function parseJson<T>(value: string | null, fallback: T): T {
   if (!value) return fallback;
@@ -136,28 +118,15 @@ async function fetchWithTimeout(url: string, accept: string): Promise<Response> 
   }
 }
 
-export async function resolveBuildSubject(env: Env, code: string) {
-  const index = await env.DB.prepare(
-    'SELECT code, title_en, title_zh, site_section, qualifications_json, has_tier, grading_scale, canonical_url, status FROM subject_codes WHERE code = ?',
-  )
-    .bind(code)
-    .first<{
-      code: string;
-      title_en: string;
-      title_zh: string | null;
-      site_section: string;
-      qualifications_json: string;
-      has_tier: number;
-      grading_scale: string | null;
-      canonical_url: string | null;
-      status: string;
-    }>();
+export async function resolveBuildSubject(subjects: SubjectRepository, code: string) {
+  const index = await subjects.findCodeIndexEntry(code);
   if (!index) throw new ApiError('NOT_FOUND', `代码索引里没有 ${code}，请先执行 POST /api/v1/admin/subjects/index`);
 
-  const subject = await env.DB.prepare('SELECT id, code, has_tier FROM subjects WHERE code = ?')
-    .bind(code)
-    .first<{ id: string; code: string; has_tier: number }>();
-  return { index, subject };
+  const subject = await subjects.findByIdOrCode(code);
+  return {
+    index,
+    subject: subject ? { id: subject.id, code: subject.code, has_tier: subject.has_tier } : null,
+  };
 }
 
 export interface BuildStartResult {
@@ -172,10 +141,10 @@ export interface BuildStartResult {
 
 /** 第一步：抓主页找 PDF（或直接用管理员给的 PDF），存 R2 并建任务 */
 export async function startBuild(
-  env: Env,
+  ports: AppPorts,
   input: { code: string; homepageUrl?: string; syllabusUrl?: string; version?: string; adminId: string },
 ): Promise<BuildStartResult> {
-  const { index, subject } = await resolveBuildSubject(env, input.code);
+  const { index, subject } = await resolveBuildSubject(ports.repositories.subjects, input.code);
 
   let homepageUrl = input.homepageUrl ?? index.canonical_url ?? null;
   let syllabusUrl = input.syllabusUrl ?? null;
@@ -240,30 +209,21 @@ export async function startBuild(
   const hash = toHex(await crypto.subtle.digest('SHA-256', bytes));
   const jobId = `sb_${randomHex(8)}`;
   const r2Key = `syllabus/${input.code}/${hash.slice(0, 12)}.pdf`;
-  await env.BUCKET.put(r2Key, bytes, { httpMetadata: { contentType: 'application/pdf' } });
+  await ports.blob.put(r2Key, bytes, { contentType: 'application/pdf' });
 
-  await env.DB.prepare(
-    `INSERT INTO subject_build_jobs (id, subject_code, subject_id, homepage_url, syllabus_url, syllabus_r2_key,
-      syllabus_hash, syllabus_version, status, created_by) VALUES (?,?,?,?,?,?,?,?, 'fetched', ?)`,
-  )
-    .bind(
-      jobId,
-      input.code,
-      subject?.id ?? null,
-      homepageUrl,
-      pdfUrl,
-      r2Key,
-      hash,
-      input.version ?? null,
-      input.adminId,
-    )
-    .run();
+  await ports.repositories.build.insert({
+    id: jobId,
+    subjectCode: input.code,
+    subjectId: subject?.id ?? null,
+    homepageUrl,
+    syllabusUrl: pdfUrl,
+    syllabusR2Key: r2Key,
+    syllabusHash: hash,
+    syllabusVersion: input.version ?? null,
+    createdBy: input.adminId,
+  });
 
-  await env.DB.prepare(
-    "UPDATE subject_codes SET status = 'fetched', source_hash = ?, last_synced_at = datetime('now'), updated_at = datetime('now') WHERE code = ?",
-  )
-    .bind(hash, input.code)
-    .run();
+  await ports.repositories.subjects.markCodeIndexStatus(input.code, 'fetched', hash);
 
   return {
     job_id: jobId,
@@ -390,8 +350,8 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
   };
 }
 
-export async function getBuildJob(env: Env, jobId: string): Promise<BuildJobRow> {
-  const job = await env.DB.prepare('SELECT * FROM subject_build_jobs WHERE id = ?').bind(jobId).first<BuildJobRow>();
+export async function getBuildJob(repo: BuildRepository, jobId: string): Promise<BuildJobRow> {
+  const job = await repo.findById(jobId);
   if (!job) throw new ApiError('NOT_FOUND', '建档任务不存在');
   return job;
 }
@@ -418,38 +378,21 @@ export function jobView(job: BuildJobRow) {
 }
 
 /** 第二步：浏览器 pdf.js 抽取文本后回传，服务端生成草稿（含索引里已有的卷组，供人工确认） */
-export async function submitBuildDraft(env: Env, job: BuildJobRow, text: string): Promise<BuildDraft> {
+export async function submitBuildDraft(ports: AppPorts, job: BuildJobRow, text: string): Promise<BuildDraft> {
   const draft = parseSyllabusText(text, job.subject_code);
 
-  const { subject } = await resolveBuildSubject(env, job.subject_code);
+  const { subject } = await resolveBuildSubject(ports.repositories.subjects, job.subject_code);
   if (subject) {
-    const comboRows = await env.DB.prepare(
-      'SELECT qualification, papers_json, weights_json FROM paper_combos WHERE subject_id = ? ORDER BY qualification, id',
-    )
-      .bind(subject.id)
-      .all<{ qualification: string; papers_json: string; weights_json: string | null }>();
-    draft.paper_combos = (comboRows.results ?? []).map((combo) => ({
+    const comboRows = await ports.repositories.subjects.listCombos(subject.id);
+    draft.paper_combos = comboRows.map((combo) => ({
       qualification: combo.qualification,
       papers: parseJson<string[]>(combo.papers_json, []),
       weights: combo.weights_json ? parseJson<Record<string, number> | null>(combo.weights_json, null) : null,
     }));
 
-    const paperRows = await env.DB.prepare(
-      'SELECT paper_type, tier, duration_min, marks, weight, qtype, is_practical, grading_mode FROM subject_papers WHERE subject_id = ?',
-    )
-      .bind(subject.id)
-      .all<{
-        paper_type: string;
-        tier: string | null;
-        duration_min: number | null;
-        marks: number | null;
-        weight: number | null;
-        qtype: string | null;
-        is_practical: number;
-        grading_mode: 'mark_points' | 'rubric';
-      }>();
+    const paperRows = await ports.repositories.subjects.listPapers(subject.id);
     const merged = new Map(draft.papers.map((paper) => [paper.paper_type, paper]));
-    for (const row of paperRows.results ?? []) {
+    for (const row of paperRows) {
       if (!merged.has(row.paper_type)) {
         merged.set(row.paper_type, {
           paper_type: row.paper_type,
@@ -467,17 +410,16 @@ export async function submitBuildDraft(env: Env, job: BuildJobRow, text: string)
   }
 
   const version = job.syllabus_version ?? draft.syllabus_version?.version ?? null;
-  await env.DB.prepare(
-    `UPDATE subject_build_jobs SET draft_json = ?, syllabus_version = COALESCE(?, syllabus_version), status = 'parsed',
-      error = NULL, updated_at = datetime('now') WHERE id = ?`,
-  )
-    .bind(JSON.stringify(draft), version, job.id)
-    .run();
+  await ports.repositories.build.saveDraft({
+    jobId: job.id,
+    draftJson: JSON.stringify(draft),
+    version,
+  });
   return draft;
 }
 
 /** 第三步：人工修订草稿（合并字段，不整体覆盖） */
-export async function updateBuildDraft(env: Env, job: BuildJobRow, patch: Partial<BuildDraft>): Promise<BuildDraft> {
+export async function updateBuildDraft(build: BuildRepository, job: BuildJobRow, patch: Partial<BuildDraft>): Promise<BuildDraft> {
   const current = parseJson<BuildDraft | null>(job.confirmed_json, null) ?? parseJson<BuildDraft | null>(job.draft_json, null);
   if (!current) throw new ApiError('CONFLICT', '还没有解析草稿，请先提交 PDF 文本');
   const merged: BuildDraft = {
@@ -486,12 +428,11 @@ export async function updateBuildDraft(env: Env, job: BuildJobRow, patch: Partia
     papers: patch.papers ?? current.papers,
     paper_combos: patch.paper_combos ?? current.paper_combos,
   };
-  await env.DB.prepare(
-    `UPDATE subject_build_jobs SET confirmed_json = ?, status = 'previewed',
-      syllabus_version = COALESCE(?, syllabus_version), updated_at = datetime('now') WHERE id = ?`,
-  )
-    .bind(JSON.stringify(merged), merged.syllabus_version?.version ?? null, job.id)
-    .run();
+  await build.saveConfirmed({
+    jobId: job.id,
+    confirmedJson: JSON.stringify(merged),
+    version: merged.syllabus_version?.version ?? null,
+  });
   return merged;
 }
 
@@ -499,7 +440,7 @@ const MAX_UNITS = 200;
 const MAX_LOS = 1200;
 
 /** 第四步：发布。发布前做卷组/资格/版本校验，非法一律 400，不静默成功 */
-export async function publishBuild(env: Env, job: BuildJobRow, staffId: string) {
+export async function publishBuild(ports: AppPorts, job: BuildJobRow, staffId: string) {
   const draft = parseJson<BuildDraft | null>(job.confirmed_json, null) ?? parseJson<BuildDraft | null>(job.draft_json, null);
   if (!draft) throw new ApiError('CONFLICT', '还没有草稿可发布');
   if (draft.units.length === 0) throw new ApiError('VALIDATION_FAIL', '草稿里没有单元/知识点，不能发布');
@@ -507,7 +448,7 @@ export async function publishBuild(env: Env, job: BuildJobRow, staffId: string) 
   const loCount = draft.units.reduce((sum, unit) => sum + unit.los.length, 0);
   if (loCount > MAX_LOS) throw new ApiError('VALIDATION_FAIL', `知识点数超过上限 ${MAX_LOS}`);
 
-  const { index, subject } = await resolveBuildSubject(env, job.subject_code);
+  const { index, subject } = await resolveBuildSubject(ports.repositories.subjects, job.subject_code);
   const qualifications = parseJson<string[]>(index.qualifications_json, []);
   const subjectId = subject?.id ?? `s_${job.subject_code}`;
 
@@ -521,10 +462,7 @@ export async function publishBuild(env: Env, job: BuildJobRow, staffId: string) 
     }
   }
 
-  const existingPapers = await env.DB.prepare('SELECT paper_type FROM subject_papers WHERE subject_id = ?')
-    .bind(subjectId)
-    .all<{ paper_type: string }>();
-  const knownPapers = new Set((existingPapers.results ?? []).map((row) => row.paper_type));
+  const knownPapers = new Set(await ports.repositories.subjects.listPaperTypes(subjectId));
   const draftPapers = new Map(draft.papers.map((paper) => [paper.paper_type, paper]));
   for (const combo of draft.paper_combos) {
     for (const paperType of combo.papers) {
@@ -545,147 +483,73 @@ export async function publishBuild(env: Env, job: BuildJobRow, staffId: string) 
       valid_to: draft.syllabus_version.valid_to ?? null,
     };
   } else if (subject) {
-    versionRow = await env.DB.prepare(
-      'SELECT id, version, exam_years_json, valid_from, valid_to FROM syllabus_versions WHERE subject_id = ? ORDER BY valid_from DESC LIMIT 1',
-    )
-      .bind(subjectId)
-      .first();
+    versionRow = await ports.repositories.subjects.findLatestVersion(subjectId);
   }
   if (!versionRow) {
     throw new ApiError('SYLLABUS_VERSION_REQUIRED', '缺少 syllabus 版本，请先在预览里填写版本号与考试年份', 422);
   }
 
-  const statements: D1PreparedStatement[] = [];
+  const bundle: PublishBundle = {
+    jobId: job.id,
+    subjectId,
+    subjectCode: job.subject_code,
+    staffId,
+    // subjects 行不存在时补建（只插数据，不改表结构）
+    subject: subject
+      ? null
+      : {
+          id: subjectId,
+          codeFamily: job.subject_code,
+          nameEn: index.title_en,
+          nameZh: index.title_zh,
+          qualificationSetJson: index.qualifications_json,
+          hasTier: index.has_tier,
+          gradingScale: index.grading_scale,
+        },
+    version: {
+      id: versionRow.id,
+      version: versionRow.version,
+      examYearsJson: versionRow.exam_years_json,
+      validFrom: versionRow.valid_from,
+      validTo: versionRow.valid_to,
+      r2Key: job.syllabus_r2_key,
+    },
+    papers: [...draftPapers.values()].map((paper) => ({
+      id: `p_${job.subject_code}_${paper.paper_type}`,
+      paperType: paper.paper_type,
+      tier: paper.tier ?? null,
+      durationMin: paper.duration_min ?? null,
+      marks: paper.marks ?? null,
+      weight: paper.weight ?? null,
+      qtype: paper.qtype ?? null,
+      isPractical: paper.is_practical,
+      gradingMode: paper.grading_mode,
+    })),
+    units: draft.units.map((unit) => ({
+      id: `u_${job.subject_code}_${unit.key}`,
+      orderIndex: unit.order_index,
+      titleEn: unit.title_en,
+      titleZh: unit.title_zh ?? null,
+      los: unit.los.map((lo) => ({
+        id: `lo_${job.subject_code}_${lo.code.replace(/[^0-9a-zA-Z]/g, '_')}`,
+        code: lo.code,
+        titleEn: lo.title_en,
+        titleZh: lo.title_zh ?? null,
+        tierScope: lo.tier_scope ?? null,
+        contentStage: lo.content_stage ?? null,
+      })),
+    })),
+    combos: draft.paper_combos.map((combo, indexInList) => ({
+      id: `pc_${job.subject_code}_${combo.qualification.toLowerCase()}_${indexInList + 1}`,
+      qualification: combo.qualification,
+      papersJson: JSON.stringify(combo.papers),
+      weightsJson: combo.weights ? JSON.stringify(combo.weights) : null,
+    })),
+    // 卷组：按资格整体替换（人工确认后的结果为准）
+    comboQualificationsToReplace: [...new Set(draft.paper_combos.map((combo) => combo.qualification))],
+  };
 
-  // subjects 行不存在时补建（只插数据，不改表结构）
-  if (!subject) {
-    statements.push(
-      env.DB.prepare(
-        `INSERT INTO subjects (id, code, code_family, name_en, name_zh, qualification_set_json, has_tier, grading_scale, status)
-         VALUES (?,?,?,?,?,?,?,?, 'active')`,
-      ).bind(
-        subjectId,
-        job.subject_code,
-        job.subject_code,
-        index.title_en,
-        index.title_zh,
-        index.qualifications_json,
-        index.has_tier,
-        index.grading_scale,
-      ),
-    );
-  }
-
-  statements.push(
-    env.DB.prepare(
-      `INSERT INTO syllabus_versions (id, subject_id, version, exam_years_json, valid_from, valid_to, r2_key)
-       VALUES (?,?,?,?,?,?,?)
-       ON CONFLICT(subject_id, version) DO UPDATE SET exam_years_json = excluded.exam_years_json,
-         valid_from = excluded.valid_from, valid_to = excluded.valid_to, r2_key = excluded.r2_key,
-         updated_at = datetime('now')`,
-    ).bind(
-      versionRow.id,
-      subjectId,
-      versionRow.version,
-      versionRow.exam_years_json,
-      versionRow.valid_from,
-      versionRow.valid_to,
-      job.syllabus_r2_key,
-    ),
-  );
-
-  for (const paper of draftPapers.values()) {
-    statements.push(
-      env.DB.prepare(
-        `INSERT INTO subject_papers (id, subject_id, paper_type, tier, duration_min, marks, weight, qtype, is_practical, grading_mode)
-         VALUES (?,?,?,?,?,?,?,?,?,?)
-         ON CONFLICT(subject_id, paper_type, tier) DO UPDATE SET duration_min = excluded.duration_min,
-           marks = excluded.marks, weight = excluded.weight, qtype = excluded.qtype,
-           is_practical = excluded.is_practical, grading_mode = excluded.grading_mode, updated_at = datetime('now')`,
-      ).bind(
-        `p_${job.subject_code}_${paper.paper_type}`,
-        subjectId,
-        paper.paper_type,
-        paper.tier ?? null,
-        paper.duration_min ?? null,
-        paper.marks ?? null,
-        paper.weight ?? null,
-        paper.qtype ?? null,
-        paper.is_practical ? 1 : 0,
-        paper.grading_mode,
-      ),
-    );
-  }
-
-  for (const unit of draft.units) {
-    const unitId = `u_${job.subject_code}_${unit.key}`;
-    statements.push(
-      env.DB.prepare(
-        `INSERT INTO units (id, subject_id, syllabus_version_id, parent_id, order_index, title_en, title_zh)
-         VALUES (?,?,?,NULL,?,?,?)
-         ON CONFLICT(id) DO UPDATE SET syllabus_version_id = excluded.syllabus_version_id,
-           order_index = excluded.order_index, title_en = excluded.title_en, title_zh = excluded.title_zh,
-           updated_at = datetime('now')`,
-      ).bind(unitId, subjectId, versionRow.id, unit.order_index, unit.title_en, unit.title_zh ?? null),
-    );
-
-    for (const lo of unit.los) {
-      const loId = `lo_${job.subject_code}_${lo.code.replace(/[^0-9a-zA-Z]/g, '_')}`;
-      // 已存在的 LO 不改状态（避免把已审核内容打回 pending）；新 LO 一律 pending
-      statements.push(
-        env.DB.prepare(
-          `INSERT INTO learning_outcomes (id, unit_id, code, title_en, title_zh, tier_scope, content_stage, status)
-           VALUES (?,?,?,?,?,?,?, 'pending')
-           ON CONFLICT(id) DO UPDATE SET unit_id = excluded.unit_id, title_en = excluded.title_en,
-             title_zh = COALESCE(excluded.title_zh, learning_outcomes.title_zh),
-             tier_scope = COALESCE(excluded.tier_scope, learning_outcomes.tier_scope),
-             content_stage = COALESCE(excluded.content_stage, learning_outcomes.content_stage),
-             updated_at = datetime('now')`,
-        ).bind(
-          loId,
-          unitId,
-          lo.code,
-          lo.title_en,
-          lo.title_zh ?? null,
-          lo.tier_scope ?? null,
-          lo.content_stage ?? null,
-        ),
-      );
-    }
-  }
-
-  // 卷组：按资格整体替换（人工确认后的结果为准）
-  const comboQualifications = new Set(draft.paper_combos.map((combo) => combo.qualification));
-  for (const qualification of comboQualifications) {
-    statements.push(
-      env.DB.prepare('DELETE FROM paper_combos WHERE subject_id = ? AND qualification = ?').bind(subjectId, qualification),
-    );
-  }
-  draft.paper_combos.forEach((combo, indexInList) => {
-    statements.push(
-      env.DB.prepare(
-        `INSERT INTO paper_combos (id, subject_id, qualification, papers_json, weights_json) VALUES (?,?,?,?,?)`,
-      ).bind(
-        `pc_${job.subject_code}_${combo.qualification.toLowerCase()}_${indexInList + 1}`,
-        subjectId,
-        combo.qualification,
-        JSON.stringify(combo.papers),
-        combo.weights ? JSON.stringify(combo.weights) : null,
-      ),
-    );
-  });
-
-  statements.push(
-    env.DB.prepare("UPDATE subject_codes SET status = 'built', updated_at = datetime('now') WHERE code = ?").bind(
-      job.subject_code,
-    ),
-    env.DB.prepare(
-      `UPDATE subject_build_jobs SET status = 'published', confirmed_by = ?, published_at = datetime('now'),
-        subject_id = ?, updated_at = datetime('now') WHERE id = ?`,
-    ).bind(staffId, subjectId, job.id),
-  );
-
-  await env.DB.batch(statements);
+  await ports.repositories.build.publish(bundle);
 
   return {
     job_id: job.id,
