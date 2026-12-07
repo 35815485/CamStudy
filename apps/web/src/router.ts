@@ -6,6 +6,7 @@ export const router = createRouter({
     { path: '/', name: 'home', component: () => import('./pages/HomePage.vue') },
     { path: '/subjects', name: 'subjects', component: () => import('./pages/SubjectsPage.vue'), meta: { title: '科目大纲' } },
     { path: '/practice', name: 'practice', component: () => import('./pages/PracticePage.vue'), meta: { title: '练习' } },
+    { path: '/reports/:id', name: 'report', component: () => import('./pages/ReportPage.vue'), meta: { title: '报告导出' } },
     { path: '/errors', name: 'errors', component: () => import('./pages/ErrorsPage.vue'), meta: { title: '错题本' } },
     { path: '/vocab', name: 'vocab', component: () => import('./pages/VocabPage.vue'), meta: { title: '词汇表' } },
     { path: '/admin', name: 'admin', component: () => import('./pages/AdminPage.vue'), meta: { title: '管理后台' } },
