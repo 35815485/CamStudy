@@ -469,6 +469,92 @@ async function testP3() {
   check('P3-07', '我的 AS 成绩单列表可查', mine.status === 200 && (mine.json?.data?.results ?? []).length >= 1, `count=${(mine.json?.data?.results ?? []).length}`);
 }
 
+// ---------- P3-11. RAG 全文索引重建 ----------
+async function testP3Rag() {
+  const rebuild = await request('POST', api('/admin/rag/rebuild'), { role: 'admin' });
+  const data = rebuild.json?.data ?? {};
+  check(
+    'P3-11',
+    'FTS 索引可重建且原文/索引行数一致',
+    rebuild.status === 200 && typeof data.chunks === 'number' && data.chunks === data.fts,
+    `chunks=${data.chunks} fts=${data.fts}`,
+  );
+
+  const forbidden = await request('POST', api('/admin/rag/rebuild'), { role: 'student' });
+  check('P3-11b', '学生不能触发索引重建', forbidden.status === 403, `status=${forbidden.status}`);
+}
+
+// ---------- P3-12. 错题复习自评 + 每日排期 cron ----------
+async function testP3Review() {
+  const stamp = Date.now();
+  const email = `p3rev_${stamp}@camstudy.local`;
+  await request('POST', api('/auth/register'), { body: { email, password: 'Student@2026', name_en: 'P3 Review' } });
+  jar.p3 = '';
+  const login = await request('POST', api('/auth/login'), { role: 'p3', body: { email, password: 'Student@2026' } });
+  if (login.status !== 200) throw new Error('P3 review 学生登录失败');
+
+  // 造一道 approved 单选题，建卷，p3 学生答错
+  const created = await request('POST', api('/questions'), {
+    role: 'admin',
+    body: {
+      subject_id: 's_9709',
+      qualification: 'AS',
+      paper_type: 'P1',
+      question_type: 'single_choice',
+      stem_en: `P3Review ${stamp}`,
+      stem_zh: `P3Review ${stamp} 中文`,
+      options_en_json: ['A', 'B'],
+      options_zh_json: ['A', 'B'],
+      correct_answer: 'A',
+      marks_max: 10,
+      grading_mode: 'mark_points',
+      mark_scheme_en_json: [{ point_en: 'A', point_zh: 'A', marks: 10 }],
+      mark_scheme_zh_json: [{ point_en: 'A', point_zh: 'A', marks: 10 }],
+    },
+  });
+  const qid = created.json?.data?.question?.id;
+  await approve(qid);
+
+  const exam = await request('POST', api('/exams'), {
+    role: 'admin',
+    body: { subject_id: 's_9709', qualification: 'AS', tier: null, papers: ['P1', 'P2'], exam_type: 'paper_sim', question_ids: [qid] },
+  });
+  const attempt = await request('POST', api('/attempts'), { role: 'p3', body: { exam_id: exam.json?.data?.exam?.id } });
+  await request('POST', api(`/attempts/${attempt.json?.data?.attempt?.id}/submit`), {
+    role: 'p3',
+    body: { answers: [{ question_id: qid, answer_json: 'B' }] },
+  });
+
+  // 拿错题 id
+  const errors = await request('GET', api('/errors'), { role: 'p3' });
+  const record = (errors.json?.data?.errors ?? []).find((item) => item.question_id === qid);
+  if (!record) throw new Error('找不到错题记录');
+  const errorId = record.id;
+
+  // 复习自评 good
+  const review = await request('POST', api(`/errors/${errorId}/review`), { role: 'p3', body: { rating: 'good' } });
+  const rd = review.json?.data?.review ?? {};
+  check(
+    'P3-12a',
+    '复习自评 good 返回新 due_at 与 fsrs_reps>=1',
+    review.status === 200 && typeof rd.due_at === 'string' && rd.is_mastered === false && Number(rd.fsrs_reps) >= 1,
+    `status=${review.status} reps=${rd.fsrs_reps} due=${rd.due_at?.slice(0, 10)}`,
+  );
+
+  // 非本人访问 → 404
+  const other = await request('POST', api(`/errors/${errorId}/review`), { role: 'student', body: { rating: 'good' } });
+  check('P3-12b', '他人访问复习接口 → 404', other.status === 404, `status=${other.status}`);
+
+  // 无效 rating → 400 VALIDATION_FAIL（Zod 校验失败统一走 VALIDATION_FAIL→400）
+  const bad = await request('POST', api(`/errors/${errorId}/review`), { role: 'p3', body: { rating: 'perfect' } });
+  check(
+    'P3-12c',
+    '无效 rating → 400 VALIDATION_FAIL',
+    bad.status === 400 && bad.json?.error?.code === 'VALIDATION_FAIL',
+    `status=${bad.status} code=${bad.json?.error?.code}`,
+  );
+}
+
 async function main() {
   await ensureAccounts();
   await testA();
@@ -479,6 +565,8 @@ async function main() {
   await testMisc();
   await testPrerequisites();
   await testP3();
+  await testP3Rag();
+  await testP3Review();
 
   const failed = results.filter((item) => !item.pass);
   console.log(`\nAPI 自测（阶段 1 + 阶段 3）：共 ${results.length} 项，通过 ${results.length - failed.length}，失败 ${failed.length}`);

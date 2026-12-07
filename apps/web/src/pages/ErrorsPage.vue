@@ -40,12 +40,27 @@ async function load(): Promise<void> {
   }
 }
 
+const reviewingId = ref<string | null>(null);
+
 async function markMastered(record: ErrorRecord): Promise<void> {
   try {
     await api(`/errors/${record.id}`, { method: 'PATCH', json: { is_mastered: true } });
     await load();
   } catch (e) {
     error.value = e instanceof Error ? e.message : '操作失败';
+  }
+}
+
+async function review(record: ErrorRecord, rating: 'again' | 'hard' | 'good'): Promise<void> {
+  reviewingId.value = record.id;
+  error.value = '';
+  try {
+    await api(`/errors/${record.id}/review`, { method: 'POST', json: { rating } });
+    await load();
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '操作失败';
+  } finally {
+    reviewingId.value = null;
   }
 }
 
@@ -102,7 +117,10 @@ onMounted(() => {
         </p>
       </template>
       <div class="btn-row">
-        <button v-if="!record.is_mastered" class="btn" type="button" @click="markMastered(record)">标记已掌握</button>
+        <button v-if="!record.is_mastered" class="btn" type="button" :disabled="reviewingId === record.id" @click="review(record, 'again')">忘了</button>
+        <button v-if="!record.is_mastered" class="btn" type="button" :disabled="reviewingId === record.id" @click="review(record, 'hard')">模糊</button>
+        <button v-if="!record.is_mastered" class="btn" type="button" :disabled="reviewingId === record.id" @click="review(record, 'good')">记住了</button>
+        <button v-if="!record.is_mastered" class="btn ghost" type="button" @click="markMastered(record)">标记已掌握</button>
         <RouterLink class="btn ghost" to="/practice">去练习同类题</RouterLink>
       </div>
     </div>

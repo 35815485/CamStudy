@@ -18,6 +18,7 @@ import { paperRoutes } from './routes/papers';
 import { aiRoutes } from './routes/ai';
 import { adminLlmRoutes } from './routes/adminLlm';
 import { runProviderHealthProbes } from './tasks/llmHealth';
+import { runDailyReviewSchedule } from './tasks/reviewSchedule';
 
 const app = new Hono<AppEnv>();
 
@@ -53,8 +54,12 @@ app.onError((error) => toResponse(error));
 
 export default {
   fetch: app.fetch,
-  async scheduled(_event: ScheduledController, env: AppEnv['Bindings'], ctx: ExecutionContext) {
+  async scheduled(event: ScheduledController, env: AppEnv['Bindings'], ctx: ExecutionContext) {
     const ports = createPorts(env, ctx);
-    ctx.waitUntil(runProviderHealthProbes(ports.llm));
+    if (event.cron === '0 1 * * *') {
+      ctx.waitUntil(runDailyReviewSchedule(ports.repositories.errors));
+    } else {
+      ctx.waitUntil(runProviderHealthProbes(ports.llm));
+    }
   },
 };

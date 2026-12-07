@@ -157,12 +157,24 @@ export interface FsrsSnapshot {
   due_at: string;
 }
 
+export interface ErrorRecordFsrsSnapshot {
+  id: string;
+  fsrs_stability: number | null;
+  fsrs_difficulty: number | null;
+  fsrs_reps: number;
+  fsrs_lapses: number;
+  due_at: string | null;
+  is_mastered: number;
+}
+
 export interface ErrorRepository {
   find(studentId: string, questionId: string): Promise<Pick<
     ErrorRecordRow,
     'fsrs_stability' | 'fsrs_difficulty' | 'fsrs_reps' | 'fsrs_lapses' | 'due_at'
   > | null>;
+  findById(id: string, studentId: string): Promise<ErrorRecordFsrsSnapshot | null>;
   updateReviewState(studentId: string, questionId: string, snapshot: FsrsSnapshot): Promise<void>;
+  updateReviewStateById(id: string, snapshot: FsrsSnapshot, isMastered?: boolean): Promise<void>;
   insert(input: {
     id: string;
     studentId: string;
@@ -179,6 +191,8 @@ export interface ErrorRepository {
   ): Promise<ErrorRecordViewRow[]>;
   findOwned(id: string, studentId: string): Promise<{ id: string } | null>;
   patch(id: string, patch: { is_mastered?: boolean; error_tags_json?: string[] }): Promise<void>;
+  /** 把所有 date(due_at)<today AND is_mastered=0 的记录的 due_at 统一改为当天（幂等），返回改动行数 */
+  normalizeOverdueToToday(): Promise<number>;
 }
 
 export interface VocabRow {

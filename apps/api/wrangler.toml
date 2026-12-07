@@ -42,4 +42,5 @@ LLM_CF_PRIORITY = "900"
 # binding = "AI"
 
 [triggers]
-crons = ["*/15 * * * *"]
+# */15：LLM 健康探测；0 1 * * *：每日错题到期归一
+crons = ["*/15 * * * *", "0 1 * * *"]

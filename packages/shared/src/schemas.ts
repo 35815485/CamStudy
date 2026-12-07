@@ -158,6 +158,10 @@ export const errorPatchSchema = z.object({
   error_tags_json: z.array(errorTagSchema).optional(),
 });
 
+export const errorReviewSchema = z.object({
+  rating: z.enum(['again', 'hard', 'good', 'easy']),
+});
+
 export const vocabQuerySchema = z.object({
   q: z.string().trim().optional(),
   subject_code: z.string().trim().optional(),

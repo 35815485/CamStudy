@@ -4,6 +4,7 @@ import type {
   AttemptRepository,
   AttemptTotals,
   CreateAttemptInput,
+  ErrorRecordFsrsSnapshot,
   ErrorRecordRow,
   ErrorRecordViewRow,
   ErrorRepository,
@@ -287,6 +288,29 @@ export class D1ErrorRepository implements ErrorRepository {
     );
   }
 
+  findById(id: string, studentId: string): Promise<ErrorRecordFsrsSnapshot | null> {
+    return firstRow<ErrorRecordFsrsSnapshot>(
+      this.db,
+      'SELECT id, fsrs_stability, fsrs_difficulty, fsrs_reps, fsrs_lapses, due_at, is_mastered FROM error_records WHERE id = ? AND student_id = ?',
+      [id, studentId],
+    );
+  }
+
+  async updateReviewStateById(id: string, snapshot: FsrsSnapshot, isMastered?: boolean): Promise<void> {
+    const masteredClause = isMastered !== undefined ? ', is_mastered = ?' : '';
+    const bindings: unknown[] = [
+      snapshot.stability, snapshot.difficulty, snapshot.reps, snapshot.lapses, snapshot.due_at,
+      ...(isMastered !== undefined ? [isMastered ? 1 : 0] : []),
+      id,
+    ];
+    await runSql(
+      this.db,
+      `UPDATE error_records SET fsrs_stability = ?, fsrs_difficulty = ?, fsrs_reps = ?, fsrs_lapses = ?,
+        due_at = ?${masteredClause}, updated_at = datetime('now') WHERE id = ?`,
+      bindings,
+    );
+  }
+
   findOwned(id: string, studentId: string): Promise<{ id: string } | null> {
     return firstRow<{ id: string }>(this.db, 'SELECT id FROM error_records WHERE id = ? AND student_id = ?', [id, studentId]);
   }
@@ -308,6 +332,14 @@ export class D1ErrorRepository implements ErrorRepository {
       `UPDATE error_records SET ${fields.join(', ')}, updated_at = datetime('now') WHERE id = ?`,
       [...bindings, id],
     );
+  }
+
+  async normalizeOverdueToToday(): Promise<number> {
+    const result = await runSql(
+      this.db,
+      "UPDATE error_records SET due_at = datetime('now') WHERE date(due_at) < date('now') AND is_mastered = 0",
+    );
+    return result.meta.changes ?? 0;
   }
 }
 

@@ -1,8 +1,9 @@
 import { Hono } from 'hono';
-import { errorPatchSchema, errorQuerySchema } from '@camstudy/shared';
+import { errorPatchSchema, errorQuerySchema, errorReviewSchema } from '@camstudy/shared';
 import type { AppEnv } from '../env';
 import { ApiError, ok, parseJson, parseQuery } from '../lib/http';
 import { requireUser } from '../lib/auth';
+import { reviewErrorRecord, type ReviewRating } from '../services/review';
 
 export const errorRoutes = new Hono<AppEnv>();
 
@@ -58,4 +59,20 @@ errorRoutes.patch('/errors/:id', async (c) => {
     error_tags_json: input.error_tags_json,
   });
   return ok({ id: row.id, updated: true });
+});
+
+/** 复习自评：按 ts-fsrs 重排到期时间 */
+errorRoutes.post('/errors/:id/review', async (c) => {
+  const repo = c.get('ports').repositories.errors;
+  const user = await requireUser(c);
+  const id = c.req.param('id');
+  const input = await parseJson(c.req.raw, errorReviewSchema);
+  try {
+    return ok({ review: await reviewErrorRecord(repo, id, user.id, input.rating as ReviewRating) });
+  } catch (error) {
+    if (error instanceof Error && error.message === 'ERROR_RECORD_NOT_FOUND') {
+      throw new ApiError('NOT_FOUND', '错题记录不存在');
+    }
+    throw error;
+  }
 });
