@@ -109,7 +109,7 @@ export class D1AttemptRepository implements AttemptRepository {
   totals(attemptId: string): Promise<AttemptTotals | null> {
     return firstRow<AttemptTotals>(
       this.db,
-      'SELECT COALESCE(SUM(COALESCE(marks_gained, 0)), 0) AS score, COUNT(*) AS total, SUM(CASE WHEN marks_gained IS NULL THEN 1 ELSE 0 END) AS pending FROM attempt_answers WHERE attempt_id = ?',
+      'SELECT COALESCE(SUM(COALESCE(marks_gained, 0)), 0) AS score, COALESCE(SUM(marks_max), 0) AS marks_max, COUNT(*) AS total, SUM(CASE WHEN marks_gained IS NULL THEN 1 ELSE 0 END) AS pending FROM attempt_answers WHERE attempt_id = ?',
       [attemptId],
     );
   }

@@ -260,6 +260,8 @@ export interface SubjectRepository {
   findLatestVersion(subjectId: string): Promise<SyllabusVersionRecord | null>;
   listPrerequisites(subjectId: string): Promise<SubjectPrerequisiteRecord[]>;
   countRubricBands(subjectId: string, rubricKey: string): Promise<number>;
+  /** 等级标尺（as_a_e / igcse_a_star_g / a_level_a_star_e） */
+  findGradingScale(scaleKey: string): Promise<{ scale_key: string; qualification: string; bands_json: string } | null>;
   sumPaperDuration(subjectId: string, papers: string[], tier: string | null): Promise<number>;
   listPaperTypes(subjectId: string): Promise<string[]>;
 

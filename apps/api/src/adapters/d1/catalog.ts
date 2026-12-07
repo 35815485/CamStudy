@@ -163,6 +163,16 @@ export class D1SubjectRepository implements SubjectRepository {
     return Number(row?.total ?? 0);
   }
 
+  findGradingScale(
+    scaleKey: string,
+  ): Promise<{ scale_key: string; qualification: string; bands_json: string } | null> {
+    return firstRow<{ scale_key: string; qualification: string; bands_json: string }>(
+      this.db,
+      'SELECT key AS scale_key, qualification, bands_json FROM grading_scales WHERE key = ?',
+      [scaleKey],
+    );
+  }
+
   async sumPaperDuration(subjectId: string, papers: string[], tier: string | null): Promise<number> {
     const placeholders = papers.map(() => '?').join(',');
     const rows = await allRows<{ duration_min: number | null }>(

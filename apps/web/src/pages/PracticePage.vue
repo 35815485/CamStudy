@@ -78,6 +78,9 @@ const combos = ref<ComboDto[]>([]);
 const comboIndex = ref(0);
 const deadlineAt = ref<string | null>(null);
 const remainingSec = ref<number | null>(null);
+/** A Level 依赖 AS 成绩：可显式选择一条 carry_forward，留空则用已签发的 AS 成绩单 */
+const carryForwardId = ref('');
+const carryForwards = ref<Array<{ id: string; subject_id: string; as_series: string | null; marks: number | null; expires_at: string | null }>>([]);
 const timeUsedSec = ref<number | null>(null);
 const isOvertime = ref(false);
 const loReport = ref<Array<{ code: string; title_en: string; marks_gained: number; marks_max: number; loss_rate: number | null }>>([]);
@@ -181,9 +184,13 @@ async function startPractice(): Promise<void> {
       payload.papers = currentCombo.value.papers;
     }
     const exam = await api<{ exam: { id: string } }>('/exams', { method: 'POST', json: payload });
+    const attemptBody: Record<string, unknown> = { exam_id: exam.exam.id };
+    if (qualification.value === 'A_LEVEL' && carryForwardId.value) {
+      attemptBody.carry_forward_id = carryForwardId.value;
+    }
     const attempt = await api<{
       attempt: { id: string; deadline_at: string | null; duration_min: number | null };
-    }>('/attempts', { method: 'POST', json: { exam_id: exam.exam.id } });
+    }>('/attempts', { method: 'POST', json: attemptBody });
     attemptId.value = attempt.attempt.id;
     deadlineAt.value = attempt.attempt.deadline_at;
     timeUsedSec.value = null;
@@ -297,6 +304,13 @@ function questionById(id: string): QuestionItem | undefined {
 
 onMounted(() => {
   void loadSubjects().catch((e: unknown) => (error.value = e instanceof Error ? e.message : '加载失败'));
+  void api<{ carry_forward: typeof carryForwards.value }>('/me/carry-forward')
+    .then((payload) => {
+      carryForwards.value = payload.carry_forward;
+    })
+    .catch(() => {
+      carryForwards.value = [];
+    });
 });
 
 onUnmounted(() => stopTimer());
@@ -346,6 +360,15 @@ onUnmounted(() => stopTimer());
           <select v-model="tier" class="input">
             <option value="CORE">Core</option>
             <option value="EXTENDED">Extended</option>
+          </select>
+        </label>
+        <label v-if="qualification === 'A_LEVEL'">
+          AS 成绩 / carry_forward
+          <select v-model="carryForwardId" class="input">
+            <option value="">自动（已签发 AS 成绩单）</option>
+            <option v-for="cf in carryForwards" :key="cf.id" :value="cf.id">
+              {{ cf.subject_id }} · {{ cf.as_series ?? '未填考季' }} · {{ cf.marks ?? '—' }} 分
+            </option>
           </select>
         </label>
         <label>

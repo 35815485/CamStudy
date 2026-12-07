@@ -25,6 +25,19 @@ interface AnswerDetail {
   answer: unknown;
 }
 
+interface AsResult {
+  id: string;
+  attempt_id: string;
+  qualification: string;
+  marks_gained: number;
+  marks_max: number;
+  percentage: number;
+  grade: string | null;
+  band_configured: boolean;
+  review_status: string;
+  created_at: string;
+}
+
 interface ReportData {
   attempt: {
     id: string;
@@ -36,6 +49,7 @@ interface ReportData {
     score: number;
     max_score: number;
     review_status: string | null;
+    qualification: string | null;
   };
   by_learning_outcome: Array<{
     code: string;
@@ -51,6 +65,9 @@ const route = useRoute();
 const view = ref<'student' | 'teacher'>((route.query.view as 'student' | 'teacher') === 'teacher' ? 'teacher' : 'student');
 const report = ref<ReportData | null>(null);
 const error = ref('');
+const asResult = ref<AsResult | null>(null);
+const resultBusy = ref(false);
+const resultError = ref('');
 
 const attemptId = computed(() => String(route.params.id ?? ''));
 const timeLabel = computed(() => {
@@ -72,6 +89,20 @@ function formatAnswer(detail: AnswerDetail): string {
   if (Array.isArray(value)) return value.join(', ');
   if (value === null || value === undefined || value === '') return '（未作答）';
   return String(value);
+}
+
+/** AS 独立认证：单次作答签发一次快照，重复点击返回已签发成绩单 */
+async function issueAsResult(): Promise<void> {
+  resultBusy.value = true;
+  resultError.value = '';
+  try {
+    const payload = await api<{ result: AsResult }>(`/attempts/${attemptId.value}/result`, { method: 'POST' });
+    asResult.value = payload.result;
+  } catch (e) {
+    resultError.value = e instanceof Error ? e.message : '成绩单签发失败';
+  } finally {
+    resultBusy.value = false;
+  }
 }
 
 /** 生成自包含 HTML 并在浏览器里打印/另存为 PDF（不占用 Worker CPU） */
@@ -131,6 +162,13 @@ function exportPdf(): void {
       }</div></div>
       <div>得分 ${report.value.attempt.score} / ${report.value.attempt.max_score}</div>
     </div>
+    ${
+      asResult.value
+        ? `<div class="muted">AS 成绩单：${asResult.value.marks_gained} / ${asResult.value.marks_max} · ${asResult.value.percentage}% · 等级 ${
+            asResult.value.grade ?? '—（未配置分数线）'
+          }</div>`
+        : ''
+    }
     ${loRows ? `<table><thead><tr><th>Learning outcome</th><th>得分/满分</th><th>失分率</th></tr></thead><tbody>${loRows}</tbody></table>` : ''}
     ${rows}
     </body></html>`;
@@ -149,6 +187,14 @@ function exportPdf(): void {
 onMounted(async () => {
   try {
     report.value = await api<ReportData>(`/attempts/${attemptId.value}/report`);
+    if (report.value.attempt.qualification === 'AS') {
+      try {
+        const payload = await api<{ result: AsResult }>(`/attempts/${attemptId.value}/result`);
+        asResult.value = payload.result;
+      } catch {
+        asResult.value = null;
+      }
+    }
   } catch (e) {
     error.value = e instanceof Error ? e.message : '报告加载失败';
   }
@@ -181,6 +227,31 @@ onMounted(async () => {
         <span v-if="report.attempt.is_overtime" class="badge bad">超时提交</span>
         <span v-else class="badge ok">按时提交</span>
       </p>
+
+      <div v-if="report.attempt.qualification === 'AS'" class="draft-item">
+        <h3>AS 成绩单</h3>
+        <template v-if="asResult">
+          <p class="small">
+            得分 {{ asResult.marks_gained }} / {{ asResult.marks_max }} · 百分比
+            <strong>{{ asResult.percentage }}%</strong>
+          </p>
+          <p class="small">
+            等级：<strong>{{ asResult.grade ?? '—' }}</strong>
+            <span v-if="!asResult.band_configured" class="muted">（未配置 AS 分数线，按规则只出百分比）</span>
+          </p>
+          <p class="small muted">
+            签发 {{ asResult.created_at }} ·
+            {{ asResult.review_status === 'pending_review' ? '含待复核题目' : '已判分' }}
+          </p>
+        </template>
+        <template v-else>
+          <p class="small muted">AS 可独立认证：本份作答可签发成绩单（含未复核题时标记待复核）。</p>
+          <button class="btn primary" type="button" :disabled="resultBusy" @click="issueAsResult">
+            {{ resultBusy ? '签发中…' : '生成 AS 成绩单' }}
+          </button>
+        </template>
+        <p v-if="resultError" class="badge bad">{{ resultError }}</p>
+      </div>
       <div v-if="report.by_learning_outcome.length" class="draft-item">
         <h3>按 LO 报告</h3>
         <div v-for="row in report.by_learning_outcome" :key="row.code" class="small">

@@ -5,6 +5,10 @@ import type { TaskScheduler } from './tasks';
 import type { AuthRepository } from './repositories/auth';
 import type { SubjectRepository, SyllabusRepository, QuestionRepository, ExamRepository } from './repositories/catalog';
 import type { AttemptRepository, ErrorRepository, VocabRepository } from './repositories/learning';
+import type {
+  CarryForwardRepository,
+  QualificationResultRepository,
+} from './repositories/qualifications';
 import type { ImportRepository, PaperRepository, BuildRepository } from './repositories/content';
 import type { LlmRepository, RagRepository } from './repositories/ai';
 
@@ -15,6 +19,7 @@ export * from './tasks';
 export * from './repositories/auth';
 export * from './repositories/catalog';
 export * from './repositories/learning';
+export * from './repositories/qualifications';
 export * from './repositories/content';
 export * from './repositories/ai';
 
@@ -26,6 +31,8 @@ export interface Repositories {
   exams: ExamRepository;
   attempts: AttemptRepository;
   errors: ErrorRepository;
+  results: QualificationResultRepository;
+  carryForward: CarryForwardRepository;
   vocab: VocabRepository;
   imports: ImportRepository;
   papers: PaperRepository;

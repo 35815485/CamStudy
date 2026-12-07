@@ -15,7 +15,7 @@ const accounts = {
   student: { email: process.env.STUDENT_EMAIL ?? 'student@camstudy.local', password: process.env.STUDENT_PASSWORD ?? 'Student@2026' },
 };
 
-const jar = { admin: '', student: '' };
+const jar = { admin: '', student: '', p3: '' };
 const results = [];
 const createdProviderIds = [];
 
@@ -343,6 +343,121 @@ async function testMisc() {
   check('P1-03a', '会话与角色正确', me.status === 200 && me.json?.data?.user?.role === 'student', `role=${me.json?.data?.user?.role}`);
 }
 
+// ---------- P3. AS 独立认证 / A Level 依赖 ----------
+async function testP3() {
+  const stamp = Date.now();
+  const email = `p3_${stamp}@camstudy.local`;
+  await request('POST', api('/auth/register'), { body: { email, password: 'Student@2026', name_en: 'P3 Student' } });
+  jar.p3 = '';
+  const login = await request('POST', api('/auth/login'), { role: 'p3', body: { email, password: 'Student@2026' } });
+  if (login.status !== 200) throw new Error('P3 学生登录失败');
+
+  const createApprovedQuestion = async (subjectId, stem) => {
+    const created = await request('POST', api('/questions'), {
+      role: 'admin',
+      body: {
+        subject_id: subjectId,
+        qualification: 'AS',
+        paper_type: 'P1',
+        question_type: 'single_choice',
+        stem_en: stem,
+        stem_zh: `${stem}（中文）`,
+        options_en_json: ['A', 'B'],
+        options_zh_json: ['A', 'B'],
+        correct_answer: 'A',
+        marks_max: 10,
+        grading_mode: 'mark_points',
+        mark_scheme_en_json: [{ point_en: 'A', point_zh: 'A', marks: 10 }],
+        mark_scheme_zh_json: [{ point_en: 'A', point_zh: 'A', marks: 10 }],
+      },
+    });
+    const id = created.json?.data?.question?.id;
+    await approve(id);
+    return id;
+  };
+
+  const q9709 = await createApprovedQuestion('s_9709', `P3 AS ${stamp}`);
+  const q9702 = await createApprovedQuestion('s_9702', `P3 AL ${stamp}`);
+
+  const createExam = (subjectId, qualification, papers, questionIds) =>
+    request('POST', api('/exams'), {
+      role: 'admin',
+      body: { subject_id: subjectId, qualification, tier: null, papers, exam_type: 'paper_sim', question_ids: questionIds },
+    });
+
+  const asExam = await createExam('s_9709', 'AS', ['P1', 'P2'], [q9709]);
+  const al9709 = await createExam('s_9709', 'A_LEVEL', ['P1', 'P3', 'P4', 'P5'], [q9709]);
+  const al9702 = await createExam('s_9702', 'A_LEVEL', ['P1', 'P2', 'P3', 'P4', 'P5'], [q9702]);
+
+  const asAttempt = await request('POST', api('/attempts'), { role: 'p3', body: { exam_id: asExam.json?.data?.exam?.id } });
+  const asAttemptId = asAttempt.json?.data?.attempt?.id;
+  await request('POST', api(`/attempts/${asAttemptId}/submit`), {
+    role: 'p3',
+    body: { answers: [{ question_id: q9709, answer_json: 'A' }] },
+  });
+
+  const issued = await request('POST', api(`/attempts/${asAttemptId}/result`), { role: 'p3' });
+  const result = issued.json?.data?.result;
+  check(
+    'P3-01',
+    'AS 作答可签发成绩单（未配分数线只出百分比）',
+    issued.status === 201 && result?.percentage === 100 && result?.grade === null && result?.band_configured === false,
+    `status=${issued.status} pct=${result?.percentage} grade=${result?.grade}`,
+  );
+
+  const again = await request('POST', api(`/attempts/${asAttemptId}/result`), { role: 'p3' });
+  check('P3-02', '重复签发返回同一快照', again.status === 201 && again.json?.data?.result?.id === result?.id, `id=${again.json?.data?.result?.id}`);
+
+  const blocked = await request('POST', api('/attempts'), { role: 'p3', body: { exam_id: al9702.json?.data?.exam?.id } });
+  check(
+    'P3-03',
+    'A Level 无 AS 成绩 → 400 AS_RESULT_REQUIRED',
+    blocked.status === 400 && blocked.json?.error?.code === 'AS_RESULT_REQUIRED',
+    `status=${blocked.status} code=${blocked.json?.error?.code}`,
+  );
+
+  const cf = await request('POST', api('/me/carry-forward'), {
+    role: 'p3',
+    body: { subject_id: 's_9702', as_series: '2026-06', papers: ['P1', 'P2', 'P3'], marks: 240, expires_at: '2027-06-30' },
+  });
+  const withCf = await request('POST', api('/attempts'), {
+    role: 'p3',
+    body: { exam_id: al9702.json?.data?.exam?.id, carry_forward_id: cf.json?.data?.carry_forward?.id },
+  });
+  check(
+    'P3-04',
+    'carry_forward 放行 A Level 作答',
+    cf.status === 201 && withCf.status === 201 && withCf.json?.data?.attempt?.as_dependency?.source === 'carry_forward',
+    `status=${withCf.status} source=${withCf.json?.data?.attempt?.as_dependency?.source}`,
+  );
+
+  const expiredCf = await request('POST', api('/me/carry-forward'), {
+    role: 'p3',
+    body: { subject_id: 's_9702', marks: 100, expires_at: '2020-01-01' },
+  });
+  const expiredAttempt = await request('POST', api('/attempts'), {
+    role: 'p3',
+    body: { exam_id: al9702.json?.data?.exam?.id, carry_forward_id: expiredCf.json?.data?.carry_forward?.id },
+  });
+  check(
+    'P3-05',
+    '过期 carry_forward 被拒',
+    expiredAttempt.status === 400 && expiredAttempt.json?.error?.code === 'CARRY_FORWARD_INVALID',
+    `code=${expiredAttempt.json?.error?.code}`,
+  );
+
+  const alOk = await request('POST', api('/attempts'), { role: 'p3', body: { exam_id: al9709.json?.data?.exam?.id } });
+  check(
+    'P3-06',
+    '已有 AS 成绩后同科目 A Level 可作答',
+    alOk.status === 201 && alOk.json?.data?.attempt?.as_dependency?.source === 'as_result',
+    `status=${alOk.status}`,
+  );
+
+  const mine = await request('GET', api('/me/results?qualification=AS'), { role: 'p3' });
+  check('P3-07', '我的 AS 成绩单列表可查', mine.status === 200 && (mine.json?.data?.results ?? []).length >= 1, `count=${(mine.json?.data?.results ?? []).length}`);
+}
+
 async function main() {
   await ensureAccounts();
   await testA();
@@ -351,9 +466,10 @@ async function main() {
   await testE();
   await testG();
   await testMisc();
+  await testP3();
 
   const failed = results.filter((item) => !item.pass);
-  console.log(`\n阶段 1 API 自测：共 ${results.length} 项，通过 ${results.length - failed.length}，失败 ${failed.length}`);
+  console.log(`\nAPI 自测（阶段 1 + 阶段 3）：共 ${results.length} 项，通过 ${results.length - failed.length}，失败 ${failed.length}`);
   if (failed.length) {
     console.log('失败项：', failed.map((item) => item.id).join(', '));
     process.exitCode = 1;

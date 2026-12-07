@@ -35,6 +35,8 @@ export interface AttemptAnswerRecord {
 
 export interface AttemptTotals {
   score: number;
+  /** 已作答/未作答题目的满分合计 */
+  marks_max: number;
   total: number;
   pending: number;
 }

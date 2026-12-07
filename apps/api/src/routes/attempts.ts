@@ -8,6 +8,7 @@ import { randomHex } from '../lib/crypto';
 import { gradeObjective, isObjectiveQuestion, marksFromHitPoints, parseMarkPoints } from '../services/grading';
 import { getQuestionRow } from '../services/questions';
 import { recordWrongAnswer } from '../services/wrongAnswers';
+import { assertALevelEligibility } from '../services/qualificationResults';
 
 export const attemptRoutes = new Hono<AppEnv>();
 
@@ -57,6 +58,12 @@ attemptRoutes.post('/attempts', async (c) => {
     throw new ApiError('FORBIDDEN', '该考试包含未审核题目');
   }
 
+  // P3-03：A Level 依赖 AS —— 学生开始 A_LEVEL 作答前必须有 AS 成绩单或 carry_forward
+  const asDependency =
+    exam.qualification === 'A_LEVEL' && user.role === 'student'
+      ? await assertALevelEligibility(ports, user.id, exam.subject_id, input.carry_forward_id)
+      : null;
+
   const maxScore = rows.reduce((sum, row) => sum + Number(row.marks_max), 0);
   const id = `att_${randomHex(8)}`;
   // 计时模考：开始作答即锁定截止时间；到点仍接受提交，但会标记超时
@@ -80,6 +87,7 @@ attemptRoutes.post('/attempts', async (c) => {
         max_score: maxScore,
         duration_min: durationMin > 0 ? durationMin : null,
         deadline_at: deadlineAt,
+        as_dependency: asDependency,
       },
       questions: rows.map((row) => ({ id: row.id, marks_max: row.marks_max })),
     },
@@ -201,6 +209,7 @@ attemptRoutes.get('/attempts/:id/report', async (c) => {
   const details = await buildAnswerDetails(ports, attempt.id);
   const objectiveTotal = details.reduce((sum, item) => sum + (item.marks_gained ?? 0), 0);
   const pending = details.filter((item) => item.marks_gained === null).length;
+  const exam = await ports.repositories.exams.findById(attempt.exam_id);
 
   // 按 LO 聚合（SPEC F3）：得分 / 满分 / 失分率；一题多 LO 时该题分数会计入每个关联 LO
   const loRows = await ports.repositories.attempts.reportByLearningOutcome(attempt.id);
@@ -230,6 +239,7 @@ attemptRoutes.get('/attempts/:id/report', async (c) => {
       score: attempt.score ?? objectiveTotal,
       max_score: attempt.max_score,
       review_status: attempt.review_status,
+      qualification: exam?.qualification ?? null,
     },
     summary: { pending_review: pending, total_questions: details.length },
     by_learning_outcome: byLearningOutcome,

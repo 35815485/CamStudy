@@ -109,6 +109,24 @@ export const examCreateSchema = examValidateSchema.extend({
 
 export const attemptCreateSchema = z.object({
   exam_id: z.string().min(1),
+  /** A Level 作答必须先有 AS 成绩：可显式关联一条 carry_forward，否则用已签发的 AS 成绩单 */
+  carry_forward_id: z.string().min(1).optional(),
+});
+
+/** AS 成绩快照（carry_forward）：学生自填，导师可改 */
+export const carryForwardCreateSchema = z.object({
+  subject_id: z.string().min(1),
+  as_series: z.string().trim().max(50).optional(),
+  papers: z.array(z.string().min(1)).default([]),
+  marks: z.number().int().nonnegative(),
+  expires_at: z.string().trim().min(1).optional(),
+});
+
+export const carryForwardUpdateSchema = carryForwardCreateSchema.partial();
+
+export const resultQuerySchema = z.object({
+  qualification: qualificationSchema.optional(),
+  subject_id: z.string().optional(),
 });
 
 export const attemptSubmitSchema = z.object({
