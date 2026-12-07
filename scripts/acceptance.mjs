@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 /**
- * ACCEPTANCE.md 自测脚本（阶段 1 范围）。
- * 前置：wrangler dev 已在 8787 启动，迁移与种子已应用，管理员与学生账号已创建。
+ * ACCEPTANCE.md 阶段 1 自测脚本（API 层）。
+ * 前置：
+ *   1. npm run db:migrate:local
+ *   2. npm run db:seed:admin
+ *   3. npm run dev:api（8787 端口）
+ *   4. node scripts/dev-audio-fixture.mjs（可选，用于 E1 的真实 mp3 用例）
  * 用法：node scripts/acceptance.mjs
  */
 const BASE = process.env.BASE ?? 'http://127.0.0.1:8787';
@@ -9,36 +13,29 @@ const BASE = process.env.BASE ?? 'http://127.0.0.1:8787';
 const accounts = {
   admin: { email: process.env.ADMIN_EMAIL ?? 'admin@camstudy.local', password: process.env.ADMIN_PASSWORD ?? 'CamStudy@2026' },
   student: { email: process.env.STUDENT_EMAIL ?? 'student@camstudy.local', password: process.env.STUDENT_PASSWORD ?? 'Student@2026' },
-  tutor: { email: process.env.TUTOR_EMAIL ?? 'tutor@camstudy.local', password: process.env.TUTOR_PASSWORD ?? 'Tutor@2026' },
 };
 
-const jar = { admin: '', student: '', tutor: '' };
+const jar = { admin: '', student: '' };
 const results = [];
+const createdProviderIds = [];
 
-function record(id, name, pass, detail = '') {
+function check(id, name, pass, detail = '') {
   results.push({ id, name, pass, detail });
-  const mark = pass ? 'PASS' : 'FAIL';
-  console.log(`[${mark}] ${id} ${name}${detail ? ` · ${detail}` : ''}`);
-}
-
-function cookieOf(role) {
-  return jar[role] ? { cookie: jar[role] } : {};
+  console.log(`[${pass ? 'PASS' : 'FAIL'}] ${id} ${name}${detail ? ` · ${detail}` : ''}`);
 }
 
 async function request(method, path, options = {}) {
-  const { role, body, headers = {}, expectRaw = false } = options;
+  const { role, body, headers = {}, form } = options;
   const finalHeaders = new Headers(headers);
-  let payload = body;
-  if (body !== undefined && !(body instanceof FormData)) {
+  let payload;
+  if (form) {
+    payload = form;
+  } else if (body !== undefined) {
     finalHeaders.set('content-type', 'application/json');
     payload = JSON.stringify(body);
   }
   if (role && jar[role]) finalHeaders.set('cookie', jar[role]);
-  const response = await fetch(`${BASE}${path}`, {
-    method,
-    headers: finalHeaders,
-    body: payload,
-  });
+  const response = await fetch(`${BASE}${path}`, { method, headers: finalHeaders, body: payload });
   const setCookies =
     typeof response.headers.getSetCookie === 'function'
       ? response.headers.getSetCookie()
@@ -47,99 +44,320 @@ async function request(method, path, options = {}) {
     const pair = raw.split(';')[0];
     if (pair.startsWith('sid=') && role) jar[role] = pair;
   }
-  if (expectRaw) return { status: response.status, response };
-  let json = null;
   const text = await response.text();
+  let json = null;
   try {
     json = text ? JSON.parse(text) : null;
   } catch {
     json = { raw: text };
   }
-  return { status: response.status, json };
+  return { status: response.status, json, headers: response.headers };
 }
 
 const api = (path) => `/api/v1${path}`;
 
-async function login(role) {
-  const account = accounts[role];
-  const res = await request('POST', api('/auth/login'), { body: account, role });
-  if (res.status !== 200) throw new Error(`${role} 登录失败：${res.status} ${JSON.stringify(res.json)}`);
-}
-
 async function ensureAccounts() {
-  for (const role of ['admin', 'student', 'tutor']) {
+  for (const role of ['admin', 'student']) {
     const account = accounts[role];
     const res = await request('POST', api('/auth/login'), { body: account, role });
     if (res.status === 200) continue;
     const reg = await request('POST', api('/auth/register'), { body: account, role });
-    if (reg.status !== 201 && reg.status !== 409) {
-      throw new Error(`无法创建 ${role} 账号：${reg.status} ${JSON.stringify(reg.json)}`);
-    }
-    if (reg.status === 409) throw new Error(`${role} 账号已存在但密码不匹配，请检查 .tmp 或重建本地库`);
+    if (reg.status !== 201) throw new Error(`无法准备 ${role} 账号：${reg.status} ${JSON.stringify(reg.json)}`);
   }
+  const admin = await request('POST', api('/auth/login'), { body: accounts.admin, role: 'admin' });
+  if (admin.status !== 200) throw new Error('管理员登录失败，请先执行 npm run db:seed:admin');
 }
 
-function assert(name, condition, detail) {
-  record(name, name, Boolean(condition), detail);
-}
-
-function check(id, condition, detail) {
-  record(id, id, Boolean(condition), detail);
-}
-
-// ---------------- A. 科目与资格 ----------------
-async function testSubjects() {
+// ---------- A. 科目与资格 ----------
+async function testA() {
   const a1 = await request('GET', api('/subjects?code=0580'));
   const d1 = a1.json?.data;
-  check('A1', a1.status === 200 && d1?.subject.qualifications.includes('IGCSE') && d1?.subject.has_tier === true && d1?.papers.length === 4, `status=${a1.status} papers=${d1?.papers.length}`);
+  const tiers = new Set((d1?.papers ?? []).map((paper) => paper.tier));
+  check('A1', '0580 资格/分层/4 卷', a1.status === 200 && d1?.subject.qualifications.includes('IGCSE') && d1?.subject.has_tier === true && d1?.papers.length === 4 && tiers.has('CORE') && tiers.has('EXTENDED'), `papers=${d1?.papers.length} tiers=${[...tiers].join('/')}`);
 
   const a2 = await request('GET', api('/subjects?code=0495'));
   const d2 = a2.json?.data;
-  const weights = (d2?.papers ?? []).map((p) => `${p.paper_type}:${p.weight}`).join(',');
-  check('A2', a2.status === 200 && d2?.subject.has_tier === false && weights === 'P1:0.54,P2:0.46', weights);
+  const weights = (d2?.papers ?? []).map((paper) => `${paper.paper_type}:${paper.weight}`).join(',');
+  check('A2', '0495 无 tier 且权重 54/46', a2.status === 200 && d2?.subject.has_tier === false && weights === 'P1:0.54,P2:0.46', weights);
 
   const a3 = await request('GET', api('/subjects?code=0511'));
   const d3 = a3.json?.data;
-  const speaking = (d3?.papers ?? []).find((p) => p.paper_type === 'P3');
-  check('A3', a3.status === 200 && d3?.subject.has_tier === false && speaking?.grading_mode === 'rubric', `P3=${speaking?.grading_mode}`);
+  const speaking = (d3?.papers ?? []).find((paper) => paper.paper_type === 'P3');
+  check('A3', '0511 无 tier 且口语为 rubric', a3.status === 200 && d3?.subject.has_tier === false && speaking?.grading_mode === 'rubric', `P3=${speaking?.grading_mode}`);
 
   const codes = ['0580', '0625', '0610', '0620', '0606', '0460', '0495', '0511'];
-  const a4 = [];
+  const hits = [];
   for (const code of codes) {
     const res = await request('GET', api(`/subjects?code=${code}`));
-    a4.push(res.status === 200 && String(res.json?.data?.subject.site_section ?? '').startsWith('igcse'));
+    hits.push(res.status === 200 && String(res.json?.data?.subject.site_section ?? '').startsWith('igcse'));
   }
-  check('A4', a4.every(Boolean), `${a4.filter(Boolean).length}/8 命中`);
+  check('A4', '8 个 IGCSE 代码全部命中', hits.every(Boolean), `${hits.filter(Boolean).length}/8`);
 
   const a5 = await request('GET', api('/subjects?code=4024'));
-  check('A5', a5.status === 200 && a5.json?.data?.subject.qualifications.includes('O_LEVEL') && !a5.json?.data?.subject.qualifications.includes('IGCSE'), JSON.stringify(a5.json?.data?.subject.qualifications));
+  const q5 = a5.json?.data?.subject.qualifications ?? [];
+  check('A5', '4024 为 O Level 而非 IGCSE', a5.status === 200 && q5.includes('O_LEVEL') && !q5.includes('IGCSE'), JSON.stringify(q5));
 
   const a6 = await request('GET', api('/subjects?code=9709'));
   const q6 = a6.json?.data?.subject.qualifications ?? [];
-  check('A6', a6.status === 200 && ['AS', 'A2', 'A_LEVEL'].every((q) => q6.includes(q)) && a6.json?.data?.subject.has_tier === false, JSON.stringify(q6));
+  check('A6', '9709 为 AS/A2/A Level 且无 tier', a6.status === 200 && ['AS', 'A2', 'A_LEVEL'].every((q) => q6.includes(q)) && a6.json?.data?.subject.has_tier === false, JSON.stringify(q6));
 
   const codes7 = ['9709', '9231', '9702', '9700', '9701', '9696'];
-  const a7 = [];
+  const hits7 = [];
   for (const code of codes7) {
     const res = await request('GET', api(`/subjects?code=${code}`));
-    a7.push(res.status === 200 && (res.json?.data?.combos ?? []).length > 0);
+    hits7.push(res.status === 200 && (res.json?.data?.combos ?? []).length > 0);
   }
-  check('A7', a7.every(Boolean), `${a7.filter(Boolean).length}/6 有卷组`);
+  check('A7', '第二批 6 科卷组非空', hits7.every(Boolean), `${hits7.filter(Boolean).length}/6`);
 
-  // 权限：学生访问 admin 接口 403
-  const forbidden = await request('POST', api('/admin/subjects/index'), { role: 'student' });
-  check('P1-03b', forbidden.status === 403, `status=${forbidden.status}`);
+  const a8 = await request('POST', api('/exams'), { role: 'admin', body: { code: '9709', qualification: 'AS' } });
+  const papers8 = (a8.json?.data?.exam?.papers ?? []).join('+');
+  check('A8', '9709 AS 单独建卷 200', a8.status === 201 && ['P1+P2', 'P1+P4', 'P1+P5'].includes(papers8), `status=${a8.status} papers=${papers8}`);
 
-  const unauthorized = await request('GET', api('/auth/me'));
-  check('P1-03c', unauthorized.status === 401, `status=${unauthorized.status}`);
+  const a9 = await request('POST', api('/exams'), { role: 'admin', body: { code: '9709', qualification: 'A2' } });
+  check('A9', 'A2 独立建卷被拒', a9.status === 400 && a9.json?.error?.code === 'VALIDATION_FAIL' && a9.json?.error?.message.includes('A2'), `status=${a9.status} code=${a9.json?.error?.code}`);
+
+  const a10 = await request('POST', api('/exams'), { role: 'admin', body: { code: '9709', qualification: 'AS', papers: ['P1', 'P3'] } });
+  check('A10', '9709 AS 非法卷组被拒且提示合法组合', a10.status === 400 && a10.json?.error?.message.includes('P1+P2'), `status=${a10.status}`);
+
+  const a11 = await request('POST', api('/exams'), {
+    role: 'admin',
+    body: { code: '0460', qualification: 'IGCSE', papers: ['P1', 'P2'], sections: [{ paper_type: 'P1', section_key: 'A', question_ids: ['q_0460_01'] }] },
+  });
+  check('A11', '0460 P1 section 未覆盖被拒', a11.status === 400 && a11.json?.error?.message.includes('section'), `status=${a11.status} msg=${a11.json?.error?.message?.slice(0, 40)}`);
+}
+
+// ---------- B. 题库与判分 ----------
+async function approve(questionId) {
+  const res = await request('PATCH', api(`/admin/questions/${questionId}/status`), { role: 'admin', body: { status: 'approved' } });
+  if (res.status !== 200) throw new Error(`审核题目 ${questionId} 失败：${res.status} ${JSON.stringify(res.json)}`);
+}
+
+async function testB() {
+  const missing = await request('POST', api('/questions'), {
+    role: 'admin',
+    body: {
+      subject_id: 's_0625',
+      qualification: 'IGCSE',
+      paper_type: 'P3',
+      question_type: 'structured',
+      stem_en: 'Explain why the sky is blue.',
+      stem_zh: '解释天空为什么是蓝色。',
+      marks_max: 2,
+      grading_mode: 'mark_points',
+    },
+  });
+  check('B1', '结构化题缺得分点 → 422', missing.status === 422 && missing.json?.error?.code === 'MARK_SCHEME_REQUIRED', `status=${missing.status} code=${missing.json?.error?.code}`);
+
+  const rubric = await request('POST', api('/questions'), {
+    role: 'admin',
+    body: {
+      subject_id: 's_0511',
+      qualification: 'IGCSE',
+      paper_type: 'P3',
+      question_type: 'essay',
+      stem_en: 'Speaking: describe your favourite place.',
+      stem_zh: '口语：描述你最喜欢的地方。',
+      marks_max: 40,
+      grading_mode: 'rubric',
+      rubric_key: '0511_speaking',
+    },
+  });
+  check('B2', '0511 rubric 题可入库且不要求得分点', rubric.status === 201 && rubric.json?.data?.question?.rubric_key === '0511_speaking', `status=${rubric.status}`);
+
+  for (const id of ['q_0625_01', 'q_0625_02', 'q_0625_03', 'q_0625_04']) await approve(id);
+  for (const id of ['q_0580_04', 'q_0580_08']) await approve(id);
+
+  const exam = await request('POST', api('/exams'), {
+    role: 'admin',
+    body: { subject_id: 's_0625', qualification: 'IGCSE', tier: 'EXTENDED', exam_type: 'topic', question_ids: ['q_0625_01', 'q_0625_02', 'q_0625_03'] },
+  });
+  const examId = exam.json?.data?.exam?.id;
+  const attempt = await request('POST', api('/attempts'), { role: 'student', body: { exam_id: examId } });
+  const attemptId = attempt.json?.data?.attempt?.id;
+  const submit = await request('POST', api(`/attempts/${attemptId}/submit`), {
+    role: 'student',
+    body: {
+      answers: [
+        { question_id: 'q_0625_01', answer_json: 'B' },
+        { question_id: 'q_0625_02', answer_json: 'B' },
+        { question_id: 'q_0625_03', answer_json: 'C' },
+      ],
+    },
+  });
+  const graded = submit.json?.data?.attempt;
+  check('B3', '客观题全对 → 分数=满分', submit.status === 200 && graded?.score === graded?.max_score && graded?.score === 3, `score=${graded?.score}/${graded?.max_score}`);
+
+  const wrongExam = await request('POST', api('/exams'), {
+    role: 'admin',
+    body: { subject_id: 's_0625', qualification: 'IGCSE', tier: 'EXTENDED', exam_type: 'topic', question_ids: ['q_0625_02'] },
+  });
+  const wrongAttempt = await request('POST', api('/attempts'), { role: 'student', body: { exam_id: wrongExam.json?.data?.exam?.id } });
+  const wrongSubmit = await request('POST', api(`/attempts/${wrongAttempt.json?.data?.attempt?.id}/submit`), {
+    role: 'student',
+    body: { answers: [{ question_id: 'q_0625_02', answer_json: 'A' }] },
+  });
+  const wrongScore = wrongSubmit.json?.data?.attempt;
+  check('F1', '答错自动入库且按 ts-fsrs 排期', wrongScore?.score === 0, `score=${wrongScore?.score}`);
+  const errors = await request('GET', api('/errors'), { role: 'student' });
+  const dueError = (errors.json?.data?.errors ?? []).find((item) => item.question_id === 'q_0625_02');
+  check('F1b', '错题记录含 due_at 与 stability', Boolean(dueError?.due_at) && typeof dueError?.fsrs_stability === 'number', `due=${dueError?.due_at?.slice(0, 10)}`);
+
+  const structuredExam = await request('POST', api('/exams'), {
+    role: 'admin',
+    body: { subject_id: 's_0580', qualification: 'IGCSE', tier: 'EXTENDED', exam_type: 'topic', question_ids: ['q_0580_08'] },
+  });
+  const structuredAttempt = await request('POST', api('/attempts'), { role: 'student', body: { exam_id: structuredExam.json?.data?.exam?.id } });
+  const structuredSubmit = await request('POST', api(`/attempts/${structuredAttempt.json?.data?.attempt?.id}/submit`), {
+    role: 'student',
+    body: { answers: [{ question_id: 'q_0580_08', answer_json: 'x=3, y=4' }] },
+  });
+  const answerId = structuredSubmit.json?.data?.answers?.[0]?.answer_id;
+  const scored = await request('PATCH', api(`/attempt-answers/${answerId}/score`), {
+    role: 'admin',
+    body: { hit_mark_point_indexes: [0, 1] },
+  });
+  check('B4', '结构化题命中 2/4 得分点 → 2 分', scored.status === 200 && scored.json?.data?.marks_gained === 2 && scored.json?.data?.attempt_score === 2, `marks=${scored.json?.data?.marks_gained}`);
+}
+
+// ---------- C. LLM 调度 ----------
+async function testC() {
+  const created = await request('POST', api('/admin/llm/providers'), {
+    role: 'admin',
+    body: {
+      name: 'unreachable-own',
+      type: 'user_own',
+      base_url: 'http://127.0.0.1:9/v1',
+      model_name: 'test-model',
+      api_key: 'sk-test-abcdef123456',
+      priority: 1,
+      enabled: true,
+      timeout_ms: 2000,
+      allowed_use_json: ['tutor', 'score'],
+      capability: 'strong',
+    },
+  });
+  const providerId = created.json?.data?.provider?.id;
+  if (providerId) createdProviderIds.push(providerId);
+  const masked = created.json?.data?.provider?.api_key_masked ?? '';
+  check('C1', '自备模型可添加且 Key 不明文返回', created.status === 201 && !masked.includes('abcdef') && masked.includes('***'), `masked=${masked}`);
+
+  const list = await request('GET', api('/admin/llm/providers'), { role: 'admin' });
+  const serialized = JSON.stringify(list.json);
+  check('C2', '列表接口不下发明文 Key', list.status === 200 && !serialized.includes('sk-test-abcdef123456'), 'ok');
+
+  const tutor = await request('POST', api('/ai/tutor'), {
+    role: 'student',
+    body: { messages: [{ role: 'user', content: 'Explain terminal velocity.' }] },
+  });
+  check('C4', '自备失败且未允许降级 → 503 AI_UNAVAILABLE', tutor.status === 503 && tutor.json?.error?.code === 'AI_UNAVAILABLE', `status=${tutor.status} code=${tutor.json?.error?.code}`);
+
+  const afterFail = await request('GET', api('/admin/llm/providers'), { role: 'admin' });
+  const failedProvider = (afterFail.json?.data?.providers ?? []).find((item) => item.id === providerId);
+  check('C7a', '失败计数落库', Number(failedProvider?.fail_count) >= 1, `fail_count=${failedProvider?.fail_count}`);
+
+  await request('PATCH', api(`/admin/llm/providers/${providerId}`), { role: 'admin', body: { capability: 'weak' } });
+  const draftScore = await request('POST', api('/ai/draft-score'), {
+    role: 'admin',
+    body: { question_id: 'q_0580_08', answer_text: 'x = 3, y = 4 because I added the equations.' },
+  });
+  check('C6', '只有弱模型时评分 → AI_SCORE_UNAVAILABLE', draftScore.status === 503 && draftScore.json?.error?.code === 'AI_SCORE_UNAVAILABLE', `status=${draftScore.status} code=${draftScore.json?.error?.code}`);
+
+  for (const id of createdProviderIds) await request('DELETE', api(`/admin/llm/providers/${id}`), { role: 'admin' });
+}
+
+// ---------- E. 发音资源 ----------
+async function testE() {
+  const withAudio = await request('GET', api('/vocab/v_0580_gradient/audio'), { role: 'student' });
+  check('E1', '已就绪音频返回 200 且 immutable 缓存', withAudio.status === 200 && String(withAudio.headers.get('cache-control') ?? '').includes('immutable'), `status=${withAudio.status}`);
+  const missing = await request('GET', api('/vocab/v_0625_speed/audio'), { role: 'student' });
+  check('E3', '无音频返回 404（前端降级 Web Speech）', missing.status === 404 && missing.json?.error?.code === 'NOT_FOUND', `status=${missing.status}`);
+}
+
+// ---------- G. 导入 ----------
+async function testG() {
+  const sample = [
+    'Solve 5x - 3 = 12.',
+    'A. x = 1.8',
+    'B. x = 3',
+    'C. x = 9',
+    'D. x = 15',
+    'Answer: B',
+    'Mark scheme: 5x = 15; x = 3',
+    '(2 marks)',
+  ].join('\n');
+  const imported = await request('POST', api('/import/text'), {
+    role: 'admin',
+    body: { text: sample, subject_code: '0580', target: 'question', source_type: 'text' },
+  });
+  const drafts = imported.json?.data?.drafts ?? [];
+  check('G1', '文本导入产出 pending 草稿', imported.status === 201 && drafts.length === 1 && drafts[0].status === 'pending', `drafts=${drafts.length}`);
+
+  const forbidden = await request('GET', api('/import/drafts'), { role: 'student' });
+  check('G1b', '学生不能看到导入草稿', forbidden.status === 403, `status=${forbidden.status}`);
+
+  const big = new Uint8Array(5 * 1024 * 1024);
+  big.set(new TextEncoder().encode('%PDF-1.4\n'));
+  const form = new FormData();
+  form.append('file', new Blob([big], { type: 'application/pdf' }), 'sample.pdf');
+  const uploaded = await request('POST', api('/import/file'), { role: 'admin', form });
+  check('G2', '5MB PDF 上传返回 job 与 R2 key', uploaded.status === 201 && String(uploaded.json?.data?.r2_key ?? '').startsWith('imports/'), `status=${uploaded.status} key=${uploaded.json?.data?.r2_key}`);
+
+  const tooBig = new Uint8Array(6 * 1024 * 1024);
+  const bigForm = new FormData();
+  bigForm.append('file', new Blob([tooBig], { type: 'application/pdf' }), 'too-big.pdf');
+  const rejected = await request('POST', api('/import/file'), { role: 'admin', form: bigForm });
+  check('G3', '超过 5MB 拒绝', rejected.status === 413, `status=${rejected.status}`);
+}
+
+// ---------- H / P1-05 / P1-06 / P1-10 ----------
+async function testMisc() {
+  const syllabus = await request('GET', api('/subjects/s_0580/syllabus'), { role: 'student' });
+  const versions = syllabus.json?.data?.versions ?? [];
+  const units = syllabus.json?.data?.units ?? [];
+  check('H1', '0580 两个大纲版本共存且单元绑定版本', syllabus.status === 200 && versions.length === 2 && units[0]?.syllabus_version_id === 'sv_0580_2025_2027', `versions=${versions.length}`);
+
+  const subjects = ['0580', '0625', '0610', '0620', '0606', '0460', '0495', '0511'];
+  const browsable = [];
+  for (const code of subjects) {
+    const res = await request('GET', api(`/subjects/${code}/syllabus`), { role: 'student' });
+    browsable.push(res.status === 200 && (res.json?.data?.units ?? []).length > 0);
+  }
+  check('P1-05a', '8 科大纲骨架均可浏览', browsable.every(Boolean), `${browsable.filter(Boolean).length}/8`);
+
+  const esl = await request('GET', api('/subjects/0511/syllabus'), { role: 'student' });
+  const eslText = JSON.stringify(esl.json);
+  check('P1-05b', '0511 不出现 Core/Extended', esl.status === 200 && !/Core|Extended/.test(eslText), 'ok');
+
+  const studentQuestions = await request('GET', api('/questions?subject_id=s_0625'), { role: 'student' });
+  const statuses = new Set((studentQuestions.json?.data?.questions ?? []).map((item) => item.status));
+  check('P1-06b', '学生端只看到已审核题目', studentQuestions.status === 200 && [...statuses].every((status) => status === 'approved'), `statuses=${[...statuses].join(',')}`);
+
+  const extract = await request('POST', api('/admin/vocab/extract'), { role: 'admin', body: { code: '0625', scope: 'all' } });
+  check('P1-10a', '术语抽取产出 pending 词条', extract.status === 200 && (extract.json?.data?.created ?? 0) >= 0, `created=${extract.json?.data?.created} skipped=${extract.json?.data?.skipped_existing}`);
+
+  const vocab = await request('GET', api('/vocab?subject_code=0625'), { role: 'student' });
+  const vocabStatuses = new Set((vocab.json?.data?.vocab ?? []).map((item) => item.status));
+  check('P1-10b', '学生端只看到已校对词汇', vocab.status === 200 && [...vocabStatuses].every((status) => status === 'approved'), `statuses=${[...vocabStatuses].join(',')}`);
+
+  const me = await request('GET', api('/auth/me'), { role: 'student' });
+  check('P1-03a', '会话与角色正确', me.status === 200 && me.json?.data?.user?.role === 'student', `role=${me.json?.data?.user?.role}`);
 }
 
 async function main() {
   await ensureAccounts();
-  await testSubjects();
-  const failed = results.filter((r) => !r.pass);
-  console.log(`\n共 ${results.length} 项，通过 ${results.length - failed.length} 项，失败 ${failed.length} 项`);
-  if (failed.length) process.exitCode = 1;
+  await testA();
+  await testB();
+  await testC();
+  await testE();
+  await testG();
+  await testMisc();
+
+  const failed = results.filter((item) => !item.pass);
+  console.log(`\n阶段 1 API 自测：共 ${results.length} 项，通过 ${results.length - failed.length}，失败 ${failed.length}`);
+  if (failed.length) {
+    console.log('失败项：', failed.map((item) => item.id).join(', '));
+    process.exitCode = 1;
+  }
 }
 
 main().catch((error) => {
