@@ -1,0 +1,110 @@
+# ACCEPTANCE · 验收用例（自测 + 交付核对）
+
+> 用法：每完成一个功能，跑对应用例；结果贴到 PR 描述里。
+> 约定：`BASE=https://<worker>.workers.dev/api/v1`，`TOKEN` 为管理员或学生 token。
+
+---
+
+## A. 科目代码与资格（阶段 1 必过）
+
+| # | 用例 | 命令 / 操作 | 预期 |
+|---|---|---|---|
+| A1 | IGCSE 带 tier | `GET /subjects?code=0580` | `qualification=IGCSE`，`tier` 有 Core/Extended，`papers` 4 卷 |
+| A2 | IGCSE 无 tier | `GET /subjects?code=0495` | `tier=null`，P1/P2 权重 54/46 |
+| A3 | 语言科无 tier | `GET /subjects?code=0511` | `tier=null`，`grading_mode=rubric`（口语） |
+| A4 | 8 科全部命中 | 依次查 0580 0625 0610 0620 0606 0460 0495 0511 | 全部 200，`site_section=igcse*` |
+| A5 | 不得误判 | `GET /subjects?code=4024` | `qualification=O_LEVEL`，**不是 IGCSE** |
+| A6 | A Level 科目 | `GET /subjects?code=9709` | `qualifications=[AS,A2,A_LEVEL]`，`tier=null` |
+| A7 | 第二批 6 科 | 9709 9231 9702 9700 9701 9696 | 全部命中，且 `paper_combos` 非空 |
+| A8 | AS 单独建卷 | `POST /exams {code:9709, qualification:"AS"}` | 200，卷组合为 P1+P2/P4/P5 之一 |
+| A9 | A2 独立被拒 | `POST /exams {code:9709, qualification:"A2"}` | `400 VALIDATION_FAIL` |
+| A10 | 非法卷组被拒 | 9709 AS 提交 `P1+P3` | `400`，提示组合非法 |
+| A11 | 卷内选题校验 | 0460 P1 只给 1 道题（需覆盖 3 个 section） | `400`，提示 section 未覆盖 |
+
+---
+
+## B. 题库与判分
+
+| # | 用例 | 操作 | 预期 |
+|---|---|---|---|
+| B1 | 缺得分点拒收 | `POST /questions` 无 `mark_scheme` | `422` |
+| B2 | rubric 题可入库 | `POST /questions {grading_mode:"rubric", rubric_key:"0511_speaking"}` | 200，不要求 mark_scheme |
+| B3 | 客观题判分 | 提交全对答案 | `score=max_score` |
+| B4 | 部分得分 | 结构化题仅命中 2/4 得分点 | `marks_gained=2`，`marks_max=4` |
+
+---
+
+## C. LLM 多组与降级
+
+| # | 用例 | 操作 | 预期 |
+|---|---|---|---|
+| C1 | 新增自备组 | `POST /admin/llm/providers`（2 组，priority 1/2） | 200，key 返回为掩码 |
+| C2 | 健康检查 | `GET /admin/llm/health` | 返回各组 ok/cooling/error |
+| C3 | 主组失效自动切换 | 把 priority=1 的 key 改错，调 `/ai/tutor` | 走 priority=2；日志记录 error_code |
+| C4 | 全部自备失效 + 降级开关关 | `LLM_ALLOW_3P_FALLBACK=false` | 返回"AI 暂不可用"，**不外发学生数据** |
+| C5 | 全部自备失效 + 开关开 | 开关 true | 走 Workers AI，仍返回答案 |
+| C6 | 弱模型禁止评分 | 仅剩 `capability=weak` 的 provider | `/ai/draft-score` 返回 `AI_SCORE_UNAVAILABLE` |
+| C7 | 熔断恢复 | 冷却 30 分钟后重新调用 | 自动回主组 |
+
+---
+
+## D. 真题手动抓取
+
+| # | 用例 | 操作 | 预期 |
+|---|---|---|---|
+| D1 | 未勾选合规 | `POST /papers/fetch` 不带 `compliance_confirm` | `400`，不发起请求 |
+| D2 | 正常抓取 | 勾选 + 提供 URL | 200，`paper_fetch_jobs` 有记录，R2 有文件，`status=fetched` |
+| D3 | 无批量入口 | 尝试提交 10 个 URL 一次 | `400`，或仅支持单条 |
+| D4 | 学生不可访问 | 学生 token 调 `GET /papers/:id/file` | `403` |
+| D5 | 一键删除 | `DELETE /papers/:id` | 200，R2 文件与草稿一并删除 |
+
+---
+
+## E. 划词释义与发音（重点：mp3 优先）
+
+| # | 用例 | 操作 | 预期 |
+|---|---|---|---|
+| E1 | 有 mp3 时优先生效 | 某词条 `audio_r2_key` 非空 | 点击播放 **mp3**，`SpeechSynthesis` 不被调用（可用 devtools 断点验证） |
+| E2 | 无 mp3 自动降级 | 将 `audio_r2_key` 置空 | 播放 Web Speech，`voice.lang=en-GB` |
+| E3 | mp3 404 降级 | 音频地址返回 404 | 500ms 内回退 Web Speech，**不报错** |
+| E4 | 不叠音 | 连点 3 个不同词 | 前一音频被 `stop()`，只响最后一个 |
+| E5 | 仅术语高亮 | 打开长题干页 | 只有词汇表内术语可点，普通词无高亮 |
+| E6 | 中文不划词 | 中文段落 | 无可点击高亮 |
+| E7 | Tooltip 内容 | 点击术语 | 显示 word / IPA / 中英释义 / 发音按钮 / 加入生词本 |
+| E8 | 关闭交互 | 点空白或按 ESC | 浮窗关闭 |
+| E9 | 无音频不阻塞 | 词条 `audio_status=none` | 文字立即展示，按钮置灰或隐藏 |
+
+---
+
+## F. 复习与报告
+
+| # | 用例 | 操作 | 预期 |
+|---|---|---|---|
+| F1 | 错题自动入库 | 答错提交 | `error_records` 新增，`due_at` 由 fsrs 计算 |
+| F2 | 到期计算 | Cron 跑一次 | 今日到期列表正确，无重复 |
+| F3 | 按 LO 统计 | 模考报告 | 每个 LO 的得分/满分/失分率 |
+| F4 | 报告导出 | `GET /attempts/:id/report.pdf` | 200，浏览器端生成，含中英对照 |
+| F5 | 无 IM 推送 | 全局搜索 | 不存在 webhook/机器人调用 |
+
+---
+
+## G. Cloudflare 合规性
+
+| # | 用例 | 操作 | 预期 |
+|---|---|---|---|
+| G1 | Worker 不跑重计算 | 查看 `apps/api` 依赖 | 无 pdf 解析 / OCR / 图像库 |
+| G2 | 大文件走 R2 | 上传 5MB PDF | 200，R2 有对象，D1 只存 key |
+| G3 | FTS 可用 | `RAG_MODE=fts` 调 `/ai/tutor` | 返回引用片段，无 embedding 调用 |
+| G4 | 模式切换 | cloud → fts → off | 无需重启，行为随之改变 |
+| G5 | AI 全挂兜底 | 关掉全部 provider | 题库/练习/模考/复习/词汇仍可用 |
+
+---
+
+## H. 版本与隔离
+
+| # | 用例 | 操作 | 预期 |
+|---|---|---|---|
+| H1 | 多版本共存 | 0580 同时存在 2025–2027 与 2028–2030 | 可按 `exam_year` 选择，互不覆盖 |
+| H2 | 版本隔离 | 旧版本题不得出现在新版本模考 | 组卷过滤生效 |
+
+> （注：部分内容由豆包 AI 生成）
