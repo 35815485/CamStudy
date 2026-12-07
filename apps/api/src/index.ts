@@ -12,6 +12,7 @@ import { attemptRoutes } from './routes/attempts';
 import { errorRoutes } from './routes/errors';
 import { vocabRoutes } from './routes/vocab';
 import { importRoutes } from './routes/import';
+import { paperRoutes } from './routes/papers';
 import { aiRoutes } from './routes/ai';
 import { adminLlmRoutes } from './routes/adminLlm';
 import { runProviderHealthProbes } from './cron/llmHealth';
@@ -30,6 +31,7 @@ app.route('/api/v1', attemptRoutes);
 app.route('/api/v1', errorRoutes);
 app.route('/api/v1', vocabRoutes);
 app.route('/api/v1', importRoutes);
+app.route('/api/v1', paperRoutes);
 app.route('/api/v1', aiRoutes);
 app.route('/api/v1', adminLlmRoutes);
 
