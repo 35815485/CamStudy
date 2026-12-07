@@ -45,6 +45,8 @@ export interface ValidatePaperComboInput {
   paperDefs: PaperDef[];
   combos: ComboDef[];
   sectionPlan?: SectionPlan[];
+  /** 专题/自定义练习不带卷组时，只校验资格与分层，不校验卷组 */
+  allowEmptyPapers?: boolean;
 }
 
 export interface ValidationIssue {
@@ -120,7 +122,7 @@ export function validatePaperCombo(input: ValidatePaperComboInput): ValidationRe
     issues.push({ code: 'TIER_INVALID', message: `tier 只能是 ${TIERS.join(' / ')}`, field: 'tier' });
   }
 
-  if (papers.length === 0) {
+  if (papers.length === 0 && !input.allowEmptyPapers) {
     issues.push({ code: 'PAPERS_REQUIRED', message: '必须至少选择 1 张试卷', field: 'papers' });
   }
   const dup = papers.filter((p, i) => papers.indexOf(p) !== i);

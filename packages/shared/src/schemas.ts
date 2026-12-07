@@ -102,7 +102,7 @@ export const examValidateSchema = z.object({
 export const examCreateSchema = examValidateSchema.extend({
   title_en: z.string().trim().max(200).optional(),
   title_zh: z.string().trim().max(200).optional(),
-  exam_type: z.enum(['topic', 'custom', 'paper_sim']),
+  exam_type: z.enum(['topic', 'custom', 'paper_sim']).optional(),
   duration_min: z.number().int().positive().nullish(),
   question_ids: z.array(z.string().min(1)).default([]),
 });
@@ -173,6 +173,7 @@ export const importReviewSchema = z.object({
   review_note: z.string().max(1000).optional(),
   unit_id: z.string().trim().optional(),
   code: z.string().trim().optional(),
+  payload_patch: z.record(z.string(), z.unknown()).optional(),
 });
 
 export const llmProviderCreateSchema = z.object({
