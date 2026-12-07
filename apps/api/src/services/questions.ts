@@ -209,3 +209,19 @@ export async function validateQuestionPayload(
 export function isObjective(questionType: string, gradingMode: string): boolean {
   return gradingMode === 'mark_points' && OBJECTIVE_QUESTION_TYPES.includes(questionType as never);
 }
+
+/**
+ * 维护 question_learning_outcomes（一题可多 LO）。
+ * 阶段 1 只有 source_ref 单值，这里在写入时把它同步成关联行；按 LO 报告全部依赖该表。
+ */
+export async function syncQuestionLoLink(env: Env, questionId: string, sourceRef: string | null): Promise<void> {
+  await env.DB.prepare('DELETE FROM question_learning_outcomes WHERE question_id = ?').bind(questionId).run();
+  if (!sourceRef) return;
+  const lo = await env.DB.prepare('SELECT id FROM learning_outcomes WHERE code = ?')
+    .bind(sourceRef)
+    .first<{ id: string }>();
+  if (!lo) return;
+  await env.DB.prepare('INSERT OR IGNORE INTO question_learning_outcomes (question_id, lo_id) VALUES (?, ?)')
+    .bind(questionId, lo.id)
+    .run();
+}

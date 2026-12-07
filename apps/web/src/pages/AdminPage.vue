@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { api } from '../api';
 import { currentUser, refreshSession } from '../lib/session';
+import { extractPdfText } from '../lib/pdfText';
 
 interface SubjectDto {
   id: string;
@@ -57,7 +58,25 @@ interface ProviderItem {
   last_error: string | null;
 }
 
-type Tab = 'questions' | 'import' | 'vocab' | 'llm' | 'index';
+interface BuildDraft {
+  syllabus_version?: { version: string; exam_years: string[] } | null;
+  units: Array<{ key: string; title_en: string; order_index: number; los: Array<{ code: string; title_en: string }> }>;
+  papers: Array<{ paper_type: string; duration_min: number | null; marks: number | null; qtype: string | null }>;
+  paper_combos: Array<{ qualification: string; papers: string[]; weights?: Record<string, number> | null }>;
+}
+
+interface BuildJob {
+  id: string;
+  subject_code: string;
+  status: string;
+  homepage_url: string | null;
+  syllabus_url: string | null;
+  syllabus_version: string | null;
+  draft: BuildDraft | null;
+  confirmed: BuildDraft | null;
+}
+
+type Tab = 'questions' | 'import' | 'vocab' | 'llm' | 'build' | 'papers' | 'index';
 const tab = ref<Tab>('questions');
 const error = ref('');
 const message = ref('');
@@ -101,6 +120,26 @@ const providerForm = ref({
 });
 
 const isAdmin = computed(() => currentUser.value?.role === 'admin');
+
+const buildCode = ref('9709');
+const buildHomepage = ref('');
+const buildSyllabus = ref('');
+const buildJob = ref<BuildJob | null>(null);
+const buildVersion = ref('');
+const buildExamYears = ref('2026,2027,2028');
+const buildCombos = ref<Array<{ qualification: string; papers: string }>>([]);
+const buildText = ref('');
+const buildBusy = ref('');
+
+const paperSubject = ref('9709');
+const paperUrl = ref('');
+const paperYear = ref<number | ''>('');
+const paperSeries = ref('');
+const paperPaper = ref('');
+const paperCompliant = ref(false);
+const paperJobs = ref<
+  Array<{ id: string; subject_code: string; source_url: string; file_name: string | null; size_bytes: number | null; created_at: string }>
+>([]);
 
 async function guard<T>(action: () => Promise<T>): Promise<T | null> {
   error.value = '';
@@ -322,6 +361,157 @@ async function buildIndex(): Promise<void> {
   });
 }
 
+function syncBuildForm(job: BuildJob): void {
+  buildJob.value = job;
+  const draft = job.confirmed ?? job.draft;
+  buildVersion.value = draft?.syllabus_version?.version ?? job.syllabus_version ?? '';
+  buildExamYears.value = (draft?.syllabus_version?.exam_years ?? []).join(',');
+  buildCombos.value = (draft?.paper_combos ?? []).map((combo) => ({
+    qualification: combo.qualification,
+    papers: combo.papers.join(','),
+  }));
+}
+
+/** M13 第一步：代码命中索引 → 抓主页 → 取 syllabus PDF → 存 R2 */
+async function startBuild(): Promise<void> {
+  await guard(async () => {
+    buildBusy.value = '正在抓取主页与 syllabus PDF…';
+    const data = await api<{ build: { job_id: string } }>(`/admin/subjects/${buildCode.value.trim()}/build`, {
+      method: 'POST',
+      json: {
+        homepage_url: buildHomepage.value.trim() || undefined,
+        syllabus_url: buildSyllabus.value.trim() || undefined,
+        version: buildVersion.value.trim() || undefined,
+      },
+    });
+    const detail = await api<{ job: BuildJob }>(`/admin/subjects/build/${data.build.job_id}`);
+    syncBuildForm(detail.job);
+    message.value = `建档任务 ${data.build.job_id} 已创建，PDF 已存 R2。`;
+  });
+  buildBusy.value = '';
+}
+
+/** M13 第二步：浏览器 pdf.js 解析 PDF 文本 → 回传生成草稿 */
+async function parseBuildPdf(): Promise<void> {
+  if (!buildJob.value) return;
+  await guard(async () => {
+    buildBusy.value = '浏览器正在解析 PDF…';
+    const response = await fetch(`/api/v1/admin/subjects/build/${buildJob.value?.id}/file`, { credentials: 'include' });
+    if (!response.ok) throw new Error(`取回 PDF 失败（HTTP ${response.status}）`);
+    const text = await extractPdfText(await response.arrayBuffer());
+    buildText.value = text;
+    await submitBuildText();
+  });
+  buildBusy.value = '';
+}
+
+/** 手工粘贴文本也能生成草稿（pdf.js 不可用时的退路） */
+async function submitBuildText(): Promise<void> {
+  if (!buildJob.value) return;
+  await guard(async () => {
+    buildBusy.value = '服务端提取结构化字段…';
+    const data = await api<{ draft: BuildDraft; counts: Record<string, number> }>(
+      `/admin/subjects/build/${buildJob.value?.id}/draft`,
+      { method: 'POST', json: { text: buildText.value } },
+    );
+    const detail = await api<{ job: BuildJob }>(`/admin/subjects/build/${buildJob.value?.id}`);
+    syncBuildForm(detail.job);
+    message.value = `解析完成：单元 ${data.counts.units}，知识点 ${data.counts.los}，试卷 ${data.counts.papers}，卷组 ${data.counts.paper_combos}。请人工确认卷组后发布。`;
+  });
+  buildBusy.value = '';
+}
+
+function addBuildCombo(): void {
+  buildCombos.value.push({ qualification: 'AS', papers: 'P1,P2' });
+}
+
+function removeBuildCombo(index: number): void {
+  buildCombos.value.splice(index, 1);
+}
+
+/** M13 第三步：人工确认版本与卷组 */
+async function saveBuildDraft(): Promise<void> {
+  const job = buildJob.value;
+  if (!job) return;
+  await guard(async () => {
+    const paperCombos = buildCombos.value
+      .map((combo) => ({
+        qualification: combo.qualification,
+        papers: combo.papers
+          .split(',')
+          .map((paper) => paper.trim().toUpperCase())
+          .filter(Boolean),
+      }))
+      .filter((combo) => combo.papers.length > 0);
+    const data = await api<{ draft: BuildDraft }>(`/admin/subjects/build/${job.id}`, {
+      method: 'PATCH',
+      json: {
+        syllabus_version: buildVersion.value.trim()
+          ? {
+              version: buildVersion.value.trim(),
+              exam_years: buildExamYears.value
+                .split(',')
+                .map((year) => year.trim())
+                .filter(Boolean),
+            }
+          : undefined,
+        paper_combos: paperCombos,
+      },
+    });
+    buildJob.value = { ...job, confirmed: data.draft, status: 'previewed' };
+    message.value = '草稿已保存（pending 状态），确认无误后可发布。';
+  });
+}
+
+/** M13 第四步：发布（写 units / LOs / 试卷表 / 卷组，新 LO 仍是 pending） */
+async function publishBuild(): Promise<void> {
+  if (!buildJob.value) return;
+  await guard(async () => {
+    const data = await api<Record<string, unknown>>(`/admin/subjects/build/${buildJob.value?.id}/publish`, {
+      method: 'POST',
+    });
+    message.value = `已发布：${JSON.stringify(data)}`;
+    const detail = await api<{ job: BuildJob }>(`/admin/subjects/build/${buildJob.value?.id}`);
+    syncBuildForm(detail.job);
+  });
+}
+
+async function loadPapers(): Promise<void> {
+  await guard(async () => {
+    const data = await api<{ papers: typeof paperJobs.value }>('/admin/papers');
+    paperJobs.value = data.papers ?? [];
+  });
+}
+
+/** M14：单条 URL + 合规勾选，逐份抓取并留痕 */
+async function fetchPaper(): Promise<void> {
+  await guard(async () => {
+    const data = await api<{ paper: { id: string } }>('/papers/fetch', {
+      method: 'POST',
+      json: {
+        subject_code: paperSubject.value.trim(),
+        source_url: paperUrl.value.trim(),
+        exam_year: paperYear.value === '' ? undefined : Number(paperYear.value),
+        series: paperSeries.value.trim() || undefined,
+        paper: paperPaper.value.trim() || undefined,
+        compliance_confirm: paperCompliant.value,
+      },
+    });
+    message.value = `已抓取 ${data.paper.id}，原文仅管理员可取，已写入 paper_fetch_jobs 留痕。`;
+    paperUrl.value = '';
+    paperCompliant.value = false;
+    await loadPapers();
+  });
+}
+
+async function deletePaper(id: string): Promise<void> {
+  await guard(async () => {
+    const data = await api<{ drafts_deleted: number }>(`/papers/${id}`, { method: 'DELETE' });
+    message.value = `已删除快照与派生草稿（草稿 ${data.drafts_deleted} 条）。`;
+    await loadPapers();
+  });
+}
+
 onMounted(() => {
   void loadAll();
 });
@@ -336,6 +526,8 @@ onMounted(() => {
     <div class="tabs">
       <button class="tab" :class="{ active: tab === 'questions' }" type="button" @click="tab = 'questions'">题库审核</button>
       <button class="tab" :class="{ active: tab === 'import' }" type="button" @click="tab = 'import'">导入</button>
+      <button class="tab" :class="{ active: tab === 'build' }" type="button" @click="tab = 'build'">科目建档</button>
+      <button class="tab" :class="{ active: tab === 'papers' }" type="button" @click="tab = 'papers'; loadPapers()">真题抓取</button>
       <button class="tab" :class="{ active: tab === 'vocab' }" type="button" @click="tab = 'vocab'">词汇校对</button>
       <button class="tab" :class="{ active: tab === 'llm' }" type="button" @click="tab = 'llm'">LLM 配置</button>
       <button class="tab" :class="{ active: tab === 'index' }" type="button" @click="tab = 'index'">代码索引</button>
@@ -481,6 +673,133 @@ onMounted(() => {
           <div class="btn-row">
             <button class="btn primary" type="button" @click="reviewDraft(draft, 'approve')">通过入库</button>
             <button class="btn ghost" type="button" @click="reviewDraft(draft, 'reject')">驳回</button>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <template v-if="tab === 'build'">
+      <div class="card">
+        <h2>M13 科目建档</h2>
+        <p class="small muted">
+          输入代码 → 索引命中 → 抓主页 → 取 syllabus PDF（只存 R2，不搬运正文）→ 浏览器 pdf.js 解析 → 生成草稿 →
+          人工确认卷组 → 发布。新知识点默认 pending，审核后才对学生可见。
+        </p>
+        <div class="form-grid">
+          <label>科目代码<input v-model="buildCode" class="input" placeholder="9709" /></label>
+          <label>主页 URL（可空）<input v-model="buildHomepage" class="input" placeholder="索引无 canonical_url 时填写" /></label>
+          <label>Syllabus PDF URL（可空）<input v-model="buildSyllabus" class="input" placeholder="主页找不到 PDF 时直接给地址" /></label>
+          <label>版本号（可空）<input v-model="buildVersion" class="input" placeholder="2026-2028" /></label>
+        </div>
+        <div class="btn-row">
+          <button class="btn primary" type="button" :disabled="!!buildBusy" @click="startBuild">开始建档</button>
+          <span v-if="buildBusy" class="small muted">{{ buildBusy }}</span>
+        </div>
+      </div>
+
+      <div v-if="buildJob" class="card">
+        <h2>任务 {{ buildJob.id }} · {{ buildJob.subject_code }} · 状态 {{ buildJob.status }}</h2>
+        <p class="small muted">{{ buildJob.syllabus_url }}</p>
+        <div class="btn-row">
+          <button class="btn" type="button" :disabled="!!buildBusy" @click="parseBuildPdf">浏览器解析 PDF 并生成草稿</button>
+          <a v-if="buildJob.syllabus_url" class="btn ghost" :href="buildJob.syllabus_url" target="_blank" rel="noreferrer">查看 PDF 来源</a>
+        </div>
+        <label class="block">
+          解析文本（可手工修正后重新生成）
+          <textarea v-model="buildText" class="input textarea big" placeholder="pdf.js 抽取的文本" />
+        </label>
+        <div class="btn-row">
+          <button class="btn" type="button" :disabled="!buildText.trim() || !!buildBusy" @click="submitBuildText">
+            用当前文本生成草稿
+          </button>
+        </div>
+
+        <template v-if="buildJob.confirmed || buildJob.draft">
+          <div class="form-grid">
+            <label>版本号<input v-model="buildVersion" class="input" /></label>
+            <label>考试年份（逗号分隔）<input v-model="buildExamYears" class="input" /></label>
+          </div>
+          <h3>人工确认卷组</h3>
+          <p class="small muted">A2 不是独立资格，不能出现在卷组里；卷组引用的试卷必须先在试卷表存在。</p>
+          <div v-for="(combo, index) in buildCombos" :key="index" class="draft-item">
+            <div class="form-grid">
+              <label>
+                资格
+                <select v-model="combo.qualification" class="input">
+                  <option value="IGCSE">IGCSE</option>
+                  <option value="AS">AS</option>
+                  <option value="A_LEVEL">A_LEVEL</option>
+                  <option value="O_LEVEL">O_LEVEL</option>
+                </select>
+              </label>
+              <label>试卷（逗号分隔）<input v-model="combo.papers" class="input" placeholder="P1,P2" /></label>
+            </div>
+            <div class="btn-row">
+              <button class="btn ghost" type="button" @click="removeBuildCombo(index)">删除该卷组</button>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button class="btn ghost" type="button" @click="addBuildCombo">新增卷组</button>
+            <button class="btn primary" type="button" :disabled="!!buildBusy" @click="saveBuildDraft">保存人工确认</button>
+            <button
+              class="btn primary"
+              type="button"
+              :disabled="!!buildBusy || buildJob.status === 'published'"
+              @click="publishBuild"
+            >
+              发布
+            </button>
+          </div>
+          <pre class="payload">{{ JSON.stringify({ papers: (buildJob.confirmed ?? buildJob.draft)?.papers, combos: buildCombos }, null, 2) }}</pre>
+        </template>
+      </div>
+    </template>
+
+    <template v-if="tab === 'papers'">
+      <div class="card">
+        <h2>M14 真题手动抓取</h2>
+        <p class="small muted">
+          版权红线：禁止自动批量抓取。这里只支持管理员逐份手动触发；必须勾选合规声明；每次抓取写入
+          paper_fetch_jobs（操作人 / 时间 / URL / R2 key / hash / 声明），原文仅管理员可取，可一键删除。
+        </p>
+        <div class="form-grid">
+          <label>科目代码<input v-model="paperSubject" class="input" placeholder="9709" /></label>
+          <label>考试年份<input v-model.number="paperYear" class="input" type="number" min="1990" max="2100" /></label>
+          <label>考季<input v-model="paperSeries" class="input" placeholder="June / November" /></label>
+          <label>卷号<input v-model="paperPaper" class="input" placeholder="P1" /></label>
+        </div>
+        <label class="block">
+          单条 PDF URL
+          <input v-model="paperUrl" class="input" placeholder="https://.../9709_s25_qp_1.pdf" />
+        </label>
+        <label class="block small">
+          <input v-model="paperCompliant" type="checkbox" />
+          我确认仅抓取单份、用于个人教学研究，并遵守来源网站的版权与使用条款（必须勾选）
+        </label>
+        <div class="btn-row">
+          <button
+            class="btn primary"
+            type="button"
+            :disabled="!paperCompliant || !paperUrl.trim() || !paperSubject.trim()"
+            @click="fetchPaper"
+          >
+            抓取这一份
+          </button>
+          <button class="btn ghost" type="button" @click="loadPapers">刷新留痕</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>抓取留痕（{{ paperJobs.length }}）</h2>
+        <p v-if="paperJobs.length === 0" class="muted small">暂无抓取记录。</p>
+        <div v-for="job in paperJobs" :key="job.id" class="draft-item">
+          <div class="small muted">
+            {{ job.id }} · {{ job.subject_code }} · {{ job.created_at }} · {{ job.size_bytes ?? 0 }} bytes
+          </div>
+          <p class="small">{{ job.file_name ?? job.source_url }}</p>
+          <div class="btn-row">
+            <a class="btn ghost" :href="`/api/v1/papers/${job.id}/file`" target="_blank" rel="noreferrer">管理员查看</a>
+            <button class="btn ghost" type="button" @click="deletePaper(job.id)">删除快照</button>
           </div>
         </div>
       </div>

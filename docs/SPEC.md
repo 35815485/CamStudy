@@ -364,6 +364,29 @@ carry_forward(id, student_id, subject_id, as_series, papers_json, marks, expires
 
 卷内选题规则的建卷请求约定：当某卷存在 `paper_sections` 时，`POST /exams` 必须按 `sections: [{paper_type, section_key, question_ids[]}]` 提交覆盖情况；缺 section 或数量不符一律 400 `VALIDATION_FAIL`，不允许静默成功。
 
+### 3.3 阶段 2 补充接口（M13 建档 / M14 抓取，2026-12 确认后追加）
+
+| 方法 | 路径 | 说明 | 对应验收 |
+|---|---|---|---|
+| POST | `/admin/subjects/:code/build` | M13 第一步：索引命中 → 抓主页 → 取 syllabus PDF → 存 R2 → 建 `subject_build_jobs`（可传 `homepage_url` / `syllabus_url` 覆盖） | M13 |
+| GET | `/admin/subjects/build` | 建档任务列表（可按 `code` 过滤） | M13 |
+| GET | `/admin/subjects/build/:jobId` | 任务详情（解析草稿 + 人工确认版） | M13 |
+| GET | `/admin/subjects/build/:jobId/file` | 管理员取回 syllabus PDF，供浏览器 pdf.js 解析；不提供公开直链 | M13 / 1.2 |
+| POST | `/admin/subjects/build/:jobId/draft` | 浏览器抽出的文本回传，服务端只提取结构化字段，生成单元/LO/试卷表草稿 | M13 |
+| PATCH | `/admin/subjects/build/:jobId` | 人工确认：修订 `syllabus_version` 与 `paper_combos`（A2 不得出现） | M13 |
+| POST | `/admin/subjects/build/:jobId/publish` | 发布：写 `units` / `learning_outcomes`（新 LO 为 pending）/ `subject_papers` / `paper_combos` | M13 |
+| GET | `/admin/papers` | 抓取留痕列表（管理员） | D2 |
+| POST | `/papers/preview` | 列页面上的 PDF 候选链接，不下载 | M14 |
+| GET | `/papers/:id/file` | 管理员取回真题原文；学生 403，不提供公开外链 | D4 |
+| DELETE | `/papers/:id` | 删除 R2 原文、同来源派生草稿与留痕记录 | D5 |
+
+- 抓取请求字段用 `compliance_confirm=true`（ACCEPTANCE D1 口径），落库到 `paper_fetch_jobs.declaration_accepted`。
+- `PAPER_FETCH_ENABLED` 默认 `false`；未开启时 `POST /papers/fetch` 返回 403 `PAPER_FETCH_DISABLED`，本地自测才在 `.dev.vars` 打开。
+- 同一管理员两次抓取间隔小于 `PAPER_FETCH_MIN_INTERVAL_SEC` 返回 429 `RATE_LIMITED`；批量 URL 因入参只接受单条字符串而直接 400。
+- 阶段 2 新增表：`subject_build_jobs`、`question_learning_outcomes`、`ai_score_drafts`（迁移 `0005_phase2.sql`）；`attempts` 增 `deadline_at` / `is_overtime`；`paper_fetch_jobs` 增 `content_type` / `size_bytes` / `file_name`。
+
+
+
 
 ---
 

@@ -208,6 +208,97 @@ export const tutorSchema = z.object({
 export const draftScoreSchema = z.object({
   question_id: z.string().min(1),
   answer_text: z.string().min(1).max(8000),
+  /** 可选：来自某次作答时，把建议分写成 ai_score_drafts 草稿，等待人工确认 */
+  attempt_answer_id: z.string().min(1).optional(),
+});
+
+// ---------------- 阶段 2 · M13 科目建档 ----------------
+
+const buildLoInputSchema = z.object({
+  code: z.string().trim().min(1),
+  title_en: z.string().trim().min(1),
+  title_zh: z.string().trim().optional(),
+  tier_scope: tierSchema.nullish(),
+  content_stage: z.string().trim().max(20).nullish(),
+});
+
+const buildUnitInputSchema = z.object({
+  key: z.string().trim().min(1),
+  title_en: z.string().trim().min(1),
+  title_zh: z.string().trim().optional(),
+  order_index: z.number().int().nonnegative().default(0),
+  los: z.array(buildLoInputSchema).default([]),
+});
+
+const buildPaperInputSchema = z.object({
+  paper_type: z.string().trim().min(1),
+  tier: tierSchema.nullish(),
+  duration_min: z.number().int().positive().nullish(),
+  marks: z.number().int().positive().nullish(),
+  weight: z.number().min(0).max(1).nullish(),
+  qtype: z.string().trim().max(40).nullish(),
+  is_practical: z.boolean().default(false),
+  grading_mode: gradingModeSchema.default('mark_points'),
+});
+
+const buildComboInputSchema = z.object({
+  qualification: qualificationSchema,
+  papers: z.array(z.string().trim().min(1)).min(1),
+  weights: z.record(z.string(), z.number().min(0).max(1)).nullish(),
+});
+
+export const buildStartSchema = z.object({
+  /** 索引里没有 canonical_url 时，管理员可直接给主页或 PDF 地址 */
+  homepage_url: z.string().trim().url().optional(),
+  syllabus_url: z.string().trim().url().optional(),
+  version: z.string().trim().max(40).optional(),
+});
+
+export const buildDraftSubmitSchema = z.object({
+  /** 浏览器 pdf.js 抽取出的文本；服务端只做结构化字段提取，不解析 PDF */
+  text: z.string().trim().min(20, '解析文本过短').max(400_000),
+});
+
+export const buildDraftUpdateSchema = z.object({
+  syllabus_version: z
+    .object({
+      version: z.string().trim().min(1),
+      exam_years: z.array(z.string().min(1)).default([]),
+      valid_from: z.string().trim().nullish(),
+      valid_to: z.string().trim().nullish(),
+    })
+    .optional(),
+  units: z.array(buildUnitInputSchema).optional(),
+  papers: z.array(buildPaperInputSchema).optional(),
+  paper_combos: z.array(buildComboInputSchema).optional(),
+});
+
+// ---------------- 阶段 2 · M14 真题手动抓取 ----------------
+
+export const paperFetchSchema = z.object({
+  subject_code: z.string().trim().min(1),
+  source_url: z.string().trim().url('必须提供合法的单条 URL'),
+  exam_year: z.coerce.number().int().min(1990).max(2100).optional(),
+  series: z.string().trim().max(40).optional(),
+  paper: z.string().trim().max(20).optional(),
+  variant: z.string().trim().max(20).optional(),
+  file_name: z.string().trim().max(200).optional(),
+  /** 合规声明必须显式勾选；这里只收集，路由层再强制校验 */
+  compliance_confirm: z.boolean().default(false),
+});
+
+export const paperPreviewSchema = z.object({
+  subject_code: z.string().trim().min(1),
+  source_url: z.string().trim().url('必须提供合法的页面 URL'),
+});
+
+// ---------------- 阶段 2 · AI 建议分人工确认 ----------------
+
+export const aiDraftReviewSchema = z.object({
+  action: z.enum(['accept', 'reject']),
+  final_marks: z.number().int().nonnegative().optional(),
+  feedback_en: z.string().max(4000).optional(),
+  feedback_zh: z.string().max(4000).optional(),
 });
 
 export type RegisterInput = z.infer<typeof registerSchema>;

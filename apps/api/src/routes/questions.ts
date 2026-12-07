@@ -8,6 +8,7 @@ import {
   getQuestionRow,
   listQuestionRows,
   mapQuestion,
+  syncQuestionLoLink,
   validateQuestionPayload,
   type QuestionRow,
 } from '../services/questions';
@@ -99,6 +100,8 @@ questionRoutes.post('/questions', async (c) => {
     )
     .run();
 
+  await syncQuestionLoLink(c.env, id, (payload.source_ref as string | null | undefined) ?? null);
+
   const row = await getQuestionRow(c.env, id);
   return ok({ question: mapQuestion(row as QuestionRow, { includeAnswer: true }) }, 201);
 });
@@ -139,6 +142,9 @@ questionRoutes.patch('/questions/:id', async (c) => {
   await c.env.DB.prepare(`UPDATE questions SET ${assignments}, updated_at = datetime('now') WHERE id = ?`)
     .bind(...fields.map((field) => payload[field] ?? null), id)
     .run();
+  if ('source_ref' in payload) {
+    await syncQuestionLoLink(c.env, id, (payload.source_ref as string | null | undefined) ?? null);
+  }
   const row = await getQuestionRow(c.env, id);
   return ok({ question: mapQuestion(row as QuestionRow, { includeAnswer: true }) });
 });

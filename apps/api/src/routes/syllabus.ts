@@ -161,9 +161,11 @@ syllabusRoutes.get('/los/:id/questions', async (c) => {
   if (!unit) throw new ApiError('NOT_FOUND', '知识点所属单元不存在');
 
   const rows = await c.env.DB.prepare(
-    `SELECT * FROM questions WHERE subject_id = ? AND source_ref = ? ${isStaff ? '' : "AND status = 'approved'"} ORDER BY id`,
+    `SELECT q.* FROM questions q
+     JOIN question_learning_outcomes ql ON ql.question_id = q.id
+     WHERE q.subject_id = ? AND ql.lo_id = ? ${isStaff ? '' : "AND q.status = 'approved'"} ORDER BY q.id`,
   )
-    .bind(unit.subject_id, lo.code)
+    .bind(unit.subject_id, lo.id)
     .all<QuestionRow>();
 
   return ok({
