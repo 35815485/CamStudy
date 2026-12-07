@@ -55,7 +55,7 @@ export interface AttemptRepository {
   create(input: CreateAttemptInput): Promise<void>;
   markSubmitted(input: {
     attemptId: string;
-    timeUsedSec: number;
+    timeUsedSec: number | null;
     isOvertime: boolean;
     score: number;
     maxScore: number;

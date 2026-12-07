@@ -1,39 +1,9 @@
 import type { QuestionCreateInput } from '@camstudy/shared';
 import { OBJECTIVE_QUESTION_TYPES, TIER_FORBIDDEN_QUALIFICATIONS } from '@camstudy/shared';
-import type { Env } from '../env';
+import type { QuestionRepository, SubjectRepository } from '../ports';
 import { ApiError } from '../lib/http';
 
-export interface QuestionRow {
-  id: string;
-  subject_id: string;
-  qualification: string;
-  tier: string | null;
-  syllabus_version_id: string | null;
-  paper_type: string | null;
-  question_type: string;
-  difficulty: number | null;
-  source_type: string | null;
-  source_ref: string | null;
-  source_url: string | null;
-  stem_en: string;
-  stem_zh: string;
-  options_en_json: string | null;
-  options_zh_json: string | null;
-  correct_answer: string | null;
-  marks_max: number;
-  mark_scheme_en_json: string | null;
-  mark_scheme_zh_json: string | null;
-  grading_mode: 'mark_points' | 'rubric';
-  rubric_key: string | null;
-  explanation_en: string | null;
-  explanation_zh: string | null;
-  examiner_note_en: string | null;
-  examiner_note_zh: string | null;
-  vocab_ids_json: string | null;
-  status: string;
-  created_at?: string;
-  updated_at?: string;
-}
+export type QuestionRow = import('../ports').QuestionRow;
 
 function parseJson<T>(value: string | null, fallback: T): T {
   if (!value) return fallback;
@@ -81,8 +51,8 @@ export function mapQuestion(row: QuestionRow, options: { includeAnswer?: boolean
   };
 }
 
-export async function getQuestionRow(env: Env, id: string): Promise<QuestionRow | null> {
-  return env.DB.prepare('SELECT * FROM questions WHERE id = ?').bind(id).first<QuestionRow>();
+export async function getQuestionRow(repo: QuestionRepository, id: string): Promise<QuestionRow | null> {
+  return repo.findById(id);
 }
 
 export interface QuestionFilter {
@@ -94,33 +64,8 @@ export interface QuestionFilter {
   onlyApproved?: boolean;
 }
 
-export async function listQuestionRows(env: Env, filter: QuestionFilter): Promise<QuestionRow[]> {
-  const conditions: string[] = [];
-  const bindings: unknown[] = [];
-  if (filter.onlyApproved) conditions.push("status = 'approved'");
-  else if (filter.status) {
-    conditions.push('status = ?');
-    bindings.push(filter.status);
-  }
-  if (filter.subject_id) {
-    conditions.push('subject_id = ?');
-    bindings.push(filter.subject_id);
-  }
-  if (filter.qualification) {
-    conditions.push('qualification = ?');
-    bindings.push(filter.qualification);
-  }
-  if (filter.paper_type) {
-    conditions.push('paper_type = ?');
-    bindings.push(filter.paper_type);
-  }
-  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-  const limit = filter.limit ?? 200;
-  const statement = env.DB.prepare(`SELECT * FROM questions ${where} ORDER BY created_at DESC LIMIT ${limit}`);
-  const result = bindings.length
-    ? await statement.bind(...bindings).all<QuestionRow>()
-    : await statement.all<QuestionRow>();
-  return result.results ?? [];
+export async function listQuestionRows(repo: QuestionRepository, filter: QuestionFilter): Promise<QuestionRow[]> {
+  return repo.list(filter);
 }
 
 interface SubjectRuleRow {
@@ -137,7 +82,7 @@ interface SubjectRuleRow {
  * - AS/A2/A_LEVEL 与无分层科目禁止 tier；分层科目必须给 tier
  */
 export async function validateQuestionPayload(
-  env: Env,
+  subjects: SubjectRepository,
   payload: Pick<
     QuestionCreateInput,
     | 'subject_id'
@@ -151,11 +96,7 @@ export async function validateQuestionPayload(
     | 'options_en_json'
   >,
 ): Promise<SubjectRuleRow> {
-  const subject = await env.DB.prepare(
-    'SELECT id, code, qualification_set_json, has_tier FROM subjects WHERE id = ?',
-  )
-    .bind(payload.subject_id)
-    .first<SubjectRuleRow>();
+  const subject = await subjects.findRuleById(payload.subject_id);
   if (!subject) throw new ApiError('VALIDATION_FAIL', `科目 ${payload.subject_id} 不存在`);
 
   const qualifications = parseJson<string[]>(subject.qualification_set_json, []);
@@ -181,10 +122,8 @@ export async function validateQuestionPayload(
     if (!payload.rubric_key) {
       throw new ApiError('RUBRIC_KEY_REQUIRED', 'rubric 题必须提供 rubric_key', 422);
     }
-    const bands = await env.DB.prepare('SELECT COUNT(*) AS total FROM rubric_bands WHERE subject_id = ? AND rubric_key = ?')
-      .bind(subject.id, payload.rubric_key)
-      .first<{ total: number }>();
-    if (!bands || Number(bands.total) === 0) {
+    const bandCount = await subjects.countRubricBands(subject.id, payload.rubric_key);
+    if (bandCount === 0) {
       throw new ApiError('RUBRIC_KEY_REQUIRED', `rubric_key ${payload.rubric_key} 在科目 ${subject.code} 下不存在`, 422);
     }
   }
@@ -214,14 +153,6 @@ export function isObjective(questionType: string, gradingMode: string): boolean 
  * 维护 question_learning_outcomes（一题可多 LO）。
  * 阶段 1 只有 source_ref 单值，这里在写入时把它同步成关联行；按 LO 报告全部依赖该表。
  */
-export async function syncQuestionLoLink(env: Env, questionId: string, sourceRef: string | null): Promise<void> {
-  await env.DB.prepare('DELETE FROM question_learning_outcomes WHERE question_id = ?').bind(questionId).run();
-  if (!sourceRef) return;
-  const lo = await env.DB.prepare('SELECT id FROM learning_outcomes WHERE code = ?')
-    .bind(sourceRef)
-    .first<{ id: string }>();
-  if (!lo) return;
-  await env.DB.prepare('INSERT OR IGNORE INTO question_learning_outcomes (question_id, lo_id) VALUES (?, ?)')
-    .bind(questionId, lo.id)
-    .run();
+export async function syncQuestionLoLink(repo: QuestionRepository, questionId: string, sourceRef: string | null): Promise<void> {
+  await repo.syncLearningOutcomeLink(questionId, sourceRef);
 }

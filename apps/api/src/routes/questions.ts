@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { questionCreateSchema, questionStatusSchema, questionUpdateSchema } from '@camstudy/shared';
 import type { AppEnv } from '../env';
+import type { QuestionInsertRecord } from '../ports';
 import { ApiError, ok, parseJson } from '../lib/http';
 import { getSessionUser, requireRole } from '../lib/auth';
 import { randomHex } from '../lib/crypto';
@@ -10,7 +11,6 @@ import {
   mapQuestion,
   syncQuestionLoLink,
   validateQuestionPayload,
-  type QuestionRow,
 } from '../services/questions';
 
 export const questionRoutes = new Hono<AppEnv>();
@@ -32,7 +32,7 @@ function toDbPayload(input: Record<string, unknown>): Record<string, unknown> {
 questionRoutes.get('/questions', async (c) => {
   const role = await viewerRole(c);
   const params = new URL(c.req.url).searchParams;
-  const rows = await listQuestionRows(c.env, {
+  const rows = await listQuestionRows(c.get('ports').repositories.questions, {
     subject_id: params.get('subject_id') ?? undefined,
     qualification: params.get('qualification') ?? undefined,
     paper_type: params.get('paper_type') ?? undefined,
@@ -46,7 +46,7 @@ questionRoutes.get('/questions', async (c) => {
 
 questionRoutes.get('/questions/:id', async (c) => {
   const role = await viewerRole(c);
-  const row = await getQuestionRow(c.env, c.req.param('id'));
+  const row = await getQuestionRow(c.get('ports').repositories.questions, c.req.param('id'));
   if (!row) throw new ApiError('NOT_FOUND', '题目不存在');
   if (row.status !== 'approved' && role !== 'admin' && role !== 'tutor') {
     throw new ApiError('NOT_FOUND', '题目不存在');
@@ -55,61 +55,59 @@ questionRoutes.get('/questions/:id', async (c) => {
 });
 
 questionRoutes.post('/questions', async (c) => {
+  const ports = c.get('ports');
   const user = await requireRole(c, ['admin', 'tutor']);
   const input = await parseJson(c.req.raw, questionCreateSchema);
-  await validateQuestionPayload(c.env, input);
+  await validateQuestionPayload(ports.repositories.subjects, input);
 
   const id = `q_${randomHex(8)}`;
   const payload = toDbPayload(input as unknown as Record<string, unknown>);
-  await c.env.DB.prepare(
-    `INSERT INTO questions (
-      id, subject_id, qualification, tier, syllabus_version_id, paper_type, question_type, difficulty,
-      source_type, source_ref, source_url, stem_en, stem_zh, options_en_json, options_zh_json, correct_answer,
-      marks_max, mark_scheme_en_json, mark_scheme_zh_json, grading_mode, rubric_key, explanation_en, explanation_zh,
-      examiner_note_en, examiner_note_zh, vocab_ids_json, status, created_by
-    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'pending', ?)`,
-  )
-    .bind(
-      id,
-      payload.subject_id,
-      payload.qualification,
-      payload.tier ?? null,
-      payload.syllabus_version_id ?? null,
-      payload.paper_type,
-      payload.question_type,
-      payload.difficulty ?? null,
-      payload.source_type ?? 'original',
-      payload.source_ref ?? null,
-      payload.source_url ?? null,
-      payload.stem_en,
-      payload.stem_zh,
-      payload.options_en_json ?? null,
-      payload.options_zh_json ?? null,
-      payload.correct_answer ?? null,
-      payload.marks_max,
-      payload.mark_scheme_en_json ?? null,
-      payload.mark_scheme_zh_json ?? null,
-      payload.grading_mode,
-      payload.rubric_key ?? null,
-      payload.explanation_en ?? null,
-      payload.explanation_zh ?? null,
-      payload.examiner_note_en ?? null,
-      payload.examiner_note_zh ?? null,
-      payload.vocab_ids_json ?? null,
-      user.id,
-    )
-    .run();
+  await ports.repositories.questions.insert({
+    id,
+    subject_id: payload.subject_id as string,
+    qualification: payload.qualification as string,
+    tier: (payload.tier as string | null | undefined) ?? null,
+    syllabus_version_id: (payload.syllabus_version_id as string | null | undefined) ?? null,
+    paper_type: (payload.paper_type as string | null | undefined) ?? null,
+    question_type: payload.question_type as string,
+    difficulty: (payload.difficulty as number | null | undefined) ?? null,
+    source_type: (payload.source_type as string | null | undefined) ?? 'original',
+    source_ref: (payload.source_ref as string | null | undefined) ?? null,
+    source_url: (payload.source_url as string | null | undefined) ?? null,
+    stem_en: payload.stem_en as string,
+    stem_zh: payload.stem_zh as string,
+    options_en_json: (payload.options_en_json as string | null | undefined) ?? null,
+    options_zh_json: (payload.options_zh_json as string | null | undefined) ?? null,
+    correct_answer: (payload.correct_answer as string | null | undefined) ?? null,
+    marks_max: payload.marks_max as number,
+    mark_scheme_en_json: (payload.mark_scheme_en_json as string | null | undefined) ?? null,
+    mark_scheme_zh_json: (payload.mark_scheme_zh_json as string | null | undefined) ?? null,
+    grading_mode: payload.grading_mode as QuestionInsertRecord['grading_mode'],
+    rubric_key: (payload.rubric_key as string | null | undefined) ?? null,
+    explanation_en: (payload.explanation_en as string | null | undefined) ?? null,
+    explanation_zh: (payload.explanation_zh as string | null | undefined) ?? null,
+    examiner_note_en: (payload.examiner_note_en as string | null | undefined) ?? null,
+    examiner_note_zh: (payload.examiner_note_zh as string | null | undefined) ?? null,
+    vocab_ids_json: (payload.vocab_ids_json as string | null | undefined) ?? null,
+    status: 'pending',
+    created_by: user.id,
+  });
 
-  await syncQuestionLoLink(c.env, id, (payload.source_ref as string | null | undefined) ?? null);
+  await syncQuestionLoLink(
+    ports.repositories.questions,
+    id,
+    (payload.source_ref as string | null | undefined) ?? null,
+  );
 
-  const row = await getQuestionRow(c.env, id);
-  return ok({ question: mapQuestion(row as QuestionRow, { includeAnswer: true }) }, 201);
+  const row = await getQuestionRow(ports.repositories.questions, id);
+  return ok({ question: mapQuestion(row!, { includeAnswer: true }) }, 201);
 });
 
 questionRoutes.patch('/questions/:id', async (c) => {
+  const ports = c.get('ports');
   await requireRole(c, ['admin', 'tutor']);
   const id = c.req.param('id');
-  const existing = await getQuestionRow(c.env, id);
+  const existing = await getQuestionRow(ports.repositories.questions, id);
   if (!existing) throw new ApiError('NOT_FOUND', '题目不存在');
   const patch = await parseJson(c.req.raw, questionUpdateSchema);
 
@@ -133,29 +131,30 @@ questionRoutes.patch('/questions/:id', async (c) => {
         ? (existing.options_en_json ? (JSON.parse(existing.options_en_json) as string[]) : null)
         : patch.options_en_json,
   };
-  await validateQuestionPayload(c.env, merged as never);
+  await validateQuestionPayload(ports.repositories.subjects, merged as never);
 
   const payload = toDbPayload(patch as unknown as Record<string, unknown>);
-  const fields = Object.keys(payload);
-  if (fields.length === 0) return ok({ question: mapQuestion(existing, { includeAnswer: true }) });
-  const assignments = fields.map((field) => `${field} = ?`).join(', ');
-  await c.env.DB.prepare(`UPDATE questions SET ${assignments}, updated_at = datetime('now') WHERE id = ?`)
-    .bind(...fields.map((field) => payload[field] ?? null), id)
-    .run();
-  if ('source_ref' in payload) {
-    await syncQuestionLoLink(c.env, id, (payload.source_ref as string | null | undefined) ?? null);
+  if (Object.keys(payload).length === 0) {
+    return ok({ question: mapQuestion(existing, { includeAnswer: true }) });
   }
-  const row = await getQuestionRow(c.env, id);
-  return ok({ question: mapQuestion(row as QuestionRow, { includeAnswer: true }) });
+  await ports.repositories.questions.updateFields(id, payload);
+  if ('source_ref' in payload) {
+    await syncQuestionLoLink(
+      ports.repositories.questions,
+      id,
+      (payload.source_ref as string | null | undefined) ?? null,
+    );
+  }
+  const row = await getQuestionRow(ports.repositories.questions, id);
+  return ok({ question: mapQuestion(row!, { includeAnswer: true }) });
 });
 
 questionRoutes.patch('/admin/questions/:id/status', async (c) => {
+  const ports = c.get('ports');
   const user = await requireRole(c, ['admin']);
   const input = await parseJson(c.req.raw, questionStatusSchema);
-  const row = await getQuestionRow(c.env, c.req.param('id'));
+  const row = await getQuestionRow(ports.repositories.questions, c.req.param('id'));
   if (!row) throw new ApiError('NOT_FOUND', '题目不存在');
-  await c.env.DB.prepare('UPDATE questions SET status = ?, updated_at = datetime(\'now\') WHERE id = ?')
-    .bind(input.status, row.id)
-    .run();
+  await ports.repositories.questions.updateStatus(row.id, input.status);
   return ok({ id: row.id, status: input.status, reviewed_by: user.id, review_note: input.review_note ?? null });
 });

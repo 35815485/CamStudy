@@ -120,6 +120,14 @@ export class D1SubjectRepository implements SubjectRepository {
     );
   }
 
+  listRuleCombos(subjectId: string): Promise<PaperComboRecord[]> {
+    return allRows<PaperComboRecord>(
+      this.db,
+      'SELECT qualification, papers_json, weights_json FROM paper_combos WHERE subject_id = ? ORDER BY id',
+      [subjectId],
+    );
+  }
+
   listVersions(subjectId: string): Promise<SyllabusVersionRecord[]> {
     return allRows<SyllabusVersionRecord>(
       this.db,

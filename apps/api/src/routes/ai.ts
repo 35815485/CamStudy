@@ -1,6 +1,7 @@
-import { Hono } from 'hono';
+﻿import { Hono } from 'hono';
 import { aiDraftReviewSchema, draftScoreSchema, tutorSchema } from '@camstudy/shared';
 import type { AppEnv } from '../env';
+import type { AppPorts } from '../ports';
 import { ApiError, fail, ok, parseJson } from '../lib/http';
 import { requireRole, requireUser } from '../lib/auth';
 import { randomHex } from '../lib/crypto';
@@ -14,19 +15,17 @@ import { recordWrongAnswer } from '../services/wrongAnswers';
 
 export const aiRoutes = new Hono<AppEnv>();
 
-async function buildContext(env: AppEnv['Bindings'], input: { subject_code?: string; lo_id?: string; question_id?: string }): Promise<TutorContext> {
+async function buildContext(ports: AppPorts, input: { subject_code?: string; lo_id?: string; question_id?: string }): Promise<TutorContext> {
   const context: TutorContext = { subjectCode: input.subject_code };
   if (input.lo_id) {
-    const lo = await env.DB.prepare('SELECT content_en, content_zh FROM learning_outcomes WHERE id = ?')
-      .bind(input.lo_id)
-      .first<{ content_en: string | null; content_zh: string | null }>();
+    const lo = await ports.repositories.syllabus.findLearningOutcome(input.lo_id);
     if (lo) {
       context.loContentEn = lo.content_en;
       context.loContentZh = lo.content_zh;
     }
   }
   if (input.question_id) {
-    const question = await getQuestionRow(env, input.question_id);
+    const question = await getQuestionRow(ports.repositories.questions, input.question_id);
     if (!question) throw new ApiError('NOT_FOUND', '题目不存在');
     context.questionStemEn = question.stem_en;
     context.questionStemZh = question.stem_zh;
@@ -39,7 +38,7 @@ async function buildContext(env: AppEnv['Bindings'], input: { subject_code?: str
 aiRoutes.post('/ai/tutor', async (c) => {
   await requireUser(c);
   const input = await parseJson(c.req.raw, tutorSchema);
-  const context = await buildContext(c.env, input);
+  const context = await buildContext(c.get('ports'), input);
   const lastUser = [...input.messages].reverse().find((message) => message.role === 'user');
   const rag = await retrieve(c.env, lastUser?.content ?? '', { mode: c.env.RAG_MODE as 'fts' | 'vector' | 'off' });
   context.ragChunks = rag.chunks.map((chunk) => chunk.content);
@@ -71,7 +70,7 @@ aiRoutes.post('/ai/tutor', async (c) => {
 aiRoutes.post('/ai/draft-score', async (c) => {
   const user = await requireRole(c, ['admin', 'tutor']);
   const input = await parseJson(c.req.raw, draftScoreSchema);
-  const question = await getQuestionRow(c.env, input.question_id);
+  const question = await getQuestionRow(c.get('ports').repositories.questions, input.question_id);
   if (!question) throw new ApiError('NOT_FOUND', '题目不存在');
   if (question.grading_mode === 'rubric') {
     throw new ApiError('VALIDATION_FAIL', 'rubric 题不得用 AI 建议分替代维度评分，请人工按 rubric 打分');
@@ -221,7 +220,7 @@ aiRoutes.patch('/admin/ai-score-drafts/:id', async (c) => {
   if (!draft) throw new ApiError('NOT_FOUND', 'AI 建议分草稿不存在');
   if (draft.status !== 'pending') throw new ApiError('CONFLICT', '该草稿已处理，不能重复确认');
 
-  const question = await getQuestionRow(c.env, draft.question_id);
+  const question = await getQuestionRow(c.get('ports').repositories.questions, draft.question_id);
   if (!question) throw new ApiError('NOT_FOUND', '题目不存在');
 
   if (input.action === 'reject') {
@@ -267,7 +266,7 @@ aiRoutes.patch('/admin/ai-score-drafts/:id', async (c) => {
     .run();
 
   if (finalMarks < question.marks_max) {
-    await recordWrongAnswer(c.env, draft.student_id, question.id, {
+    await recordWrongAnswer(c.get('ports').repositories.errors, draft.student_id, question.id, {
       loCodes: question.source_ref ? [question.source_ref] : [],
     });
   }

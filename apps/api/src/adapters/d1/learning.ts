@@ -33,7 +33,7 @@ export class D1AttemptRepository implements AttemptRepository {
 
   async markSubmitted(input: {
     attemptId: string;
-    timeUsedSec: number;
+    timeUsedSec: number | null;
     isOvertime: boolean;
     score: number;
     maxScore: number;

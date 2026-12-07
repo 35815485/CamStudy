@@ -1,56 +1,20 @@
 import { Hono } from 'hono';
 import { answerScoreSchema, attemptCreateSchema, attemptSubmitSchema } from '@camstudy/shared';
 import type { AppEnv } from '../env';
+import type { AttemptRecord, AttemptRepository, QuestionRow } from '../ports';
 import { ApiError, ok, parseJson } from '../lib/http';
 import { requireRole, requireUser } from '../lib/auth';
 import { randomHex } from '../lib/crypto';
 import { gradeObjective, isObjectiveQuestion, marksFromHitPoints, parseMarkPoints } from '../services/grading';
-import { getQuestionRow, type QuestionRow } from '../services/questions';
+import { getQuestionRow } from '../services/questions';
 import { recordWrongAnswer } from '../services/wrongAnswers';
 
 export const attemptRoutes = new Hono<AppEnv>();
-
-interface ExamRow {
-  id: string;
-  subject_id: string;
-  qualification: string;
-  paper_combo_json: string | null;
-  duration_min: number | null;
-  total_marks: number;
-  question_ids_json: string;
-  status: string;
-}
-
-interface AttemptRow {
-  id: string;
-  exam_id: string;
-  student_id: string;
-  started_at: string;
-  submitted_at: string | null;
-  deadline_at: string | null;
-  is_overtime: number;
-  time_used_sec: number | null;
-  score: number | null;
-  max_score: number | null;
-  review_status: string | null;
-}
 
 /** D1 datetime('now') 是 UTC "YYYY-MM-DD HH:MM:SS"；兼容 ISO 字符串 */
 function parseDbTime(value: string): number {
   const normalized = value.includes('T') ? value : `${value.replace(' ', 'T')}Z`;
   return new Date(normalized).getTime();
-}
-
-async function loadExam(env: AppEnv['Bindings'], examId: string): Promise<ExamRow> {
-  const exam = await env.DB.prepare('SELECT * FROM exams WHERE id = ?').bind(examId).first<ExamRow>();
-  if (!exam) throw new ApiError('NOT_FOUND', '考试不存在');
-  return exam;
-}
-
-async function loadAttempt(env: AppEnv['Bindings'], attemptId: string): Promise<AttemptRow> {
-  const attempt = await env.DB.prepare('SELECT * FROM attempts WHERE id = ?').bind(attemptId).first<AttemptRow>();
-  if (!attempt) throw new ApiError('NOT_FOUND', '作答记录不存在');
-  return attempt;
 }
 
 function answerView(question: QuestionRow) {
@@ -73,31 +37,38 @@ function answerView(question: QuestionRow) {
   };
 }
 
+async function loadAttempt(attempts: AttemptRepository, attemptId: string): Promise<AttemptRecord> {
+  const attempt = await attempts.findById(attemptId);
+  if (!attempt) throw new ApiError('NOT_FOUND', '作答记录不存在');
+  return attempt;
+}
+
 attemptRoutes.post('/attempts', async (c) => {
+  const ports = c.get('ports');
   const user = await requireUser(c);
   const input = await parseJson(c.req.raw, attemptCreateSchema);
-  const exam = await loadExam(c.env, input.exam_id);
+  const exam = await ports.repositories.exams.findById(input.exam_id);
+  if (!exam) throw new ApiError('NOT_FOUND', '考试不存在');
   const questionIds = JSON.parse(exam.question_ids_json) as string[];
   if (questionIds.length === 0) throw new ApiError('VALIDATION_FAIL', '该考试没有题目，无法开始作答');
 
-  const placeholders = questionIds.map(() => '?').join(',');
-  const rows = await c.env.DB.prepare(`SELECT id, marks_max, status FROM questions WHERE id IN (${placeholders})`)
-    .bind(...questionIds)
-    .all<{ id: string; marks_max: number; status: string }>();
-  if (user.role === 'student' && (rows.results ?? []).some((row) => row.status !== 'approved')) {
+  const rows = await ports.repositories.questions.listByIds(questionIds);
+  if (user.role === 'student' && rows.some((row) => row.status !== 'approved')) {
     throw new ApiError('FORBIDDEN', '该考试包含未审核题目');
   }
 
-  const maxScore = (rows.results ?? []).reduce((sum, row) => sum + Number(row.marks_max), 0);
+  const maxScore = rows.reduce((sum, row) => sum + Number(row.marks_max), 0);
   const id = `att_${randomHex(8)}`;
   // 计时模考：开始作答即锁定截止时间；到点仍接受提交，但会标记超时
   const durationMin = Number(exam.duration_min ?? 0);
   const deadlineAt = durationMin > 0 ? new Date(Date.now() + durationMin * 60_000).toISOString() : null;
-  await c.env.DB.prepare(
-    "INSERT INTO attempts (id, exam_id, student_id, started_at, deadline_at, max_score, review_status) VALUES (?,?,?, datetime('now'), ?, ?, 'in_progress')",
-  )
-    .bind(id, exam.id, user.id, deadlineAt, maxScore)
-    .run();
+  await ports.repositories.attempts.create({
+    id,
+    examId: exam.id,
+    studentId: user.id,
+    deadlineAt,
+    maxScore,
+  });
 
   return ok(
     {
@@ -110,20 +81,22 @@ attemptRoutes.post('/attempts', async (c) => {
         duration_min: durationMin > 0 ? durationMin : null,
         deadline_at: deadlineAt,
       },
-      questions: (rows.results ?? []).map((row) => ({ id: row.id, marks_max: row.marks_max })),
+      questions: rows.map((row) => ({ id: row.id, marks_max: row.marks_max })),
     },
     201,
   );
 });
 
 attemptRoutes.post('/attempts/:id/submit', async (c) => {
+  const ports = c.get('ports');
   const user = await requireUser(c);
-  const attempt = await loadAttempt(c.env, c.req.param('id'));
+  const attempt = await loadAttempt(ports.repositories.attempts, c.req.param('id'));
   if (attempt.student_id !== user.id && user.role === 'student') throw new ApiError('FORBIDDEN', '不能提交他人的作答');
   if (attempt.submitted_at) throw new ApiError('CONFLICT', '该作答已提交，不能重复提交');
 
   const input = await parseJson(c.req.raw, attemptSubmitSchema);
-  const exam = await loadExam(c.env, attempt.exam_id);
+  const exam = await ports.repositories.exams.findById(attempt.exam_id);
+  if (!exam) throw new ApiError('NOT_FOUND', '考试不存在');
   const questionIds = JSON.parse(exam.question_ids_json) as string[];
   const answerMap = new Map(input.answers.map((answer) => [answer.question_id, answer.answer_json]));
 
@@ -132,7 +105,7 @@ attemptRoutes.post('/attempts/:id/submit', async (c) => {
   let needsReview = false;
 
   for (const questionId of questionIds) {
-    const question = await getQuestionRow(c.env, questionId);
+    const question = await getQuestionRow(ports.repositories.questions, questionId);
     if (!question) continue;
     maxScore += question.marks_max;
     const rawAnswer = answerMap.get(questionId);
@@ -144,31 +117,28 @@ attemptRoutes.post('/attempts/:id/submit', async (c) => {
       marksGained = graded.marks;
       score += graded.marks;
       if (!graded.correct) {
-        await recordWrongAnswer(c.env, user.id, questionId, { loCodes: question.source_ref ? [question.source_ref] : [] });
+        await recordWrongAnswer(ports.repositories.errors, user.id, questionId, {
+          loCodes: question.source_ref ? [question.source_ref] : [],
+        });
       }
     } else {
       needsReview = true;
     }
 
-    await c.env.DB.prepare(
-      `INSERT INTO attempt_answers (id, attempt_id, question_id, answer_json, marks_gained, marks_max)
-       VALUES (?,?,?,?,?,?)
-       ON CONFLICT(attempt_id, question_id) DO UPDATE SET answer_json = excluded.answer_json,
-        marks_gained = excluded.marks_gained, marks_max = excluded.marks_max, updated_at = datetime('now')`,
-    )
-      .bind(
-        `aa_${randomHex(8)}`,
-        attempt.id,
-        questionId,
-        rawAnswer === undefined ? null : JSON.stringify(rawAnswer),
-        marksGained,
-        question.marks_max,
-      )
-      .run();
+    await ports.repositories.attempts.upsertAnswer({
+      id: `aa_${randomHex(8)}`,
+      attemptId: attempt.id,
+      questionId,
+      answerJson: rawAnswer === undefined ? null : JSON.stringify(rawAnswer),
+      marksGained,
+      marksMax: question.marks_max,
+    });
 
     if (!objective && rawAnswer === undefined) {
       // 未作答的结构化题同样进入错题本，等待人工评分
-      await recordWrongAnswer(c.env, user.id, questionId, { loCodes: question.source_ref ? [question.source_ref] : [] });
+      await recordWrongAnswer(ports.repositories.errors, user.id, questionId, {
+        loCodes: question.source_ref ? [question.source_ref] : [],
+      });
     }
   }
 
@@ -179,12 +149,14 @@ attemptRoutes.post('/attempts/:id/submit', async (c) => {
   const elapsedSec = Number.isFinite(startedMs) ? Math.max(0, Math.round((now - startedMs) / 1000)) : (input.time_used_sec ?? null);
   const deadlineMs = attempt.deadline_at ? new Date(attempt.deadline_at).getTime() : null;
   const isOvertime = deadlineMs !== null && now > deadlineMs;
-  await c.env.DB.prepare(
-    `UPDATE attempts SET submitted_at = datetime('now'), time_used_sec = ?, is_overtime = ?, score = ?, max_score = ?,
-      review_status = ?, updated_at = datetime('now') WHERE id = ?`,
-  )
-    .bind(elapsedSec, isOvertime ? 1 : 0, score, maxScore, reviewStatus, attempt.id)
-    .run();
+  await ports.repositories.attempts.markSubmitted({
+    attemptId: attempt.id,
+    timeUsedSec: elapsedSec,
+    isOvertime,
+    score,
+    maxScore,
+    reviewStatus,
+  });
 
   return ok({
     attempt: {
@@ -197,18 +169,16 @@ attemptRoutes.post('/attempts/:id/submit', async (c) => {
       deadline_at: attempt.deadline_at,
       is_overtime: isOvertime,
     },
-    answers: await buildAnswerDetails(c.env, attempt.id),
+    answers: await buildAnswerDetails(ports, attempt.id),
   });
 });
 
-async function buildAnswerDetails(env: AppEnv['Bindings'], attemptId: string) {
-  const rows = await env.DB.prepare('SELECT * FROM attempt_answers WHERE attempt_id = ? ORDER BY created_at')
-    .bind(attemptId)
-    .all<{ id: string; question_id: string; answer_json: string | null; marks_gained: number | null; marks_max: number | null }>();
+async function buildAnswerDetails(ports: AppEnv['Variables']['ports'], attemptId: string) {
+  const rows = await ports.repositories.attempts.listAnswers(attemptId);
 
   const details = [];
-  for (const row of rows.results ?? []) {
-    const question = await getQuestionRow(env, row.question_id);
+  for (const row of rows) {
+    const question = await getQuestionRow(ports.repositories.questions, row.question_id);
     if (!question) continue;
     details.push({
       answer_id: row.id,
@@ -223,41 +193,19 @@ async function buildAnswerDetails(env: AppEnv['Bindings'], attemptId: string) {
 }
 
 attemptRoutes.get('/attempts/:id/report', async (c) => {
+  const ports = c.get('ports');
   const user = await requireUser(c);
-  const attempt = await loadAttempt(c.env, c.req.param('id'));
+  const attempt = await loadAttempt(ports.repositories.attempts, c.req.param('id'));
   if (attempt.student_id !== user.id && user.role === 'student') throw new ApiError('FORBIDDEN', '不能查看他人的报告');
 
-  const details = await buildAnswerDetails(c.env, attempt.id);
+  const details = await buildAnswerDetails(ports, attempt.id);
   const objectiveTotal = details.reduce((sum, item) => sum + (item.marks_gained ?? 0), 0);
   const pending = details.filter((item) => item.marks_gained === null).length;
 
   // 按 LO 聚合（SPEC F3）：得分 / 满分 / 失分率；一题多 LO 时该题分数会计入每个关联 LO
-  const loRows = await c.env.DB.prepare(
-    `SELECT lo.id AS lo_id, lo.code, lo.title_en, lo.title_zh,
-       COALESCE(SUM(COALESCE(aa.marks_gained, 0)), 0) AS marks_gained,
-       COALESCE(SUM(aa.marks_max), 0) AS marks_max,
-       COUNT(*) AS question_count,
-       SUM(CASE WHEN aa.marks_gained IS NULL THEN 1 ELSE 0 END) AS pending_review
-     FROM attempt_answers aa
-     JOIN question_learning_outcomes ql ON ql.question_id = aa.question_id
-     JOIN learning_outcomes lo ON lo.id = ql.lo_id
-     WHERE aa.attempt_id = ?
-     GROUP BY lo.id
-     ORDER BY lo.code`,
-  )
-    .bind(attempt.id)
-    .all<{
-      lo_id: string;
-      code: string;
-      title_en: string;
-      title_zh: string | null;
-      marks_gained: number;
-      marks_max: number;
-      question_count: number;
-      pending_review: number;
-    }>();
+  const loRows = await ports.repositories.attempts.reportByLearningOutcome(attempt.id);
 
-  const byLearningOutcome = (loRows.results ?? []).map((row) => ({
+  const byLearningOutcome = loRows.map((row) => ({
     lo_id: row.lo_id,
     code: row.code,
     title_en: row.title_en,
@@ -291,18 +239,14 @@ attemptRoutes.get('/attempts/:id/report', async (c) => {
 
 /** 结构化题人工/复核判分（B4）；按命中得分点求和 */
 attemptRoutes.patch('/attempt-answers/:id/score', async (c) => {
+  const ports = c.get('ports');
   const staff = await requireRole(c, ['admin', 'tutor']);
   const input = await parseJson(c.req.raw, answerScoreSchema);
   const answerId = c.req.param('id');
-  const answer = await c.env.DB.prepare('SELECT * FROM attempt_answers WHERE id = ?').bind(answerId).first<{
-    id: string;
-    attempt_id: string;
-    question_id: string;
-    marks_max: number;
-  }>();
+  const answer = await ports.repositories.attempts.findAnswer(answerId);
   if (!answer) throw new ApiError('NOT_FOUND', '作答记录不存在');
 
-  const question = await getQuestionRow(c.env, answer.question_id);
+  const question = await getQuestionRow(ports.repositories.questions, answer.question_id);
   if (!question) throw new ApiError('NOT_FOUND', '题目不存在');
   if (question.grading_mode === 'rubric') {
     throw new ApiError('VALIDATION_FAIL', 'rubric 题必须按评分维度打分，不能按得分点求和');
@@ -311,27 +255,24 @@ attemptRoutes.patch('/attempt-answers/:id/score', async (c) => {
   const markPoints = parseMarkPoints(question.mark_scheme_en_json);
   const marks = marksFromHitPoints(markPoints, input.hit_mark_point_indexes, question.marks_max);
 
-  await c.env.DB.prepare(
-    `UPDATE attempt_answers SET marks_gained = ?, feedback_en = ?, feedback_zh = ?, updated_at = datetime('now') WHERE id = ?`,
-  )
-    .bind(marks, input.feedback_en ?? null, input.feedback_zh ?? null, answerId)
-    .run();
+  await ports.repositories.attempts.updateAnswerMarks({
+    answerId,
+    marks,
+    feedbackEn: input.feedback_en ?? null,
+    feedbackZh: input.feedback_zh ?? null,
+  });
 
-  const attempt = await loadAttempt(c.env, answer.attempt_id);
-  const totals = await c.env.DB.prepare(
-    'SELECT COALESCE(SUM(COALESCE(marks_gained, 0)), 0) AS score, COUNT(*) AS total, SUM(CASE WHEN marks_gained IS NULL THEN 1 ELSE 0 END) AS pending FROM attempt_answers WHERE attempt_id = ?',
-  )
-    .bind(attempt.id)
-    .first<{ score: number; total: number; pending: number }>();
+  const attempt = await loadAttempt(ports.repositories.attempts, answer.attempt_id);
+  const totals = await ports.repositories.attempts.totals(attempt.id);
 
-  await c.env.DB.prepare(
-    `UPDATE attempts SET score = ?, review_status = ?, updated_at = datetime('now') WHERE id = ?`,
-  )
-    .bind(totals?.score ?? 0, (totals?.pending ?? 0) > 0 ? 'pending_review' : 'reviewed', attempt.id)
-    .run();
+  await ports.repositories.attempts.updateTotals(
+    attempt.id,
+    totals?.score ?? 0,
+    (totals?.pending ?? 0) > 0 ? 'pending_review' : 'reviewed',
+  );
 
   if (marks < question.marks_max) {
-    await recordWrongAnswer(c.env, attempt.student_id, question.id, {
+    await recordWrongAnswer(ports.repositories.errors, attempt.student_id, question.id, {
       loCodes: question.source_ref ? [question.source_ref] : [],
     });
   }

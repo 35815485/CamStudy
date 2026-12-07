@@ -254,6 +254,8 @@ export interface SubjectRepository {
   listPaperSections(subjectId: string): Promise<SubjectPaperSectionRecord[]>;
   listRuleSections(subjectId: string): Promise<RuleSectionRecord[]>;
   listCombos(subjectId: string): Promise<PaperComboRecord[]>;
+  /** 组卷校验用：按插入顺序返回，保持历史行为 */
+  listRuleCombos(subjectId: string): Promise<PaperComboRecord[]>;
   listVersions(subjectId: string): Promise<SyllabusVersionRecord[]>;
   findLatestVersion(subjectId: string): Promise<SyllabusVersionRecord | null>;
   listPrerequisites(subjectId: string): Promise<SubjectPrerequisiteRecord[]>;

@@ -15,7 +15,7 @@ function normalizedPapers(papers: string[]): string[] {
 examRoutes.post('/exams/validate', async (c) => {
   const input = await parseJson(c.req.raw, examValidateSchema);
   if (!input.code && !input.subject_id) throw new ApiError('VALIDATION_FAIL', '必须提供 code 或 subject_id');
-  const result = await validateExamPapers(c.env, {
+  const result = await validateExamPapers(c.get('ports').repositories.subjects, {
     code: input.code,
     subjectId: input.subject_id,
     qualification: input.qualification,
@@ -33,12 +33,13 @@ examRoutes.post('/exams/validate', async (c) => {
 });
 
 examRoutes.post('/exams', async (c) => {
+  const ports = c.get('ports');
   const user = await requireUser(c);
   const input = await parseJson(c.req.raw, examCreateSchema);
   const key = input.code ?? input.subject_id;
   if (!key) throw new ApiError('VALIDATION_FAIL', '必须提供 code 或 subject_id');
 
-  const context = await loadRuleContext(c.env, { code: input.code, id: input.subject_id });
+  const context = await loadRuleContext(ports.repositories.subjects, { code: input.code, id: input.subject_id });
   let papers = normalizedPapers(input.papers);
   // 未指定 exam_type 视为模考：A8 只给 qualification 时需自动套用合法卷组；
   // topic/custom 且未指定卷组时不做卷组校验（A11/B4），避免专项练习被卷组规则卡住。
@@ -49,7 +50,7 @@ examRoutes.post('/exams', async (c) => {
     if (first) papers = normalizedPapers(first.papers);
   }
 
-  const validation = await validateExamPapers(c.env, {
+  const validation = await validateExamPapers(ports.repositories.subjects, {
     code: input.code,
     subjectId: input.subject_id,
     qualification: input.qualification,
@@ -63,11 +64,7 @@ examRoutes.post('/exams', async (c) => {
   const questionIds = [...new Set(input.question_ids)];
   let totalMarks = 0;
   if (questionIds.length > 0) {
-    const placeholders = questionIds.map(() => '?').join(',');
-    const rows = await c.env.DB.prepare(`SELECT id, subject_id, status, marks_max FROM questions WHERE id IN (${placeholders})`)
-      .bind(...questionIds)
-      .all<{ id: string; subject_id: string; status: string; marks_max: number }>();
-    const found = rows.results ?? [];
+    const found = await ports.repositories.questions.listByIds(questionIds);
     if (found.length !== questionIds.length) {
       const foundIds = new Set(found.map((row) => row.id));
       throw new ApiError('VALIDATION_FAIL', `题目不存在：${questionIds.filter((id) => !foundIds.has(id)).join(', ')}`);
@@ -84,14 +81,11 @@ examRoutes.post('/exams', async (c) => {
   // 计时模考：未显式给时长时，按所选试卷的 duration_min 求和（分层科目只取本层或不分层的卷）
   let durationMin = input.duration_min ?? null;
   if (!durationMin && examType === 'paper_sim' && papers.length > 0) {
-    const placeholders = papers.map(() => '?').join(',');
-    const durationRows = await c.env.DB.prepare(
-      `SELECT duration_min FROM subject_papers
-       WHERE subject_id = ? AND paper_type IN (${placeholders}) AND (tier IS NULL OR tier = ?)`,
-    )
-      .bind(context.subject.id, ...papers, input.tier ?? null)
-      .all<{ duration_min: number | null }>();
-    const total = (durationRows.results ?? []).reduce((sum, row) => sum + Number(row.duration_min ?? 0), 0);
+    const total = await ports.repositories.subjects.sumPaperDuration(
+      context.subject.id,
+      papers,
+      input.tier ?? null,
+    );
     if (total > 0) durationMin = total;
   }
 
@@ -99,26 +93,20 @@ examRoutes.post('/exams', async (c) => {
   const titleEn = input.title_en ?? `${context.subject.code} ${input.qualification} ${papers.join('+') || 'Topic practice'}`;
   const titleZh = input.title_zh ?? `${context.subject.code} ${input.qualification} ${papers.join('+') || '专项练习'}`;
 
-  await c.env.DB.prepare(
-    `INSERT INTO exams (id, title_en, title_zh, exam_type, subject_id, qualification, tier, paper_combo_json,
-      duration_min, total_marks, question_ids_json, status, created_by)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?, 'ready', ?)`,
-  )
-    .bind(
-      id,
-      titleEn,
-      titleZh,
-      examType,
-      context.subject.id,
-      input.qualification,
-      input.tier ?? null,
-      papers.length ? JSON.stringify(papers) : null,
-      durationMin,
-      totalMarks,
-      JSON.stringify(questionIds),
-      user.id,
-    )
-    .run();
+  await ports.repositories.exams.insert({
+    id,
+    title_en: titleEn,
+    title_zh: titleZh,
+    exam_type: examType,
+    subject_id: context.subject.id,
+    qualification: input.qualification,
+    tier: input.tier ?? null,
+    papers: papers.length ? papers : null,
+    duration_min: durationMin,
+    total_marks: totalMarks,
+    question_ids: questionIds,
+    created_by: user.id,
+  });
 
   return ok(
     {
@@ -143,20 +131,7 @@ examRoutes.post('/exams', async (c) => {
 
 examRoutes.get('/exams/:id', async (c) => {
   const user = await getSessionUser(c);
-  const exam = await c.env.DB.prepare('SELECT * FROM exams WHERE id = ?').bind(c.req.param('id')).first<{
-    id: string;
-    title_en: string;
-    title_zh: string;
-    exam_type: string;
-    subject_id: string;
-    qualification: string;
-    tier: string | null;
-    paper_combo_json: string | null;
-    duration_min: number | null;
-    total_marks: number;
-    question_ids_json: string;
-    status: string;
-  }>();
+  const exam = await c.get('ports').repositories.exams.findById(c.req.param('id'));
   if (!exam) throw new ApiError('NOT_FOUND', '考试不存在');
   return ok({
     exam: {

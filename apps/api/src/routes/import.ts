@@ -164,7 +164,7 @@ importRoutes.patch('/admin/import-drafts/:id', async (c) => {
         `草稿不能直接入库：${parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ')}`,
       );
     }
-    await validateQuestionPayload(c.env, parsed.data);
+    await validateQuestionPayload(c.get('ports').repositories.subjects, parsed.data);
     createdId = `q_${randomHex(8)}`;
     const q = parsed.data;
     await c.env.DB.prepare(
