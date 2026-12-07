@@ -1,0 +1,20 @@
+{
+  "name": "camstudy",
+  "private": true,
+  "version": "0.1.0",
+  "description": "CamStudy · 剑桥国际课程（IGCSE / AS / A Level）自学平台",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:api": "npm --workspace @camstudy/api run dev",
+    "dev:web": "npm --workspace @camstudy/web run dev",
+    "db:migrate:local": "npm --workspace @camstudy/api run db:migrate:local",
+    "test": "npm --workspace @camstudy/api run test",
+    "typecheck": "npm --workspace @camstudy/shared run typecheck && npm --workspace @camstudy/api run typecheck && npm --workspace @camstudy/web run typecheck"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  }
+}

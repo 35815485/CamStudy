@@ -1,0 +1,37 @@
+name = "camstudy-api"
+main = "src/index.ts"
+# 本机 Node 20 环境使用 wrangler 4.80，workerd 支持到 2026-04-08；升级 Node 22 后可上调
+compatibility_date = "2026-04-08"
+workers_dev = true
+
+# 本地开发：wrangler dev 会使用 .dev.vars 中的 SESSION_SECRET / LLM_KEY_SECRET
+# 生产：wrangler secret put SESSION_SECRET / LLM_KEY_SECRET
+
+[[d1_databases]]
+binding = "DB"
+database_name = "camstudy"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "../../migrations"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "camstudy-media"
+
+[[kv_namespaces]]
+binding = "CACHE"
+id = "00000000000000000000000000000000"
+
+[vars]
+APP_ENV = "development"
+# 版权红线总开关：真题抓取默认关闭，且只支持管理员逐份手动触发
+PAPER_FETCH_ENABLED = "false"
+# 自备模型全部失效后，是否允许降级第三方（默认关闭，避免外发学生数据）
+LLM_ALLOW_3P_FALLBACK = "false"
+RAG_MODE = "fts"
+PBKDF2_ITERATIONS = "100000"
+SESSION_TTL_HOURS = "168"
+LLM_COOLDOWN_MINUTES = "30"
+PAPER_FETCH_MIN_INTERVAL_SEC = "30"
+
+[triggers]
+crons = ["*/15 * * * *"]

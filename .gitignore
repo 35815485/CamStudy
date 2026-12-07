@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+.wrangler/
+.wrangler-config/
+.dev.vars
+*.log
+.DS_Store
+.uploads/
+.vscode/
+*.local
