@@ -1,0 +1,112 @@
+/**
+ * 发音：严格按 AGENT_NOTES 第 5 节顺序
+ *   ① 有 mp3（audio_r2_key 已就绪，经 Worker 代理）→ 播 mp3
+ *   ② 无 mp3 / 加载超时 / 播放失败 → Web Speech API（voice 优先 en-GB）
+ *   ③ 都不可用 → 静默，不报错
+ * 全局单实例：每次发音前先 stop 掉上一条（Audio 与 Speech 都停），禁止叠音。
+ */
+
+export type SpeakResult = 'mp3' | 'speech' | 'silent';
+
+let currentAudio: HTMLAudioElement | null = null;
+let generation = 0;
+
+/** 停掉当前音频与语音合成，并让正在等待播放的调用失效 */
+export function stopSpeaking(): void {
+  generation += 1;
+  if (currentAudio) {
+    try {
+      currentAudio.pause();
+      currentAudio.src = '';
+    } catch {
+      // 忽略
+    }
+    currentAudio = null;
+  }
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    window.speechSynthesis.cancel();
+  }
+}
+
+function playMp3(url: string, timeoutMs: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const audio = new Audio(url);
+    audio.preload = 'auto';
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      try {
+        audio.pause();
+      } catch {
+        // 忽略
+      }
+      reject(new Error('audio-timeout'));
+    }, timeoutMs);
+
+    audio.addEventListener('playing', () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve();
+    });
+    audio.addEventListener('ended', () => {
+      if (currentAudio === audio) currentAudio = null;
+    });
+    audio.addEventListener('error', () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      reject(new Error('audio-error'));
+    });
+
+    currentAudio = audio;
+    void audio.play().catch((error: unknown) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      reject(error instanceof Error ? error : new Error('audio-play-failed'));
+    });
+  });
+}
+
+function pickEnGbVoice(): SpeechSynthesisVoice | null {
+  if (!('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  return (
+    voices.find((voice) => voice.lang === 'en-GB') ??
+    voices.find((voice) => voice.lang.toLowerCase().startsWith('en')) ??
+    null
+  );
+}
+
+function speakWithWebSpeech(text: string, rate: number): SpeakResult {
+  if (!('speechSynthesis' in window) || !('SpeechSynthesisUtterance' in window)) return 'silent';
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = 'en-GB';
+  utterance.rate = rate;
+  const voice = pickEnGbVoice();
+  if (voice) utterance.voice = voice;
+  window.speechSynthesis.speak(utterance);
+  return 'speech';
+}
+
+/**
+ * @param text 要朗读的英文文本（整句朗读只走 Web Speech）
+ * @param audioUrl 词条 mp3 代理地址，没有就传 null
+ */
+export async function speak(text: string, audioUrl?: string | null, rate = 1): Promise<SpeakResult> {
+  stopSpeaking();
+  const token = generation;
+  if (audioUrl) {
+    try {
+      await playMp3(audioUrl, 1500);
+      return 'mp3';
+    } catch {
+      if (token !== generation) return 'silent';
+      // 落到 Web Speech
+    }
+  }
+  if (token !== generation) return 'silent';
+  return speakWithWebSpeech(text, rate);
+}
