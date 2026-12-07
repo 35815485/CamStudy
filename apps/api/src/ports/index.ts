@@ -1,0 +1,47 @@
+import type { AppConfig } from './config';
+import type { BlobStorage } from './blob';
+import type { LlmClient } from './llm';
+import type { TaskScheduler } from './tasks';
+import type { AuthRepository } from './repositories/auth';
+import type { SubjectRepository, SyllabusRepository, QuestionRepository, ExamRepository } from './repositories/catalog';
+import type { AttemptRepository, ErrorRepository, VocabRepository } from './repositories/learning';
+import type { ImportRepository, PaperRepository, BuildRepository } from './repositories/content';
+import type { LlmRepository, RagRepository } from './repositories/ai';
+
+export * from './config';
+export * from './blob';
+export * from './llm';
+export * from './tasks';
+export * from './repositories/auth';
+export * from './repositories/catalog';
+export * from './repositories/learning';
+export * from './repositories/content';
+export * from './repositories/ai';
+
+export interface Repositories {
+  auth: AuthRepository;
+  subjects: SubjectRepository;
+  syllabus: SyllabusRepository;
+  questions: QuestionRepository;
+  exams: ExamRepository;
+  attempts: AttemptRepository;
+  errors: ErrorRepository;
+  vocab: VocabRepository;
+  imports: ImportRepository;
+  papers: PaperRepository;
+  build: BuildRepository;
+  llm: LlmRepository;
+  rag: RagRepository;
+}
+
+/**
+ * 应用依赖容器：业务层只认识这些端口。
+ * 迁移到 Node 时，替换 container 里的适配器实现即可，路由与服务不需要改动。
+ */
+export interface AppPorts {
+  config: AppConfig;
+  repositories: Repositories;
+  blob: BlobStorage;
+  llm: LlmClient;
+  tasks: TaskScheduler;
+}

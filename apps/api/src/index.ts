@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import type { AppEnv } from './env';
+import { createPorts } from './container';
 import { fail, toResponse } from './lib/http';
 import { healthHandler, healthRoutes } from './routes/health';
 import { authRoutes } from './routes/auth';
@@ -15,11 +16,17 @@ import { importRoutes } from './routes/import';
 import { paperRoutes } from './routes/papers';
 import { aiRoutes } from './routes/ai';
 import { adminLlmRoutes } from './routes/adminLlm';
-import { runProviderHealthProbes } from './cron/llmHealth';
+import { runProviderHealthProbes } from './tasks/llmHealth';
 
 const app = new Hono<AppEnv>();
 
-app.get('/api/health', (c) => healthHandler(c.env));
+/** 入口只做三件事：读绑定 → 实例化依赖 → 转交路由（可移植性规范 4） */
+app.use('*', async (c, next) => {
+  c.set('ports', createPorts(c.env));
+  await next();
+});
+
+app.get('/api/health', (c) => healthHandler(c.get('ports').config));
 app.route('/api/v1', healthRoutes);
 app.route('/api/v1/auth', authRoutes);
 app.route('/api/v1', subjectRoutes);
@@ -45,6 +52,7 @@ app.onError((error) => toResponse(error));
 export default {
   fetch: app.fetch,
   async scheduled(_event: ScheduledController, env: AppEnv['Bindings'], ctx: ExecutionContext) {
-    ctx.waitUntil(runProviderHealthProbes(env));
+    const ports = createPorts(env, ctx);
+    ctx.waitUntil(runProviderHealthProbes(ports.llm));
   },
 };

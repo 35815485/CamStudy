@@ -1,0 +1,131 @@
+import type {
+  CallLogRecord,
+  LlmRepository,
+  ProviderInsertRecord,
+  ProviderRow,
+  RagChunk,
+  RagRepository,
+} from '../../ports';
+import { allRows, firstRow, runSql } from './common';
+
+export class D1LlmRepository implements LlmRepository {
+  constructor(private readonly db: D1Database) {}
+
+  listProviders(): Promise<ProviderRow[]> {
+    return allRows<ProviderRow>(this.db, 'SELECT * FROM llm_providers ORDER BY priority ASC, created_at ASC');
+  }
+
+  findProvider(id: string): Promise<ProviderRow | null> {
+    return firstRow<ProviderRow>(this.db, 'SELECT * FROM llm_providers WHERE id = ?', [id]);
+  }
+
+  async insertProvider(record: ProviderInsertRecord): Promise<void> {
+    await runSql(
+      this.db,
+      `INSERT INTO llm_providers (id, name, type, base_url, model_name, api_key_enc, priority, enabled, timeout_ms,
+        allowed_use_json, capability, status) VALUES (?,?,?,?,?,?,?,?,?,?,?, 'ok')`,
+      [
+        record.id,
+        record.name,
+        record.type,
+        record.baseUrl,
+        record.modelName,
+        record.apiKeyEnc,
+        record.priority,
+        record.enabled ? 1 : 0,
+        record.timeoutMs,
+        record.allowedUseJson,
+        record.capability,
+      ],
+    );
+  }
+
+  async updateProviderFields(id: string, fields: Record<string, unknown>): Promise<void> {
+    const keys = Object.keys(fields);
+    if (keys.length === 0) return;
+    const assignments = keys.map((key) => `${key} = ?`).join(', ');
+    await runSql(
+      this.db,
+      `UPDATE llm_providers SET ${assignments}, updated_at = datetime('now') WHERE id = ?`,
+      [...keys.map((key) => fields[key] ?? null), id],
+    );
+  }
+
+  async deleteProvider(id: string): Promise<boolean> {
+    const result = await runSql(this.db, 'DELETE FROM llm_providers WHERE id = ?', [id]);
+    return Boolean(result.meta.changes);
+  }
+
+  async findFailCount(id: string): Promise<number> {
+    const row = await firstRow<{ fail_count: number }>(this.db, 'SELECT fail_count FROM llm_providers WHERE id = ?', [id]);
+    return Number(row?.fail_count ?? 0);
+  }
+
+  async markCooling(input: { id: string; failCount: number; cooldownUntil: string; errorCode: string }): Promise<void> {
+    await runSql(
+      this.db,
+      "UPDATE llm_providers SET fail_count = ?, status = 'cooling', cooldown_until = ?, last_error = ?, updated_at = datetime('now') WHERE id = ?",
+      [input.failCount, input.cooldownUntil, input.errorCode, input.id],
+    );
+  }
+
+  async markError(input: { id: string; failCount: number; errorCode: string }): Promise<void> {
+    await runSql(
+      this.db,
+      "UPDATE llm_providers SET fail_count = ?, status = 'error', last_error = ?, updated_at = datetime('now') WHERE id = ?",
+      [input.failCount, input.errorCode, input.id],
+    );
+  }
+
+  async markOk(id: string): Promise<void> {
+    await runSql(
+      this.db,
+      `UPDATE llm_providers SET fail_count = 0, status = 'ok', cooldown_until = NULL, last_ok_at = datetime('now'),
+        last_error = NULL, updated_at = datetime('now') WHERE id = ?`,
+      [id],
+    );
+  }
+
+  async insertCallLog(record: CallLogRecord): Promise<void> {
+    await runSql(
+      this.db,
+      `INSERT INTO llm_call_logs (id, provider_id, model_name, purpose, latency_ms, status, error_code)
+       VALUES (?,?,?,?,?,?,?)`,
+      [record.id, record.providerId, null, record.purpose, record.latencyMs, record.status, record.errorCode],
+    );
+  }
+
+  listCallLogs(limit: number): Promise<Array<Record<string, unknown>>> {
+    return allRows<Record<string, unknown>>(
+      this.db,
+      `SELECT id, provider_id, model_name, purpose, latency_ms, status, error_code, created_at FROM llm_call_logs ORDER BY created_at DESC LIMIT ${limit}`,
+    );
+  }
+
+  async insertHealthLog(record: { id: string; providerId: string; ok: boolean; latencyMs: number | null }): Promise<void> {
+    await runSql(this.db, 'INSERT INTO llm_health_logs (id, provider_id, ok, latency_ms) VALUES (?,?,?,?)', [
+      record.id,
+      record.providerId,
+      record.ok ? 1 : 0,
+      record.latencyMs,
+    ]);
+  }
+
+  listHealthLogs(limit: number): Promise<Array<Record<string, unknown>>> {
+    return allRows<Record<string, unknown>>(
+      this.db,
+      `SELECT provider_id, ok, latency_ms, checked_at FROM llm_health_logs ORDER BY checked_at DESC LIMIT ${limit}`,
+    );
+  }
+}
+
+export class D1RagRepository implements RagRepository {
+  constructor(private readonly db: D1Database) {}
+
+  search(query: string, limit: number): Promise<RagChunk[]> {
+    return allRows<RagChunk>(this.db, 'SELECT chunk_id, content FROM rag_chunks_fts WHERE rag_chunks_fts MATCH ? LIMIT ?', [
+      query,
+      limit,
+    ]);
+  }
+}

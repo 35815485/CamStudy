@@ -1,0 +1,359 @@
+import type {
+  AttemptAnswerRecord,
+  AttemptRecord,
+  AttemptRepository,
+  AttemptTotals,
+  CreateAttemptInput,
+  ErrorRecordRow,
+  ErrorRecordViewRow,
+  ErrorRepository,
+  FsrsSnapshot,
+  LearningOutcomeReportRow,
+  VocabInsertRecord,
+  VocabRepository,
+  VocabRow,
+  VocabSourceRow,
+} from '../../ports';
+import { allRows, firstRow, runSql } from './common';
+
+export class D1AttemptRepository implements AttemptRepository {
+  constructor(private readonly db: D1Database) {}
+
+  findById(id: string): Promise<AttemptRecord | null> {
+    return firstRow<AttemptRecord>(this.db, 'SELECT * FROM attempts WHERE id = ?', [id]);
+  }
+
+  async create(input: CreateAttemptInput): Promise<void> {
+    await runSql(
+      this.db,
+      "INSERT INTO attempts (id, exam_id, student_id, started_at, deadline_at, max_score, review_status) VALUES (?,?,?, datetime('now'), ?, ?, 'in_progress')",
+      [input.id, input.examId, input.studentId, input.deadlineAt, input.maxScore],
+    );
+  }
+
+  async markSubmitted(input: {
+    attemptId: string;
+    timeUsedSec: number;
+    isOvertime: boolean;
+    score: number;
+    maxScore: number;
+    reviewStatus: string;
+  }): Promise<void> {
+    await runSql(
+      this.db,
+      `UPDATE attempts SET submitted_at = datetime('now'), time_used_sec = ?, is_overtime = ?, score = ?, max_score = ?,
+        review_status = ?, updated_at = datetime('now') WHERE id = ?`,
+      [
+        input.timeUsedSec,
+        input.isOvertime ? 1 : 0,
+        input.score,
+        input.maxScore,
+        input.reviewStatus,
+        input.attemptId,
+      ],
+    );
+  }
+
+  findAnswer(id: string): Promise<AttemptAnswerRecord | null> {
+    return firstRow<AttemptAnswerRecord>(this.db, 'SELECT * FROM attempt_answers WHERE id = ?', [id]);
+  }
+
+  listAnswers(attemptId: string): Promise<AttemptAnswerRecord[]> {
+    return allRows<AttemptAnswerRecord>(
+      this.db,
+      'SELECT * FROM attempt_answers WHERE attempt_id = ? ORDER BY created_at',
+      [attemptId],
+    );
+  }
+
+  async upsertAnswer(input: {
+    id: string;
+    attemptId: string;
+    questionId: string;
+    answerJson: string | null;
+    marksGained: number | null;
+    marksMax: number;
+  }): Promise<void> {
+    await runSql(
+      this.db,
+      `INSERT INTO attempt_answers (id, attempt_id, question_id, answer_json, marks_gained, marks_max)
+       VALUES (?,?,?,?,?,?)
+       ON CONFLICT(attempt_id, question_id) DO UPDATE SET answer_json = excluded.answer_json,
+        marks_gained = excluded.marks_gained, marks_max = excluded.marks_max, updated_at = datetime('now')`,
+      [input.id, input.attemptId, input.questionId, input.answerJson, input.marksGained, input.marksMax],
+    );
+  }
+
+  async updateAnswerMarks(input: {
+    answerId: string;
+    marks: number;
+    feedbackEn: string | null;
+    feedbackZh: string | null;
+  }): Promise<void> {
+    await runSql(
+      this.db,
+      `UPDATE attempt_answers SET marks_gained = ?, feedback_en = ?, feedback_zh = ?, updated_at = datetime('now') WHERE id = ?`,
+      [input.marks, input.feedbackEn, input.feedbackZh, input.answerId],
+    );
+  }
+
+  async updateTotals(attemptId: string, score: number, reviewStatus: string): Promise<void> {
+    await runSql(
+      this.db,
+      "UPDATE attempts SET score = ?, review_status = ?, updated_at = datetime('now') WHERE id = ?",
+      [score, reviewStatus, attemptId],
+    );
+  }
+
+  totals(attemptId: string): Promise<AttemptTotals | null> {
+    return firstRow<AttemptTotals>(
+      this.db,
+      'SELECT COALESCE(SUM(COALESCE(marks_gained, 0)), 0) AS score, COUNT(*) AS total, SUM(CASE WHEN marks_gained IS NULL THEN 1 ELSE 0 END) AS pending FROM attempt_answers WHERE attempt_id = ?',
+      [attemptId],
+    );
+  }
+
+  reportByLearningOutcome(attemptId: string): Promise<LearningOutcomeReportRow[]> {
+    return allRows<LearningOutcomeReportRow>(
+      this.db,
+      `SELECT lo.id AS lo_id, lo.code, lo.title_en, lo.title_zh,
+         COALESCE(SUM(COALESCE(aa.marks_gained, 0)), 0) AS marks_gained,
+         COALESCE(SUM(aa.marks_max), 0) AS marks_max,
+         COUNT(*) AS question_count,
+         SUM(CASE WHEN aa.marks_gained IS NULL THEN 1 ELSE 0 END) AS pending_review
+       FROM attempt_answers aa
+       JOIN question_learning_outcomes ql ON ql.question_id = aa.question_id
+       JOIN learning_outcomes lo ON lo.id = ql.lo_id
+       WHERE aa.attempt_id = ?
+       GROUP BY lo.id
+       ORDER BY lo.code`,
+      [attemptId],
+    );
+  }
+}
+
+export class D1ErrorRepository implements ErrorRepository {
+  constructor(private readonly db: D1Database) {}
+
+  find(
+    studentId: string,
+    questionId: string,
+  ): Promise<Pick<ErrorRecordRow, 'fsrs_stability' | 'fsrs_difficulty' | 'fsrs_reps' | 'fsrs_lapses' | 'due_at'> | null> {
+    return firstRow<Pick<ErrorRecordRow, 'fsrs_stability' | 'fsrs_difficulty' | 'fsrs_reps' | 'fsrs_lapses' | 'due_at'>>(
+      this.db,
+      'SELECT fsrs_stability, fsrs_difficulty, fsrs_reps, fsrs_lapses, due_at FROM error_records WHERE student_id = ? AND question_id = ?',
+      [studentId, questionId],
+    );
+  }
+
+  async updateReviewState(studentId: string, questionId: string, snapshot: FsrsSnapshot): Promise<void> {
+    await runSql(
+      this.db,
+      `UPDATE error_records SET fsrs_stability = ?, fsrs_difficulty = ?, fsrs_reps = ?, fsrs_lapses = ?,
+        due_at = ?, is_mastered = 0, updated_at = datetime('now') WHERE student_id = ? AND question_id = ?`,
+      [snapshot.stability, snapshot.difficulty, snapshot.reps, snapshot.lapses, snapshot.due_at, studentId, questionId],
+    );
+  }
+
+  async insert(input: {
+    id: string;
+    studentId: string;
+    questionId: string;
+    firstWrongAt: string;
+    errorTagsJson: string;
+    loIdsJson: string;
+    vocabIdsJson: string;
+    snapshot: FsrsSnapshot;
+  }): Promise<void> {
+    await runSql(
+      this.db,
+      `INSERT INTO error_records (id, student_id, question_id, first_wrong_at, error_tags_json, lo_ids_json, vocab_ids_json,
+        fsrs_stability, fsrs_difficulty, fsrs_reps, fsrs_lapses, due_at, is_mastered)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0)
+       ON CONFLICT(student_id, question_id) DO UPDATE SET
+        fsrs_stability = excluded.fsrs_stability, fsrs_difficulty = excluded.fsrs_difficulty,
+        fsrs_reps = excluded.fsrs_reps, fsrs_lapses = excluded.fsrs_lapses, due_at = excluded.due_at,
+        is_mastered = 0, updated_at = datetime('now')`,
+      [
+        input.id,
+        input.studentId,
+        input.questionId,
+        input.firstWrongAt,
+        input.errorTagsJson,
+        input.loIdsJson,
+        input.vocabIdsJson,
+        input.snapshot.stability,
+        input.snapshot.difficulty,
+        input.snapshot.reps,
+        input.snapshot.lapses,
+        input.snapshot.due_at,
+      ],
+    );
+  }
+
+  async list(
+    studentId: string,
+    filter: { is_mastered?: string; subject_id?: string; due?: string },
+  ): Promise<ErrorRecordViewRow[]> {
+    const conditions = ['e.student_id = ?'];
+    const bindings: unknown[] = [studentId];
+    if (filter.is_mastered === '0' || filter.is_mastered === '1') {
+      conditions.push('e.is_mastered = ?');
+      bindings.push(Number(filter.is_mastered));
+    }
+    if (filter.subject_id) {
+      conditions.push('q.subject_id = ?');
+      bindings.push(filter.subject_id);
+    }
+    if (filter.due === 'today') {
+      conditions.push("e.due_at IS NOT NULL AND date(e.due_at) <= date('now')");
+    }
+    return allRows<ErrorRecordViewRow>(
+      this.db,
+      `SELECT e.*, q.stem_en, q.stem_zh, q.subject_id, q.question_type, q.marks_max
+       FROM error_records e LEFT JOIN questions q ON q.id = e.question_id
+       WHERE ${conditions.join(' AND ')} ORDER BY e.due_at IS NULL, e.due_at`,
+      bindings,
+    );
+  }
+
+  findOwned(id: string, studentId: string): Promise<{ id: string } | null> {
+    return firstRow<{ id: string }>(this.db, 'SELECT id FROM error_records WHERE id = ? AND student_id = ?', [id, studentId]);
+  }
+
+  async patch(id: string, patch: { is_mastered?: boolean; error_tags_json?: string[] }): Promise<void> {
+    const fields: string[] = [];
+    const bindings: unknown[] = [];
+    if (patch.is_mastered !== undefined) {
+      fields.push('is_mastered = ?');
+      bindings.push(patch.is_mastered ? 1 : 0);
+    }
+    if (patch.error_tags_json !== undefined) {
+      fields.push('error_tags_json = ?');
+      bindings.push(JSON.stringify(patch.error_tags_json));
+    }
+    if (fields.length === 0) return;
+    await runSql(
+      this.db,
+      `UPDATE error_records SET ${fields.join(', ')}, updated_at = datetime('now') WHERE id = ?`,
+      [...bindings, id],
+    );
+  }
+}
+
+export class D1VocabRepository implements VocabRepository {
+  constructor(private readonly db: D1Database) {}
+
+  async list(filter: {
+    onlyApproved: boolean;
+    status?: string;
+    subjectCode?: string;
+    q?: string;
+    limit: number;
+  }): Promise<VocabRow[]> {
+    const conditions: string[] = [];
+    const bindings: unknown[] = [];
+    if (filter.onlyApproved) conditions.push("status = 'approved'");
+    else if (filter.status) {
+      conditions.push('status = ?');
+      bindings.push(filter.status);
+    }
+    if (filter.subjectCode) {
+      conditions.push('subject_code = ?');
+      bindings.push(filter.subjectCode);
+    }
+    if (filter.q) {
+      conditions.push('(lower(term_en) LIKE ? OR term_zh LIKE ?)');
+      bindings.push(`%${filter.q.toLowerCase()}%`, `%${filter.q}%`);
+    }
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    return allRows<VocabRow>(
+      this.db,
+      `SELECT * FROM vocabulary ${where} ORDER BY lower(term_en) LIMIT ${filter.limit}`,
+      bindings,
+    );
+  }
+
+  findById(id: string): Promise<VocabRow | null> {
+    return firstRow<VocabRow>(this.db, 'SELECT * FROM vocabulary WHERE id = ?', [id]);
+  }
+
+  listSources(vocabId: string): Promise<VocabSourceRow[]> {
+    return allRows<VocabSourceRow>(
+      this.db,
+      'SELECT source_type, source_id, excerpt_en, excerpt_zh FROM vocab_sources WHERE vocab_id = ?',
+      [vocabId],
+    );
+  }
+
+  findAudioMeta(id: string): Promise<{ status: string; audio_r2_key: string | null } | null> {
+    return firstRow<{ status: string; audio_r2_key: string | null }>(
+      this.db,
+      'SELECT status, audio_r2_key FROM vocabulary WHERE id = ?',
+      [id],
+    );
+  }
+
+  findApprovedId(id: string): Promise<{ id: string } | null> {
+    return firstRow<{ id: string }>(this.db, "SELECT id FROM vocabulary WHERE id = ? AND status = 'approved'", [id]);
+  }
+
+  async createBookmark(id: string, studentId: string, vocabId: string): Promise<void> {
+    await runSql(
+      this.db,
+      `INSERT INTO vocab_reviews (id, student_id, vocab_id, fsrs_reps, fsrs_lapses) VALUES (?,?,?,0,0)
+       ON CONFLICT(student_id, vocab_id) DO NOTHING`,
+      [id, studentId, vocabId],
+    );
+  }
+
+  async updateStatus(id: string, status: string, translationStatus: string | null): Promise<void> {
+    await runSql(
+      this.db,
+      `UPDATE vocabulary SET status = ?, translation_status = COALESCE(?, translation_status), updated_at = datetime('now') WHERE id = ?`,
+      [status, translationStatus, id],
+    );
+  }
+
+  findExistingTerm(termEn: string): Promise<{ id: string } | null> {
+    return firstRow<{ id: string }>(this.db, 'SELECT id FROM vocabulary WHERE lower(term_en) = lower(?)', [termEn]);
+  }
+
+  async insert(record: VocabInsertRecord): Promise<void> {
+    await runSql(
+      this.db,
+      `INSERT INTO vocabulary (id, term_en, term_zh, ipa, pos, definition_en, definition_zh, subject_code, qualification,
+        source_type, translation_status, status, audio_status)
+       VALUES (?,?,?,?,?,?,?,?,?, ?, ?, ?, ?)`,
+      [
+        record.id,
+        record.termEn,
+        record.termZh,
+        record.ipa,
+        record.pos,
+        record.definitionEn,
+        record.definitionZh,
+        record.subjectCode,
+        record.qualification,
+        record.sourceType,
+        record.translationStatus,
+        record.status,
+        record.audioStatus,
+      ],
+    );
+  }
+
+  async insertSource(record: {
+    id: string;
+    vocabId: string;
+    sourceType: string;
+    sourceId: string;
+    excerptEn: string;
+  }): Promise<void> {
+    await runSql(
+      this.db,
+      'INSERT INTO vocab_sources (id, vocab_id, source_type, source_id, excerpt_en) VALUES (?,?,?,?,?)',
+      [record.id, record.vocabId, record.sourceType, record.sourceId, record.excerptEn],
+    );
+  }
+}

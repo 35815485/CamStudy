@@ -1,3 +1,5 @@
+import type { AppPorts } from './ports';
+
 export interface Env {
   DB: D1Database;
   BUCKET: R2Bucket;
@@ -22,4 +24,4 @@ export interface Env {
   LLM_CF_PRIORITY?: string;
 }
 
-export type AppEnv = { Bindings: Env };
+export type AppEnv = { Bindings: Env; Variables: { ports: AppPorts } };
