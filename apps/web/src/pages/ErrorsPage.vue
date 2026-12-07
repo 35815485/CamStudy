@@ -1,0 +1,94 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue';
+import { api } from '../api';
+import { langMode, showEn, showZh } from '../lib/i18n';
+
+interface ErrorRecord {
+  id: string;
+  question_id: string;
+  first_wrong_at: string | null;
+  due_at: string | null;
+  is_mastered: boolean;
+  fsrs_stability: number | null;
+  fsrs_difficulty: number | null;
+  fsrs_reps: number | null;
+  fsrs_lapses: number | null;
+  error_tags: string[];
+  lo_codes: string[];
+  question: { stem_en: string; stem_zh: string; subject_id: string; question_type: string; marks_max: number } | null;
+}
+
+const records = ref<ErrorRecord[]>([]);
+const filter = ref<'all' | 'today' | 'unmastered'>('unmastered');
+const loading = ref(false);
+const error = ref('');
+
+async function load(): Promise<void> {
+  loading.value = true;
+  error.value = '';
+  try {
+    const query = new URLSearchParams();
+    if (filter.value === 'today') query.set('due', 'today');
+    if (filter.value === 'unmastered') query.set('is_mastered', '0');
+    const data = await api<{ errors: ErrorRecord[] }>(`/errors?${query.toString()}`);
+    records.value = data.errors ?? [];
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '加载失败（需先登录）';
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function markMastered(record: ErrorRecord): Promise<void> {
+  try {
+    await api(`/errors/${record.id}`, { method: 'PATCH', json: { is_mastered: true } });
+    await load();
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '操作失败';
+  }
+}
+
+onMounted(() => {
+  void load();
+});
+</script>
+
+<template>
+  <section class="page">
+    <h1>错题本</h1>
+    <p class="muted small">答错自动入库，复习到期时间由 ts-fsrs 计算。</p>
+
+    <div class="card">
+      <div class="btn-row">
+        <button class="btn" :class="{ primary: filter === 'unmastered' }" type="button" @click="filter = 'unmastered'; load()">未掌握</button>
+        <button class="btn" :class="{ primary: filter === 'today' }" type="button" @click="filter = 'today'; load()">今日到期</button>
+        <button class="btn" :class="{ primary: filter === 'all' }" type="button" @click="filter = 'all'; load()">全部</button>
+        <span v-if="loading" class="muted small">加载中…</span>
+      </div>
+      <p v-if="error" class="badge bad">{{ error }}</p>
+    </div>
+
+    <p class="small muted">共 {{ records.length }} 条</p>
+    <div v-for="record in records" :key="record.id" class="card">
+      <div class="small muted">
+        到期：{{ record.due_at ?? '—' }} · 首次答错：{{ record.first_wrong_at ?? '—' }}
+        <span v-if="record.is_mastered" class="badge ok">已掌握</span>
+        <span v-for="tag in record.error_tags" :key="tag" class="chip small">{{ tag }}</span>
+        <span v-for="code in record.lo_codes" :key="code" class="chip small">{{ code }}</span>
+      </div>
+      <template v-if="record.question">
+        <p v-if="showEn(langMode)" class="stem">{{ record.question.stem_en }}</p>
+        <p v-if="showZh(langMode)" class="stem muted">{{ record.question.stem_zh }}</p>
+        <p class="small muted">
+          {{ record.question.question_type }} · {{ record.question.marks_max }} 分 ·
+          FSRS stability {{ record.fsrs_stability ?? '—' }} / difficulty {{ record.fsrs_difficulty ?? '—' }} / reps {{ record.fsrs_reps ?? 0 }}
+        </p>
+      </template>
+      <div class="btn-row">
+        <button v-if="!record.is_mastered" class="btn" type="button" @click="markMastered(record)">标记已掌握</button>
+        <RouterLink class="btn ghost" to="/practice">去练习同类题</RouterLink>
+      </div>
+    </div>
+    <p v-if="records.length === 0 && !loading" class="muted small">暂无记录。先去做一组练习并答错几题。</p>
+  </section>
+</template>
