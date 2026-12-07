@@ -15,6 +15,7 @@ interface ExamRow {
   subject_id: string;
   qualification: string;
   paper_combo_json: string | null;
+  duration_min: number | null;
   total_marks: number;
   question_ids_json: string;
   status: string;
@@ -26,9 +27,18 @@ interface AttemptRow {
   student_id: string;
   started_at: string;
   submitted_at: string | null;
+  deadline_at: string | null;
+  is_overtime: number;
+  time_used_sec: number | null;
   score: number | null;
   max_score: number | null;
   review_status: string | null;
+}
+
+/** D1 datetime('now') 是 UTC "YYYY-MM-DD HH:MM:SS"；兼容 ISO 字符串 */
+function parseDbTime(value: string): number {
+  const normalized = value.includes('T') ? value : `${value.replace(' ', 'T')}Z`;
+  return new Date(normalized).getTime();
 }
 
 async function loadExam(env: AppEnv['Bindings'], examId: string): Promise<ExamRow> {
@@ -49,11 +59,17 @@ function answerView(question: QuestionRow) {
     question_type: question.question_type,
     grading_mode: question.grading_mode,
     marks_max: question.marks_max,
+    stem_en: question.stem_en,
+    stem_zh: question.stem_zh,
+    options_en: question.options_en_json ? (JSON.parse(question.options_en_json) as string[]) : null,
+    options_zh: question.options_zh_json ? (JSON.parse(question.options_zh_json) as string[]) : null,
     correct_answer: question.correct_answer,
     mark_scheme_en: parseMarkPoints(question.mark_scheme_en_json),
     mark_scheme_zh: parseMarkPoints(question.mark_scheme_zh_json),
     explanation_en: question.explanation_en,
     explanation_zh: question.explanation_zh,
+    examiner_note_en: question.examiner_note_en,
+    examiner_note_zh: question.examiner_note_zh,
   };
 }
 
@@ -74,15 +90,26 @@ attemptRoutes.post('/attempts', async (c) => {
 
   const maxScore = (rows.results ?? []).reduce((sum, row) => sum + Number(row.marks_max), 0);
   const id = `att_${randomHex(8)}`;
+  // 计时模考：开始作答即锁定截止时间；到点仍接受提交，但会标记超时
+  const durationMin = Number(exam.duration_min ?? 0);
+  const deadlineAt = durationMin > 0 ? new Date(Date.now() + durationMin * 60_000).toISOString() : null;
   await c.env.DB.prepare(
-    "INSERT INTO attempts (id, exam_id, student_id, started_at, max_score, review_status) VALUES (?,?,?, datetime('now'), ?, 'in_progress')",
+    "INSERT INTO attempts (id, exam_id, student_id, started_at, deadline_at, max_score, review_status) VALUES (?,?,?, datetime('now'), ?, ?, 'in_progress')",
   )
-    .bind(id, exam.id, user.id, maxScore)
+    .bind(id, exam.id, user.id, deadlineAt, maxScore)
     .run();
 
   return ok(
     {
-      attempt: { id, exam_id: exam.id, student_id: user.id, started_at: new Date().toISOString(), max_score: maxScore },
+      attempt: {
+        id,
+        exam_id: exam.id,
+        student_id: user.id,
+        started_at: new Date().toISOString(),
+        max_score: maxScore,
+        duration_min: durationMin > 0 ? durationMin : null,
+        deadline_at: deadlineAt,
+      },
       questions: (rows.results ?? []).map((row) => ({ id: row.id, marks_max: row.marks_max })),
     },
     201,
@@ -146,11 +173,17 @@ attemptRoutes.post('/attempts/:id/submit', async (c) => {
   }
 
   const reviewStatus = needsReview ? 'pending_review' : 'auto_graded';
+  // 计时以服务端为准：到点后仍接受提交，只标记超时，不丢弃答案（阶段 2 约定）
+  const now = Date.now();
+  const startedMs = parseDbTime(attempt.started_at);
+  const elapsedSec = Number.isFinite(startedMs) ? Math.max(0, Math.round((now - startedMs) / 1000)) : (input.time_used_sec ?? null);
+  const deadlineMs = attempt.deadline_at ? new Date(attempt.deadline_at).getTime() : null;
+  const isOvertime = deadlineMs !== null && now > deadlineMs;
   await c.env.DB.prepare(
-    `UPDATE attempts SET submitted_at = datetime('now'), time_used_sec = ?, score = ?, max_score = ?,
+    `UPDATE attempts SET submitted_at = datetime('now'), time_used_sec = ?, is_overtime = ?, score = ?, max_score = ?,
       review_status = ?, updated_at = datetime('now') WHERE id = ?`,
   )
-    .bind(input.time_used_sec ?? null, score, maxScore, reviewStatus, attempt.id)
+    .bind(elapsedSec, isOvertime ? 1 : 0, score, maxScore, reviewStatus, attempt.id)
     .run();
 
   return ok({
@@ -160,7 +193,9 @@ attemptRoutes.post('/attempts/:id/submit', async (c) => {
       score,
       max_score: maxScore,
       review_status: reviewStatus,
-      time_used_sec: input.time_used_sec ?? null,
+      time_used_sec: elapsedSec,
+      deadline_at: attempt.deadline_at,
+      is_overtime: isOvertime,
     },
     answers: await buildAnswerDetails(c.env, attempt.id),
   });
@@ -196,6 +231,44 @@ attemptRoutes.get('/attempts/:id/report', async (c) => {
   const objectiveTotal = details.reduce((sum, item) => sum + (item.marks_gained ?? 0), 0);
   const pending = details.filter((item) => item.marks_gained === null).length;
 
+  // 按 LO 聚合（SPEC F3）：得分 / 满分 / 失分率；一题多 LO 时该题分数会计入每个关联 LO
+  const loRows = await c.env.DB.prepare(
+    `SELECT lo.id AS lo_id, lo.code, lo.title_en, lo.title_zh,
+       COALESCE(SUM(COALESCE(aa.marks_gained, 0)), 0) AS marks_gained,
+       COALESCE(SUM(aa.marks_max), 0) AS marks_max,
+       COUNT(*) AS question_count,
+       SUM(CASE WHEN aa.marks_gained IS NULL THEN 1 ELSE 0 END) AS pending_review
+     FROM attempt_answers aa
+     JOIN question_learning_outcomes ql ON ql.question_id = aa.question_id
+     JOIN learning_outcomes lo ON lo.id = ql.lo_id
+     WHERE aa.attempt_id = ?
+     GROUP BY lo.id
+     ORDER BY lo.code`,
+  )
+    .bind(attempt.id)
+    .all<{
+      lo_id: string;
+      code: string;
+      title_en: string;
+      title_zh: string | null;
+      marks_gained: number;
+      marks_max: number;
+      question_count: number;
+      pending_review: number;
+    }>();
+
+  const byLearningOutcome = (loRows.results ?? []).map((row) => ({
+    lo_id: row.lo_id,
+    code: row.code,
+    title_en: row.title_en,
+    title_zh: row.title_zh,
+    marks_gained: Number(row.marks_gained),
+    marks_max: Number(row.marks_max),
+    loss_rate: Number(row.marks_max) > 0 ? (Number(row.marks_max) - Number(row.marks_gained)) / Number(row.marks_max) : null,
+    question_count: Number(row.question_count),
+    pending_review: Number(row.pending_review),
+  }));
+
   return ok({
     attempt: {
       id: attempt.id,
@@ -203,11 +276,15 @@ attemptRoutes.get('/attempts/:id/report', async (c) => {
       student_id: attempt.student_id,
       started_at: attempt.started_at,
       submitted_at: attempt.submitted_at,
+      deadline_at: attempt.deadline_at,
+      is_overtime: Boolean(attempt.is_overtime),
+      time_used_sec: attempt.time_used_sec,
       score: attempt.score ?? objectiveTotal,
       max_score: attempt.max_score,
       review_status: attempt.review_status,
     },
     summary: { pending_review: pending, total_questions: details.length },
+    by_learning_outcome: byLearningOutcome,
     answers: details,
   });
 });

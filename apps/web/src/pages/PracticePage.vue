@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { api } from '../api';
 import { langMode, showEn, showZh } from '../lib/i18n';
 import BilingualText from '../components/BilingualText.vue';
@@ -11,6 +11,18 @@ interface SubjectDto {
   name_zh: string | null;
   qualifications: string[];
   has_tier: boolean;
+}
+
+interface PaperDto {
+  paper_type: string;
+  tier: string | null;
+  duration_min: number | null;
+  marks: number | null;
+}
+
+interface ComboDto {
+  qualification: string;
+  papers: string[];
 }
 
 interface QuestionItem {
@@ -59,9 +71,29 @@ const result = ref<{ score: number; max_score: number; answers: AnswerDetail[] }
 const busy = ref(false);
 const error = ref('');
 
+// 计时模考
+const examMode = ref<'topic' | 'paper_sim'>('topic');
+const subjectPapers = ref<PaperDto[]>([]);
+const combos = ref<ComboDto[]>([]);
+const comboIndex = ref(0);
+const deadlineAt = ref<string | null>(null);
+const remainingSec = ref<number | null>(null);
+const timeUsedSec = ref<number | null>(null);
+const isOvertime = ref(false);
+const loReport = ref<Array<{ code: string; title_en: string; marks_gained: number; marks_max: number; loss_rate: number | null }>>([]);
+let timer: number | undefined;
+let autoSubmitting = false;
+
 const currentSubject = computed(() => subjects.value.find((item) => item.id === subjectId.value) ?? null);
 const needTier = computed(() => Boolean(currentSubject.value?.has_tier) && !['AS', 'A2', 'A_LEVEL'].includes(qualification.value));
 const chosen = computed(() => questions.value.filter((item) => selectedIds.value.includes(item.id)));
+const currentCombo = computed(() => combos.value[comboIndex.value] ?? null);
+const remainingLabel = computed(() => {
+  if (remainingSec.value === null) return '';
+  const minutes = Math.floor(remainingSec.value / 60);
+  const seconds = remainingSec.value % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+});
 
 function resetAnswers(): void {
   const map: Record<string, string | string[]> = {};
@@ -82,6 +114,17 @@ async function onSubjectChange(): Promise<void> {
   tier.value = subject?.has_tier ? 'EXTENDED' : null;
   questions.value = [];
   selectedIds.value = [];
+  combos.value = [];
+  subjectPapers.value = [];
+  comboIndex.value = 0;
+  if (!subject) return;
+  try {
+    const data = await api<{ papers: PaperDto[]; combos: ComboDto[] }>(`/subjects?code=${encodeURIComponent(subject.code)}`);
+    subjectPapers.value = data.papers ?? [];
+    combos.value = (data.combos ?? []).filter((combo) => combo.qualification === (qualification.value || combo.qualification));
+  } catch {
+    // 卷组加载失败不阻塞 Topic 练习
+  }
 }
 
 async function loadQuestions(): Promise<void> {
@@ -89,13 +132,24 @@ async function loadQuestions(): Promise<void> {
   busy.value = true;
   error.value = '';
   try {
-    const query = new URLSearchParams({ subject_id: subjectId.value, qualification: qualification.value, limit: '60' });
+    const query = new URLSearchParams({ subject_id: subjectId.value, qualification: qualification.value, limit: '200' });
     const data = await api<{ questions: QuestionItem[] }>(`/questions?${query.toString()}`);
     // 学生端/游客只返回 approved；管理员可见 pending 用于自测前审核
-    questions.value = data.questions ?? [];
-    selectedIds.value = questions.value.slice(0, 5).map((item) => item.id);
+    let rows = data.questions ?? [];
+    if (examMode.value === 'paper_sim' && currentCombo.value) {
+      const papers = new Set(currentCombo.value.papers);
+      rows = rows.filter((row) => row.paper_type && papers.has(row.paper_type));
+      if (needTier.value) rows = rows.filter((row) => !row.tier || row.tier === tier.value);
+    }
+    questions.value = rows;
+    selectedIds.value = rows.slice(0, 5).map((item) => item.id);
     resetAnswers();
-    if (questions.value.length === 0) error.value = '该科目暂无可用题目（需管理员先在后台审核通过）';
+    if (rows.length === 0) {
+      error.value =
+        examMode.value === 'paper_sim'
+          ? '该卷组暂无可用题目（需管理员先审核通过对应试卷的题目）'
+          : '该科目暂无可用题目（需管理员先在后台审核通过）';
+    }
   } catch (e) {
     error.value = e instanceof Error ? e.message : '题目加载失败';
   } finally {
@@ -115,28 +169,63 @@ async function startPractice(): Promise<void> {
   busy.value = true;
   error.value = '';
   try {
-    const exam = await api<{ exam: { id: string } }>('/exams', {
-      method: 'POST',
-      json: {
-        subject_id: subjectId.value,
-        qualification: qualification.value,
-        tier: needTier.value ? tier.value : null,
-        exam_type: 'topic',
-        question_ids: selectedIds.value,
-      },
-    });
-    const attempt = await api<{ attempt: { id: string } }>('/attempts', {
-      method: 'POST',
-      json: { exam_id: exam.exam.id },
-    });
+    const payload: Record<string, unknown> = {
+      subject_id: subjectId.value,
+      qualification: qualification.value,
+      tier: needTier.value ? tier.value : null,
+      exam_type: examMode.value,
+      question_ids: selectedIds.value,
+    };
+    if (examMode.value === 'paper_sim') {
+      if (!currentCombo.value) throw new Error('请选择合法卷组');
+      payload.papers = currentCombo.value.papers;
+    }
+    const exam = await api<{ exam: { id: string } }>('/exams', { method: 'POST', json: payload });
+    const attempt = await api<{
+      attempt: { id: string; deadline_at: string | null; duration_min: number | null };
+    }>('/attempts', { method: 'POST', json: { exam_id: exam.exam.id } });
     attemptId.value = attempt.attempt.id;
+    deadlineAt.value = attempt.attempt.deadline_at;
+    timeUsedSec.value = null;
+    isOvertime.value = false;
+    loReport.value = [];
+    autoSubmitting = false;
     resetAnswers();
+    startTimer();
     step.value = 'answer';
   } catch (e) {
     error.value = e instanceof Error ? e.message : '开始练习失败';
   } finally {
     busy.value = false;
   }
+}
+
+function stopTimer(): void {
+  if (timer !== undefined) {
+    window.clearInterval(timer);
+    timer = undefined;
+  }
+}
+
+/** 倒计时到点自动提交；服务端会接受提交并标记超时 */
+function startTimer(): void {
+  stopTimer();
+  if (!deadlineAt.value) {
+    remainingSec.value = null;
+    return;
+  }
+  const tick = (): void => {
+    if (!deadlineAt.value) return;
+    const left = Math.max(0, Math.round((new Date(deadlineAt.value).getTime() - Date.now()) / 1000));
+    remainingSec.value = left;
+    if (left === 0 && !autoSubmitting) {
+      autoSubmitting = true;
+      stopTimer();
+      void submit().catch(() => undefined);
+    }
+  };
+  tick();
+  timer = window.setInterval(tick, 1000);
 }
 
 function setChoice(question: QuestionItem, value: string, checked: boolean): void {
@@ -162,12 +251,16 @@ async function submit(): Promise<void> {
       question_id: question.id,
       answer_json: answers.value[question.id] ?? '',
     }));
-    const data = await api<{ attempt: { score: number; max_score: number }; answers: AnswerDetail[] }>(
-      `/attempts/${attemptId.value}/submit`,
-      { method: 'POST', json: { answers: payload } },
-    );
+    const data = await api<{
+      attempt: { score: number; max_score: number; time_used_sec: number | null; is_overtime: boolean };
+      answers: AnswerDetail[];
+    }>(`/attempts/${attemptId.value}/submit`, { method: 'POST', json: { answers: payload } });
+    stopTimer();
+    timeUsedSec.value = data.attempt.time_used_sec;
+    isOvertime.value = Boolean(data.attempt.is_overtime);
     result.value = { score: data.attempt.score, max_score: data.attempt.max_score, answers: data.answers };
     step.value = 'result';
+    await loadLoReport();
   } catch (e) {
     error.value = e instanceof Error ? e.message : '提交失败';
   } finally {
@@ -175,7 +268,23 @@ async function submit(): Promise<void> {
   }
 }
 
+/** 按 LO 报告（SPEC F3）：得分 / 满分 / 失分率 */
+async function loadLoReport(): Promise<void> {
+  if (!attemptId.value) return;
+  try {
+    const data = await api<{
+      by_learning_outcome: Array<{ code: string; title_en: string; marks_gained: number; marks_max: number; loss_rate: number | null }>;
+    }>(`/attempts/${attemptId.value}/report`);
+    loReport.value = data.by_learning_outcome ?? [];
+  } catch {
+    loReport.value = [];
+  }
+}
+
 function restart(): void {
+  stopTimer();
+  remainingSec.value = null;
+  deadlineAt.value = null;
   step.value = 'config';
   result.value = null;
   attemptId.value = '';
@@ -189,16 +298,34 @@ function questionById(id: string): QuestionItem | undefined {
 onMounted(() => {
   void loadSubjects().catch((e: unknown) => (error.value = e instanceof Error ? e.message : '加载失败'));
 });
+
+onUnmounted(() => stopTimer());
 </script>
 
 <template>
   <section class="page">
     <h1>练习</h1>
-    <p class="muted small">Topic 练习：选科目与题目 → 作答 → 客观题即时判分（服务端判分）。</p>
+    <p class="muted small">Topic 练习：选科目与题目 → 作答 → 客观题即时判分（服务端判分）。计时模考按合法卷组抽题，倒计时到点自动提交并标记超时。</p>
     <p v-if="error" class="badge bad">{{ error }}</p>
 
     <div v-if="step === 'config'" class="card">
       <div class="form-grid">
+        <label>
+          练习模式
+          <select v-model="examMode" class="input" @change="comboIndex = 0; questions = []; selectedIds = []">
+            <option value="topic">Topic 练习</option>
+            <option value="paper_sim">计时模考（按合法卷组）</option>
+          </select>
+        </label>
+        <label v-if="examMode === 'paper_sim'">
+          合法卷组
+          <select v-model.number="comboIndex" class="input">
+            <option v-if="combos.length === 0" :value="0" disabled>该资格暂无卷组</option>
+            <option v-for="(combo, index) in combos" :key="index" :value="index">
+              {{ combo.qualification }} · {{ combo.papers.join(' + ') }}
+            </option>
+          </select>
+        </label>
         <label>
           科目
           <select v-model="subjectId" class="input" @change="onSubjectChange">
@@ -243,6 +370,10 @@ onMounted(() => {
 
     <div v-if="step === 'answer'" class="card">
       <h2>作答</h2>
+      <div v-if="remainingSec !== null" class="btn-row">
+        <span class="badge" :class="remainingSec <= 60 ? 'bad' : 'ok'">剩余 {{ remainingLabel }}</span>
+        <span class="small muted">到点自动提交；服务端仍接受提交，但会标记超时（不丢答案）</span>
+      </div>
       <div v-for="(question, index) in chosen" :key="question.id" class="answer-item">
         <p class="small muted">
           {{ index + 1 }}. {{ question.question_type }} · {{ question.marks_max }} 分 · {{ question.paper_type ?? '—' }}
@@ -285,6 +416,19 @@ onMounted(() => {
 
     <div v-if="step === 'result' && result" class="card">
       <h2>得分 {{ result.score }} / {{ result.max_score }}</h2>
+      <p v-if="timeUsedSec !== null" class="small muted">
+        用时 {{ Math.floor(timeUsedSec / 60) }} 分 {{ timeUsedSec % 60 }} 秒
+        <span v-if="isOvertime" class="badge bad">超时提交</span>
+        <span v-else class="badge ok">按时提交</span>
+      </p>
+      <div v-if="loReport.length" class="draft-item">
+        <h3>按 LO 报告</h3>
+        <div v-for="row in loReport" :key="row.code" class="small">
+          <span class="mono">{{ row.code }}</span> {{ row.title_en }} ·
+          {{ row.marks_gained }} / {{ row.marks_max }} ·
+          失分率 {{ row.loss_rate === null ? '—' : `${Math.round(row.loss_rate * 100)}%` }}
+        </div>
+      </div>
       <div v-for="detail in result.answers" :key="detail.answer_id" class="answer-item">
         <div class="small muted">
           {{ detail.question_type }} ·
@@ -310,6 +454,8 @@ onMounted(() => {
       </div>
       <div class="btn-row">
         <button class="btn" type="button" @click="restart">再练一组</button>
+        <router-link class="btn ghost" :to="`/reports/${attemptId}?view=student`" target="_blank">导出学生版 PDF</router-link>
+        <router-link class="btn ghost" :to="`/reports/${attemptId}?view=teacher`" target="_blank">导出教师版 PDF</router-link>
       </div>
     </div>
   </section>

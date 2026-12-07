@@ -81,6 +81,20 @@ examRoutes.post('/exams', async (c) => {
   }
 
   const examType = input.exam_type ?? (papers.length > 0 ? 'paper_sim' : 'topic');
+  // 计时模考：未显式给时长时，按所选试卷的 duration_min 求和（分层科目只取本层或不分层的卷）
+  let durationMin = input.duration_min ?? null;
+  if (!durationMin && examType === 'paper_sim' && papers.length > 0) {
+    const placeholders = papers.map(() => '?').join(',');
+    const durationRows = await c.env.DB.prepare(
+      `SELECT duration_min FROM subject_papers
+       WHERE subject_id = ? AND paper_type IN (${placeholders}) AND (tier IS NULL OR tier = ?)`,
+    )
+      .bind(context.subject.id, ...papers, input.tier ?? null)
+      .all<{ duration_min: number | null }>();
+    const total = (durationRows.results ?? []).reduce((sum, row) => sum + Number(row.duration_min ?? 0), 0);
+    if (total > 0) durationMin = total;
+  }
+
   const id = `exam_${randomHex(8)}`;
   const titleEn = input.title_en ?? `${context.subject.code} ${input.qualification} ${papers.join('+') || 'Topic practice'}`;
   const titleZh = input.title_zh ?? `${context.subject.code} ${input.qualification} ${papers.join('+') || '专项练习'}`;
@@ -99,7 +113,7 @@ examRoutes.post('/exams', async (c) => {
       input.qualification,
       input.tier ?? null,
       papers.length ? JSON.stringify(papers) : null,
-      input.duration_min ?? null,
+      durationMin,
       totalMarks,
       JSON.stringify(questionIds),
       user.id,
@@ -118,6 +132,7 @@ examRoutes.post('/exams', async (c) => {
         tier: input.tier ?? null,
         papers,
         total_marks: totalMarks,
+        duration_min: durationMin,
         question_ids: questionIds,
         status: 'ready',
       },
@@ -137,6 +152,7 @@ examRoutes.get('/exams/:id', async (c) => {
     qualification: string;
     tier: string | null;
     paper_combo_json: string | null;
+    duration_min: number | null;
     total_marks: number;
     question_ids_json: string;
     status: string;
@@ -152,6 +168,7 @@ examRoutes.get('/exams/:id', async (c) => {
       qualification: exam.qualification,
       tier: exam.tier,
       papers: exam.paper_combo_json ? (JSON.parse(exam.paper_combo_json) as string[]) : [],
+      duration_min: exam.duration_min ?? null,
       total_marks: exam.total_marks,
       question_ids: JSON.parse(exam.question_ids_json) as string[],
       status: exam.status,
