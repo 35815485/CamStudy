@@ -20,6 +20,8 @@
 | A9 | A2 独立被拒 | `POST /exams {code:9709, qualification:"A2"}` | `400 VALIDATION_FAIL` |
 | A10 | 非法卷组被拒 | 9709 AS 提交 `P1+P3` | `400`，提示组合非法 |
 | A11 | 卷内选题校验 | 0460 P1 只给 1 道题（需覆盖 3 个 section） | `400`，提示 section 未覆盖 |
+| A12 | 先修关系（数学） | `GET /subjects?code=9231` | `prerequisites` 含 `9709`；前端详情卡显示「先修建议 · 9709」 |
+| A13 | 先修关系（生物） | `GET /subjects?code=9700` | `prerequisites` 含 `0610`；前端详情卡显示「先修建议 · 0610」 |
 
 ---
 

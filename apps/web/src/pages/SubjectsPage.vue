@@ -182,6 +182,19 @@ onMounted(() => {
           <p v-if="detail.versions.length" class="small muted">
             版本：{{ detail.versions.map((v) => v.version).join(' / ') }}
           </p>
+          <div v-if="detail.prerequisites.length" class="prereq">
+            <span class="badge warn">先修建议</span>
+            <span v-for="pre in detail.prerequisites" :key="pre.code" class="prereq-item">
+              建议先修
+              <button type="button" class="prereq-link" @click="selectSubject(pre.code)">
+                {{ pre.code }}
+                <span v-if="showEn(langMode)">{{ pre.name_en }}</span>
+              </button>
+              <span v-if="pre.name_zh" class="muted small">（{{ pre.name_zh }}）</span>
+              <span v-if="pre.note_zh" class="muted small">· {{ pre.note_zh }}</span>
+              <span v-else-if="pre.note_en" class="muted small">· {{ pre.note_en }}</span>
+            </span>
+          </div>
         </div>
 
         <div class="card">
@@ -268,3 +281,32 @@ onMounted(() => {
     </div>
   </section>
 </template>
+
+<style scoped>
+.prereq {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.prereq-item {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: baseline;
+}
+
+.prereq-link {
+  border: none;
+  padding: 0;
+  background: none;
+  font: inherit;
+  color: var(--brand);
+  text-decoration: underline;
+  cursor: pointer;
+}
+</style>

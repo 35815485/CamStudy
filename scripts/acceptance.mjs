@@ -343,6 +343,17 @@ async function testMisc() {
   check('P1-03a', '会话与角色正确', me.status === 200 && me.json?.data?.user?.role === 'student', `role=${me.json?.data?.user?.role}`);
 }
 
+// ---------- A12/A13. 跨资格前置关系（P3-04） ----------
+async function testPrerequisites() {
+  const math = await request('GET', api('/subjects?code=9231'), { role: 'admin' });
+  const mathPre = (math.json?.data?.prerequisites ?? []).map((item) => item.code);
+  check('A12', '9231 先修关系含 9709', math.status === 200 && mathPre.includes('9709'), `codes=${mathPre.join(',')}`);
+
+  const bio = await request('GET', api('/subjects?code=9700'), { role: 'admin' });
+  const bioPre = (bio.json?.data?.prerequisites ?? []).map((item) => item.code);
+  check('A13', '9700 先修关系含 0610', bio.status === 200 && bioPre.includes('0610'), `codes=${bioPre.join(',')}`);
+}
+
 // ---------- P3. AS 独立认证 / A Level 依赖 ----------
 async function testP3() {
   const stamp = Date.now();
@@ -466,6 +477,7 @@ async function main() {
   await testE();
   await testG();
   await testMisc();
+  await testPrerequisites();
   await testP3();
 
   const failed = results.filter((item) => !item.pass);

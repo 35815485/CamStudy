@@ -496,7 +496,7 @@ M13 建档全流程、M14 真题手动抓取、组卷校验、计时模考、AI 
 | P3-01 | 第二批 6 科建档（9709 9231 9702 9700 9701 9696） | 每科 `paper_combos` 正确：9709 AS 三选一、AL 两套；9231 AS = P1+P3/P4；9702 等五卷 | ✅ 种子数据已就绪（A7 通过）；M13 联网重抓可选 |
 | P3-02 | AS 独立认证链路 | 学生只考 AS → 可出 a–e 成绩单；不强制 A2 | ✅ 已完成：`qualification_results` 快照 + `/attempts/:id/result`；未配分数线只出百分比 |
 | P3-03 | A2 依赖校验 | 建 A2 独立考试返回 400；A Level 必须能关联 AS 成绩或 carry_forward | ✅ 已完成：A2 建卷 400（既有 `validatePaperCombo`）；A Level 在 `POST /attempts` 强制校验 AS 成绩 / carry_forward |
-| P3-04 | 跨前置关系 | 9231 学习路径提示"建议先修 9709"；9700 提示 0610 | 🟡 数据与接口已具备（`subject_prerequisites`，9231→9709、9700→0610），前端路径提示未做 |
+| P3-04 | 跨前置关系 | 9231 学习路径提示"建议先修 9709"；9700 提示 0610 | ✅ 已完成：`subject_prerequisites` 数据 + `/subjects?code=` 返回 `prerequisites` + 详情卡「先修建议」可点击跳转（A12/A13 自动化） |
 | P3-05 | FSRS 全量调度 + Cron、AI 变式题、学情诊断与前置缺口、批量导入增强、FTS 索引重建 | 每日到期计算正确；诊断能指出 AS 缺口 | ⬜ 未开始 |
 
 ### 阶段 4
