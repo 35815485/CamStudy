@@ -126,6 +126,14 @@ aiRoutes.post('/ai/draft-score', async (c) => {
   });
 });
 
+/** 重建 RAG 全文索引，返回原文行数与索引行数便于核对 */
+aiRoutes.post('/admin/rag/rebuild', async (c) => {
+  await requireRole(c, ['admin']);
+  const repo = c.get('ports').repositories.rag;
+  await repo.rebuild();
+  return ok(await repo.counts());
+});
+
 /** AI 建议分草稿列表（人工确认前不写分数） */
 aiRoutes.get('/admin/ai-score-drafts', async (c) => {
   await requireRole(c, ['admin', 'tutor']);

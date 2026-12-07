@@ -63,6 +63,15 @@ export interface RagChunk {
   content: string;
 }
 
+export interface RagCounts {
+  chunks: number;
+  fts: number;
+}
+
 export interface RagRepository {
   search(query: string, limit: number): Promise<RagChunk[]>;
+  /** 索引/原文行数对照，用于重建后校验一致性 */
+  counts(): Promise<RagCounts>;
+  /** 从原文重建全文索引（触发器漏建、批量导入后校准） */
+  rebuild(): Promise<void>;
 }

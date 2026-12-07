@@ -4,6 +4,7 @@ import type {
   ProviderInsertRecord,
   ProviderRow,
   RagChunk,
+  RagCounts,
   RagRepository,
 } from '../../ports';
 import { allRows, firstRow, runSql } from './common';
@@ -127,5 +128,15 @@ export class D1RagRepository implements RagRepository {
       query,
       limit,
     ]);
+  }
+
+  async counts(): Promise<RagCounts> {
+    const chunks = await firstRow<{ n: number }>(this.db, 'SELECT COUNT(*) AS n FROM rag_chunks');
+    const fts = await firstRow<{ n: number }>(this.db, 'SELECT COUNT(*) AS n FROM rag_chunks_fts');
+    return { chunks: Number(chunks?.n ?? 0), fts: Number(fts?.n ?? 0) };
+  }
+
+  async rebuild(): Promise<void> {
+    await runSql(this.db, "INSERT INTO rag_chunks_fts(rag_chunks_fts) VALUES('rebuild')");
   }
 }
