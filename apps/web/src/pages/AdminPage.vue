@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import { api } from '../api';
 import { currentUser, refreshSession } from '../lib/session';
 import { extractPdfText } from '../lib/pdfText';
+import { recognizeImage } from '../lib/ocr';
 
 interface SubjectDto {
   id: string;
@@ -92,6 +93,9 @@ const importText = ref('');
 const importTarget = ref<'question' | 'lo'>('question');
 const importSubject = ref('');
 const uploadJobId = ref('');
+const ocrBusy = ref(false);
+const ocrStatus = ref('');
+const ocrConfidence = ref<number | null>(null);
 
 const newQuestion = ref({
   subject_id: '',
@@ -271,8 +275,31 @@ async function submitText(): Promise<void> {
   });
 }
 
-async function uploadFile(event: Event): Promise<void> {
+/** 图片 OCR：浏览器本地识别（tesseract.js CDN），结果只预填文本框，需人工校正 */
+async function runOcr(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  ocrBusy.value = true;
+  ocrStatus.value = '准备引擎…';
+  ocrConfidence.value = null;
+  await guard(async () => {
+    try {
+      const result = await recognizeImage(file, (status, progress) => {
+        ocrStatus.value = `${status} ${Math.round(progress * 100)}%`;
+      });
+      ocrConfidence.value = Math.round(result.confidence);
+      importText.value = importText.value ? `${importText.value}\n${result.text}` : result.text;
+      message.value = `OCR 完成（置信度 ${Math.round(result.confidence)}%），已填入文本框，请人工校正后再解析。`;
+    } finally {
+      ocrBusy.value = false;
+      ocrStatus.value = '';
+    }
+  });
+  input.value = '';
+}
+
+async function uploadFile(event: Event): Promise<void> {  const input = event.target as HTMLInputElement;
   const file = input.files?.[0];
   if (!file) return;
   await guard(async () => {
@@ -802,7 +829,13 @@ onMounted(() => {
             PDF（≤5MB，浏览器解析后粘贴）
             <input class="input" type="file" accept="application/pdf" @change="uploadFile" />
           </label>
+          <label>
+            图片 OCR（浏览器本地识别英文，需联网加载引擎）
+            <input class="input" type="file" accept="image/*" :disabled="ocrBusy" @change="runOcr" />
+          </label>
         </div>
+        <p v-if="ocrBusy" class="small muted">识别中：{{ ocrStatus }}</p>
+        <p v-else-if="ocrConfidence !== null" class="small muted">上次 OCR 置信度：{{ ocrConfidence }}%</p>
         <p v-if="uploadJobId" class="small muted">已上传 job：{{ uploadJobId }}</p>
         <label class="block">
           文本内容
