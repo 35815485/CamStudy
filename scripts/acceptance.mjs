@@ -824,6 +824,135 @@ async function testP4Tts() {
   check('P4-08', '不存在词汇重试 → 404', missingRetry.status === 404 && missingRetry.json?.error?.code === 'NOT_FOUND', `status=${missingRetry.status} code=${missingRetry.json?.error?.code}`);
 }
 
+// ---------- P4-CW. command word 专项（commandWords.ts） ----------
+async function testP4CommandWords() {
+  // 未登录 → 401
+  const noAuth = await fetch(`${BASE}${api('/command-words')}`);
+  check('P4-CW-01', '未登录查词表 → 401', noAuth.status === 401, `status=${noAuth.status}`);
+
+  // 学生可读词表，且种子为通用释义
+  const list = await request('GET', api('/command-words'), { role: 'student' });
+  const words = list.json?.data?.words ?? [];
+  const explainSeed = words.find((w) => w.key === 'explain');
+  check(
+    'P4-CW-02',
+    '学生查词表 → 200 且含通用释义词条',
+    list.status === 200 && words.length === 10 && explainSeed?.source === 'general' && Boolean(explainSeed?.requirement_zh),
+    `count=${words.length} source=${explainSeed?.source}`,
+  );
+
+  // 单词详情
+  const detail = await request('GET', api('/command-words/explain'), { role: 'student' });
+  check(
+    'P4-CW-03',
+    '单词详情 → 200 且返回答题要求与题目数组',
+    detail.status === 200 && detail.json?.data?.word?.key === 'explain' && Array.isArray(detail.json?.data?.questions),
+    `key=${detail.json?.data?.word?.key} q=${detail.json?.data?.questions?.length}`,
+  );
+
+  // 未登记单词 → 404
+  const missing = await request('GET', api('/command-words/not-a-command-word'), { role: 'student' });
+  check('P4-CW-04', '未登记单词 → 404', missing.status === 404 && missing.json?.error?.code === 'NOT_FOUND', `status=${missing.status}`);
+
+  // 学生改写词条 → 403
+  const studentPut = await request('PUT', api('/admin/command-words/explain'), {
+    role: 'student',
+    body: { requirement_zh: '学生不该能改' },
+  });
+  check('P4-CW-05', '学生改写词条 → 403', studentPut.status === 403, `status=${studentPut.status}`);
+
+  // admin 改写 → 200，再把原文改回（避免污染本地数据）
+  const adminPut = await request('PUT', api('/admin/command-words/state'), {
+    role: 'admin',
+    body: { word_zh: '指出（验收临时）', source: 'custom' },
+  });
+  const putBack = await request('PUT', api('/admin/command-words/state'), {
+    role: 'admin',
+    body: { word_zh: '指出', source: 'general' },
+  });
+  check(
+    'P4-CW-06',
+    'admin 改写词条 → 200 且可改回',
+    adminPut.status === 200 && adminPut.json?.data?.word?.word_zh === '指出（验收临时）' && adminPut.json?.data?.word?.source === 'custom' && putBack.status === 200,
+    `status=${adminPut.status} zh=${adminPut.json?.data?.word?.word_zh}`,
+  );
+
+  // 造题自动识别首词
+  const stamp = Date.now();
+  const created = await request('POST', api('/questions'), {
+    role: 'admin',
+    body: {
+      subject_id: 's_0625',
+      qualification: 'IGCSE',
+      tier: 'CORE',
+      paper_type: 'P1',
+      question_type: 'structured',
+      stem_en: `Explain why the resistance of a wire increases with length. ${stamp}`,
+      stem_zh: `解释导线电阻为何随长度增加。${stamp}`,
+      marks_max: 2,
+      grading_mode: 'mark_points',
+      mark_scheme_en_json: [
+        { point_en: 'longer wire has more collisions', point_zh: '更长的导线碰撞更多', marks: 1 },
+        { point_en: 'so resistance increases', point_zh: '因此电阻增大', marks: 1 },
+      ],
+      mark_scheme_zh_json: [
+        { point_en: 'longer wire has more collisions', point_zh: '更长的导线碰撞更多', marks: 1 },
+        { point_en: 'so resistance increases', point_zh: '因此电阻增大', marks: 1 },
+      ],
+    },
+  });
+  const qid = created.json?.data?.question?.id;
+  check(
+    'P4-CW-07',
+    '造题自动识别 command word（Explain → explain）',
+    created.status === 201 && created.json?.data?.question?.command_word === 'explain',
+    `status=${created.status} cw=${created.json?.data?.question?.command_word}`,
+  );
+
+  // 人工校正为 describe
+  const patched = await request('PATCH', api(`/admin/questions/${qid}/command-word`), {
+    role: 'admin',
+    body: { command_word: 'describe' },
+  });
+  check('P4-CW-08', '人工校正 command word → 200', patched.status === 200 && patched.json?.data?.command_word === 'describe', `status=${patched.status} cw=${patched.json?.data?.command_word}`);
+
+  // 学生校正 → 403
+  const studentPatch = await request('PATCH', api(`/admin/questions/${qid}/command-word`), {
+    role: 'student',
+    body: { command_word: 'describe' },
+  });
+  check('P4-CW-09', '学生校正 command word → 403', studentPatch.status === 403, `status=${studentPatch.status}`);
+
+  // 未登记 key → 400
+  const badKey = await request('PATCH', api(`/admin/questions/${qid}/command-word`), {
+    role: 'admin',
+    body: { command_word: 'outline' },
+  });
+  check('P4-CW-10', '未登记的 command word → 400', badKey.status === 400 && badKey.json?.error?.code === 'VALIDATION_FAIL', `status=${badKey.status} code=${badKey.json?.error?.code}`);
+
+  // 本人统计
+  const stats = await request('GET', api('/me/command-words/stats'), { role: 'student' });
+  check(
+    'P4-CW-11',
+    '本人 command word 统计 → 200 且为数组',
+    stats.status === 200 && Array.isArray(stats.json?.data?.stats),
+    `status=${stats.status} entries=${stats.json?.data?.stats?.length}`,
+  );
+
+  // 错题按错因过滤（专项练习入口）
+  const byTag = await request('GET', api('/errors?error_tag=misread_command_word'), { role: 'student' });
+  check(
+    'P4-CW-12',
+    '错题按 error_tag 过滤 → 200',
+    byTag.status === 200 && Array.isArray(byTag.json?.data?.errors) && byTag.json.data.errors.every((item) => (item.error_tags ?? []).includes('misread_command_word')),
+    `status=${byTag.status} count=${byTag.json?.data?.errors?.length}`,
+  );
+
+  // 无效 error_tag → 400
+  const badTag = await request('GET', api('/errors?error_tag=nope'), { role: 'student' });
+  check('P4-CW-13', '无效 error_tag → 400', badTag.status === 400, `status=${badTag.status}`);
+}
+
 async function main() {
   await ensureAccounts();
   await testA();
@@ -840,9 +969,10 @@ async function main() {
   await testP3Variant();
   await testP3BatchImport();
   await testP4Tts();
+  await testP4CommandWords();
 
   const failed = results.filter((item) => !item.pass);
-  console.log(`\nAPI 自测（阶段 1 + 阶段 3 + 阶段 4 TTS）：共 ${results.length} 项，通过 ${results.length - failed.length}，失败 ${failed.length}`);
+  console.log(`\nAPI 自测（阶段 1 + 3 + 4）：共 ${results.length} 项，通过 ${results.length - failed.length}，失败 ${failed.length}`);
   if (failed.length) {
     console.log('失败项：', failed.map((item) => item.id).join(', '));
     process.exitCode = 1;

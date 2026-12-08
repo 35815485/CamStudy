@@ -17,6 +17,7 @@ errorRoutes.get('/errors', async (c) => {
     is_mastered: query.is_mastered,
     subject_id: query.subject_id,
     due: query.due,
+    error_tag: query.error_tag,
   });
 
   return ok({

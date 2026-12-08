@@ -286,7 +286,7 @@ export class D1ErrorRepository implements ErrorRepository {
 
   async list(
     studentId: string,
-    filter: { is_mastered?: string; subject_id?: string; due?: string },
+    filter: { is_mastered?: string; subject_id?: string; due?: string; error_tag?: string },
   ): Promise<ErrorRecordViewRow[]> {
     const conditions = ['e.student_id = ?'];
     const bindings: unknown[] = [studentId];
@@ -300,6 +300,11 @@ export class D1ErrorRepository implements ErrorRepository {
     }
     if (filter.due === 'today') {
       conditions.push("e.due_at IS NOT NULL AND date(e.due_at) <= date('now')");
+    }
+    if (filter.error_tag) {
+      // error_tags_json 是 JSON 数组字符串，按 "tag" 片段匹配
+      conditions.push('e.error_tags_json LIKE ?');
+      bindings.push(`%"${filter.error_tag}"%`);
     }
     return allRows<ErrorRecordViewRow>(
       this.db,

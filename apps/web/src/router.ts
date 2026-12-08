@@ -9,6 +9,7 @@ export const router = createRouter({
     { path: '/reports/:id', name: 'report', component: () => import('./pages/ReportPage.vue'), meta: { title: '报告导出' } },
     { path: '/errors', name: 'errors', component: () => import('./pages/ErrorsPage.vue'), meta: { title: '错题本' } },
     { path: '/vocab', name: 'vocab', component: () => import('./pages/VocabPage.vue'), meta: { title: '词汇表' } },
+    { path: '/command-words', name: 'command-words', component: () => import('./pages/CommandWordsPage.vue'), meta: { title: 'Command word 专项' } },
     { path: '/admin', name: 'admin', component: () => import('./pages/AdminPage.vue'), meta: { title: '管理后台' } },
   ],
 });

@@ -394,8 +394,8 @@ export class D1QuestionRepository implements QuestionRepository {
         id, subject_id, qualification, tier, syllabus_version_id, paper_type, question_type, difficulty,
         source_type, source_ref, source_url, stem_en, stem_zh, options_en_json, options_zh_json, correct_answer,
         marks_max, mark_scheme_en_json, mark_scheme_zh_json, grading_mode, rubric_key, explanation_en, explanation_zh,
-        examiner_note_en, examiner_note_zh, vocab_ids_json, status, created_by
-      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        examiner_note_en, examiner_note_zh, vocab_ids_json, command_word, status, created_by
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       [
         record.id,
         record.subject_id,
@@ -423,6 +423,7 @@ export class D1QuestionRepository implements QuestionRepository {
         record.examiner_note_en ?? null,
         record.examiner_note_zh ?? null,
         record.vocab_ids_json ?? null,
+        record.command_word ?? null,
         record.status,
         record.created_by,
       ],

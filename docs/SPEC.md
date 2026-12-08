@@ -497,10 +497,21 @@ M13 建档全流程、M14 真题手动抓取、组卷校验、计时模考、AI 
 | P3-02 | AS 独立认证链路 | 学生只考 AS → 可出 a–e 成绩单；不强制 A2 | ✅ 已完成：`qualification_results` 快照 + `/attempts/:id/result`；未配分数线只出百分比 |
 | P3-03 | A2 依赖校验 | 建 A2 独立考试返回 400；A Level 必须能关联 AS 成绩或 carry_forward | ✅ 已完成：A2 建卷 400（既有 `validatePaperCombo`）；A Level 在 `POST /attempts` 强制校验 AS 成绩 / carry_forward |
 | P3-04 | 跨前置关系 | 9231 学习路径提示"建议先修 9709"；9700 提示 0610 | ✅ 已完成：`subject_prerequisites` 数据 + `/subjects?code=` 返回 `prerequisites` + 详情卡「先修建议」可点击跳转（A12/A13 自动化） |
-| P3-05 | FSRS 全量调度 + Cron、AI 变式题、学情诊断与前置缺口、批量导入增强、FTS 索引重建 | 每日到期计算正确；诊断能指出 AS 缺口 | ⬜ 未开始 |
+| P3-05 | FSRS 全量调度 + Cron、AI 变式题、学情诊断与前置缺口、批量导入增强、FTS 索引重建 | 每日到期计算正确；诊断能指出 AS 缺口 | ✅ 已完成（commit `1bf2823`）：A 项 FTS 索引重建 `/admin/rag/rebuild`；B 项复习自评 + 每日到期归一 cron；C 项 `/me/diagnose`（薄弱 LO + AS 缺口回溯）；D 项 `/ai/variant`；E 项 `/admin/questions/batch`（多 LO 累加）。验收 P3-11~P3-15 全过 |
 
 ### 阶段 4
-H5P 互动课堂、command word 专项、等级预估、OCR、平板适配、R2 音频缓存。
+
+> 优先级（需求方 2026-12-08 确认）：command word 专项 → OCR 图片导入 → 等级预估（结构与录入能力）→ H5P；平板适配随页面迭代顺手优化，不单独排期。
+> 验收编号：R2 音频缓存沿用 `P4-01`~`P4-11`；后续各项分别用 `P4-CW-*`（command word）、`P4-OCR-*`、`P4-GR-*`（等级预估）、`P4-H5P-*`，避免 ID 冲突。
+
+| ID | 任务 | 验收标准 | 状态 |
+|---|---|---|---|
+| P4-A | R2 音频缓存（TTS 批量生成） | 复用 LLM provider 框架扩展 TTS 类型；按词频优先、幂等跳过、分批执行；无 provider 返回 503 且不污染状态 | ✅ 已完成（commit `5e73985`）；验收 `P4-01`~`P4-08` 自动化通过，`P4-09`~`P4-11` 待接真实 provider |
+| P4-B | command word 专项 | 建 command word 词表与答题要求；按 `misread_command_word` 错因做专项练习与统计 | ⬜ 未开始 |
+| P4-C | OCR 图片导入 | 浏览器端 tesseract.js + CDN 语言包；识别结果进 `import_drafts`，人工校正后入库；Worker 不承担识别算力 | ⬜ 未开始 |
+| P4-D | 等级预估（结构与录入） | 支持按科目 + 考季 + 组件配置分数线；初始档位留空、不臆造；无匹配分数线时前端只展示得分率 | ⬜ 未开始 |
+| P4-E | H5P 互动课堂 | H5P 渲染 + AI `[[LAB:key]]` 标记 + xAPI 结果回传；首批组件待定（SPEC 第 9 节待确认第 6 条） | ⬜ 未开始 |
+| P4-F | 平板适配 | 触控目标、横竖屏、宽表格滚动随页面迭代优化 | 🔄 伴随项，不单独排期 |
 
 ### 阶段 5（可选）
 Vectorize 语义检索、实验技能专项、导师多学生面板。

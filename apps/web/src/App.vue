@@ -58,6 +58,7 @@ onMounted(() => {
             <RouterLink to="/practice">练习</RouterLink>
             <RouterLink to="/errors">错题本</RouterLink>
             <RouterLink to="/vocab">词汇表</RouterLink>
+            <RouterLink to="/command-words">指令词</RouterLink>
             <RouterLink to="/admin">管理后台</RouterLink>
 
             <span class="nav-spacer" />

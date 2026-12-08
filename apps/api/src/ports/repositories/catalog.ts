@@ -158,6 +158,7 @@ export interface QuestionRow {
   examiner_note_en: string | null;
   examiner_note_zh: string | null;
   vocab_ids_json: string | null;
+  command_word?: string | null;
   status: string;
   created_at?: string;
   updated_at?: string;
@@ -207,6 +208,8 @@ export interface QuestionInsertRecord {
   examiner_note_en?: string | null;
   examiner_note_zh?: string | null;
   vocab_ids_json?: string | null;
+  /** command word（小写 key）；未识别时为 null */
+  command_word?: string | null;
   status: string;
   created_by: string;
 }

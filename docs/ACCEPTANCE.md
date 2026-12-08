@@ -153,4 +153,33 @@
 
 > 当前自动化截止 P4-08；P4-09 ~ P4-11 需真实 TTS provider 接入后在集成环境验证。
 
+---
+
+## P4-CW. 阶段 4 · command word 专项
+
+> 全部已进 `scripts/acceptance.mjs`（P4-CW-01 ~ P4-CW-13），`node scripts/acceptance.mjs` 一次跑完。
+> 词条内容 `source=general` 表示通用学科释义（非剑桥官方原文），后台可经 `PUT /admin/command-words/:key` 改写为 `custom`/`official`。
+
+| # | 用例 | 操作 | 预期 |
+|---|---|---|---|
+| P4-CW-01 | 未登录查词表 | `GET /command-words`（无 cookie） | `401` |
+| P4-CW-02 | 学生查词表 | `GET /command-words`（student） | `200`，10 个词条，`source=general`，含中英文答题要求 |
+| P4-CW-03 | 单词详情 | `GET /command-words/explain` | `200`，`word.key=explain`，`questions` 为数组 |
+| P4-CW-04 | 未登记单词 | `GET /command-words/not-a-command-word` | `404 NOT_FOUND` |
+| P4-CW-05 | 学生改写词条 | `PUT /admin/command-words/explain`（student） | `403` |
+| P4-CW-06 | admin 改写词条 | `PUT /admin/command-words/state` 改 `word_zh` + `source` | `200`，返回新值；再改回原文同样 `200` |
+| P4-CW-07 | 造题自动识别 | `POST /questions`，题干以 `Explain` 开头 | `201`，`question.command_word=explain` |
+| P4-CW-08 | 人工校正 | `PATCH /admin/questions/:id/command-word {command_word:"describe"}` | `200`，回读 `describe` |
+| P4-CW-09 | 学生校正 | 同上传 student 身份 | `403` |
+| P4-CW-10 | 未登记 key | `PATCH ... {command_word:"outline"}` | `400 VALIDATION_FAIL` |
+| P4-CW-11 | 本人统计 | `GET /me/command-words/stats` | `200`，`stats` 为数组（含 `accuracy`） |
+| P4-CW-12 | 按错因筛错题 | `GET /errors?error_tag=misread_command_word` | `200`，返回项均含该 tag |
+| P4-CW-13 | 无效 error_tag | `GET /errors?error_tag=nope` | `400` |
+
+**识别规则**：只按题干首词匹配已登记词条（自动跳过 `1.` / `(b)` 等序号前缀），命中不了返回 `null`，不做跨词猜测（如 `Using the data, calculate ...` 不会被识别为 `calculate`）。
+
+| # | 用例 | 操作 | 预期 |
+|---|---|---|---|
+| P4-CW-14 | 前端页面渲染 | 浏览器打开 `/command-words` 并登录 | 显示「共 10 个 command word」，Describe/Explain 等词卡含中英文答题要求；点「查看题目」可展开该词下题目区（人工核对项，2026-12-08 已实测通过） |
+
 > （注：部分内容由豆包 AI 生成）

@@ -75,6 +75,8 @@ export const questionCreateSchema = z.object({
   examiner_note_en: z.string().nullish(),
   examiner_note_zh: z.string().nullish(),
   vocab_ids_json: z.array(z.string()).nullish(),
+  /** command word（小写 key）；不传时由服务端按题干自动识别 */
+  command_word: z.string().trim().toLowerCase().max(40).nullish(),
 });
 
 export const questionUpdateSchema = questionCreateSchema.partial();
@@ -151,11 +153,39 @@ export const errorQuerySchema = z.object({
   subject_id: z.string().optional(),
   is_mastered: z.enum(['0', '1']).optional(),
   due: z.enum(['today', 'all']).optional(),
+  /** 按错因筛选（如 misread_command_word），用于 command word 专项练习 */
+  error_tag: errorTagSchema.optional(),
 });
 
 export const errorPatchSchema = z.object({
   is_mastered: z.boolean().optional(),
   error_tags_json: z.array(errorTagSchema).optional(),
+});
+
+// ---------- command word 专项（阶段 4 · P4-B） ----------
+
+/** command word key：小写英文，允许连字符（如 give-an-example） */
+export const commandWordKeySchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^[a-z][a-z-]{1,39}$/, 'command word key 只能是小写英文与连字符');
+
+/** 后台词条更新（部分字段可选）；source 决定是不是通用释义还是人工改写 */
+export const commandWordUpdateSchema = z.object({
+  word_en: z.string().trim().min(1).max(40).optional(),
+  word_zh: z.string().trim().min(1).max(40).optional(),
+  requirement_en: z.string().trim().min(1).max(600).optional(),
+  requirement_zh: z.string().trim().min(1).max(600).optional(),
+  marks_hint: z.string().trim().max(200).nullish(),
+  source: z.enum(['general', 'custom', 'official']).optional(),
+  sort_order: z.number().int().min(0).max(9999).optional(),
+  enabled: z.boolean().optional(),
+});
+
+/** 人工校正某题的 command word；传 null 表示清空 */
+export const questionCommandWordSchema = z.object({
+  command_word: commandWordKeySchema.nullable(),
 });
 
 export const errorReviewSchema = z.object({

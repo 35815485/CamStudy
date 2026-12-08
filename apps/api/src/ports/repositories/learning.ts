@@ -213,7 +213,7 @@ export interface ErrorRepository {
   }): Promise<void>;
   list(
     studentId: string,
-    filter: { is_mastered?: string; subject_id?: string; due?: string },
+    filter: { is_mastered?: string; subject_id?: string; due?: string; error_tag?: string },
   ): Promise<ErrorRecordViewRow[]>;
   findOwned(id: string, studentId: string): Promise<{ id: string } | null>;
   patch(id: string, patch: { is_mastered?: boolean; error_tags_json?: string[] }): Promise<void>;

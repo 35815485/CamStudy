@@ -12,6 +12,7 @@ import type {
 } from './repositories/qualifications';
 import type { ImportRepository, PaperRepository, BuildRepository } from './repositories/content';
 import type { LlmRepository, RagRepository } from './repositories/ai';
+import type { CommandWordRepository } from './repositories/commandWords';
 
 export * from './config';
 export * from './blob';
@@ -24,6 +25,7 @@ export * from './repositories/learning';
 export * from './repositories/qualifications';
 export * from './repositories/content';
 export * from './repositories/ai';
+export * from './repositories/commandWords';
 
 export interface Repositories {
   auth: AuthRepository;
@@ -41,6 +43,7 @@ export interface Repositories {
   build: BuildRepository;
   llm: LlmRepository;
   rag: RagRepository;
+  commandWords: CommandWordRepository;
 }
 
 /**

@@ -32,6 +32,7 @@ export function mapQuestion(row: QuestionRow, options: { includeAnswer?: boolean
     marks_max: row.marks_max,
     grading_mode: row.grading_mode,
     rubric_key: row.rubric_key,
+    command_word: row.command_word ?? null,
     status: row.status,
   };
   if (!includeAnswer) return base;

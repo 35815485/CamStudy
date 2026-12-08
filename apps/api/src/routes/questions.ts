@@ -6,10 +6,11 @@ import {
   questionUpdateSchema,
 } from '@camstudy/shared';
 import type { AppEnv } from '../env';
-import type { QuestionInsertRecord } from '../ports';
+import type { AppPorts, QuestionInsertRecord } from '../ports';
 import { ApiError, ok, parseJson } from '../lib/http';
 import { getSessionUser, requireRole } from '../lib/auth';
 import { randomHex } from '../lib/crypto';
+import { detectCommandWord } from '../services/commandWords';
 import {
   getQuestionRow,
   listQuestionRows,
@@ -25,13 +26,25 @@ async function viewerRole(c: Parameters<typeof getSessionUser>[0]): Promise<stri
   return user?.role ?? 'guest';
 }
 
-function toDbPayload(input: Record<string, unknown>): Record<string, unknown> {
-  const payload = { ...input };
+function toDbPayload(input: Record<string, unknown>): Record<string, unknown> {  const payload = { ...input };
   const jsonKeys = ['options_en_json', 'options_zh_json', 'mark_scheme_en_json', 'mark_scheme_zh_json', 'vocab_ids_json'];
   for (const key of jsonKeys) {
     if (payload[key] !== undefined && payload[key] !== null) payload[key] = JSON.stringify(payload[key]);
   }
   return payload;
+}
+
+/**
+ * 确定 command word：显式传入优先；否则按题干首词匹配已登记词条。
+ * 识别不出返回 null，不猜测。
+ */
+async function resolveCommandWord(
+  ports: AppPorts,
+  input: { stem_en: string; command_word?: string | null },
+): Promise<string | null> {
+  if (input.command_word !== undefined) return input.command_word ?? null;
+  const words = await ports.repositories.commandWords.list({ enabledOnly: true });
+  return detectCommandWord(input.stem_en, words.map((word) => word.key));
 }
 
 questionRoutes.get('/questions', async (c) => {
@@ -94,6 +107,7 @@ questionRoutes.post('/questions', async (c) => {
     examiner_note_en: (payload.examiner_note_en as string | null | undefined) ?? null,
     examiner_note_zh: (payload.examiner_note_zh as string | null | undefined) ?? null,
     vocab_ids_json: (payload.vocab_ids_json as string | null | undefined) ?? null,
+    command_word: await resolveCommandWord(ports, input),
     status: 'pending',
     created_by: user.id,
   });
@@ -226,6 +240,7 @@ questionRoutes.post('/admin/questions/batch', async (c) => {
       examiner_note_en: null,
       examiner_note_zh: null,
       vocab_ids_json: null,
+      command_word: await resolveCommandWord(ports, { stem_en: row.stem_en }),
       status: 'pending',
       created_by: user.id,
     });
