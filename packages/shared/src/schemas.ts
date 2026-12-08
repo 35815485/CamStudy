@@ -188,6 +188,41 @@ export const questionCommandWordSchema = z.object({
   command_word: commandWordKeySchema.nullable(),
 });
 
+// ---------- 等级预估分数线（阶段 4 · P4-D） ----------
+
+/** 单个档位：至少要有 min_marks 或 min_percent 之一，否则无法判定 */
+export const gradeBoundaryBandSchema = z
+  .object({
+    grade: z.string().trim().min(1).max(4),
+    min_marks: z.number().nonnegative().nullish(),
+    min_percent: z.number().min(0).max(100).nullish(),
+  })
+  .refine((band) => band.min_marks != null || band.min_percent != null, {
+    message: '每个档位至少填写 min_marks 或 min_percent 之一',
+  });
+
+/** 一次替换某个「科目 + 考季 + 组件」下的全套档位 */
+export const gradeBoundarySetSchema = z
+  .object({
+    subject_id: z.string().trim().min(1).optional(),
+    subject_code: z.string().trim().min(1).optional(),
+    qualification: qualificationSchema,
+    /** 'YYYY-MM' 或 'all'（不区分考季） */
+    exam_series: z
+      .string()
+      .trim()
+      .regex(/^(\d{4}-\d{2}|all)$/, 'exam_series 需为 YYYY-MM 或 all'),
+    component: z.string().trim().min(1).max(20),
+    /** 该组件满分，用于把原始分换算成得分率；可不传 */
+    max_marks: z.number().positive().nullish(),
+    source: z.enum(['manual', 'official']).default('manual'),
+    note: z.string().trim().max(200).nullish(),
+    bands: z.array(gradeBoundaryBandSchema).min(1).max(12),
+  })
+  .refine((value) => Boolean(value.subject_id || value.subject_code), {
+    message: '需提供 subject_id 或 subject_code',
+  });
+
 export const errorReviewSchema = z.object({
   rating: z.enum(['again', 'hard', 'good', 'easy']),
 });

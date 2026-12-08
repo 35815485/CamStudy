@@ -20,6 +20,7 @@ import {
 } from './adapters/d1/content';
 import { D1LlmRepository, D1RagRepository, D1TtsRepository } from './adapters/d1/ai';
 import { D1CommandWordRepository } from './adapters/d1/commandWords';
+import { D1GradeBoundaryRepository } from './adapters/d1/gradeBoundaries';
 import { R2BlobStorage } from './adapters/r2';
 import { LlmClientAdapter } from './adapters/llmClient';
 import { TtsClientAdapter } from './adapters/ttsClient';
@@ -53,6 +54,7 @@ export function createPorts(bindings: Env, ctx?: ExecutionContext): AppPorts {
       llm: llmRepository,
       rag: new D1RagRepository(bindings.DB),
       commandWords: new D1CommandWordRepository(bindings.DB),
+      gradeBoundaries: new D1GradeBoundaryRepository(bindings.DB),
     },
     blob: new R2BlobStorage(bindings.BUCKET),
     llm: new LlmClientAdapter(llmRepository, config, bindings.AI),

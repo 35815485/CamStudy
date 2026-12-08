@@ -953,6 +953,72 @@ async function testP4CommandWords() {
   check('P4-CW-13', '无效 error_tag → 400', badTag.status === 400, `status=${badTag.status}`);
 }
 
+// ---------- P4-GR. 等级预估分数线录入（gradeBoundaries.ts） ----------
+async function testP4GradeBoundaries() {
+  const payload = (overrides = {}) => ({
+    subject_code: '0580',
+    qualification: 'IGCSE',
+    exam_series: '2026-05',
+    component: 'P1',
+    max_marks: 100,
+    source: 'manual',
+    bands: [
+      { grade: 'A', min_percent: 80 },
+      { grade: 'B', min_percent: 65 },
+    ],
+    ...overrides,
+  });
+
+  // 开跑前先清理上次残留，确保 P4-GR-02 能看到空表
+  await request('DELETE', api('/admin/grade-boundaries?subject_code=0580&exam_series=2026-05&component=P1'), { role: 'admin' });
+
+  // 未登录查分数线 → 401
+  const noAuth = await fetch(`${BASE}${api('/grade-boundaries?subject_code=0580')}`);
+  check('P4-GR-01', '未登录查分数线 → 401', noAuth.status === 401, `status=${noAuth.status}`);
+
+  // 无匹配分数线 → 200 且空数组（不补默认值）
+  const empty = await request('GET', api('/grade-boundaries?subject_code=0580&exam_series=2026-05&component=P1'), { role: 'student' });
+  check('P4-GR-02', '无匹配分数线 → 200 空数组', empty.status === 200 && Array.isArray(empty.json?.data?.boundaries) && empty.json.data.boundaries.length === 0, `status=${empty.status} count=${empty.json?.data?.boundaries?.length}`);
+
+  // 学生录入 → 403
+  const studentPut = await request('PUT', api('/admin/grade-boundaries'), { role: 'student', body: payload() });
+  check('P4-GR-03', '学生录入分数线 → 403', studentPut.status === 403, `status=${studentPut.status}`);
+
+  // admin 录入 → 200
+  const put = await request('PUT', api('/admin/grade-boundaries'), { role: 'admin', body: payload() });
+  check('P4-GR-04', 'admin 录入分数线 → 200', put.status === 200 && put.json?.data?.inserted === 2, `status=${put.status} inserted=${put.json?.data?.inserted}`);
+
+  // 幂等替换：同样组合再录一次不累积
+  await request('PUT', api('/admin/grade-boundaries'), { role: 'admin', body: payload() });
+  const list = await request('GET', api('/grade-boundaries?subject_code=0580&exam_series=2026-05&component=P1'), { role: 'student' });
+  const rows = list.json?.data?.boundaries ?? [];
+  check('P4-GR-05', '重复录入幂等替换 → 仍为 2 条', list.status === 200 && rows.length === 2, `status=${list.status} count=${rows.length}`);
+
+  // 未登记科目 → 404
+  const badSubject = await request('PUT', api('/admin/grade-boundaries'), { role: 'admin', body: payload({ subject_code: '9999' }) });
+  check('P4-GR-06', '未登记科目 → 404', badSubject.status === 404 && badSubject.json?.error?.code === 'NOT_FOUND', `status=${badSubject.status} code=${badSubject.json?.error?.code}`);
+
+  // 非法 exam_series → 400
+  const badSeries = await request('PUT', api('/admin/grade-boundaries'), { role: 'admin', body: payload({ exam_series: '2026年5月' }) });
+  check('P4-GR-07', '非法 exam_series → 400', badSeries.status === 400 && badSeries.json?.error?.code === 'VALIDATION_FAIL', `status=${badSeries.status} code=${badSeries.json?.error?.code}`);
+
+  // 档位缺两个阈值都填 → 400
+  const emptyBand = await request('PUT', api('/admin/grade-boundaries'), { role: 'admin', body: payload({ bands: [{ grade: 'A' }] }) });
+  check('P4-GR-08', '档位缺 min_marks 和 min_percent → 400', emptyBand.status === 400 && emptyBand.json?.error?.code === 'VALIDATION_FAIL', `status=${emptyBand.status} code=${emptyBand.json?.error?.code}`);
+
+  // admin 删除 → 200
+  const del = await request('DELETE', api('/admin/grade-boundaries?subject_code=0580&exam_series=2026-05&component=P1'), { role: 'admin' });
+  check('P4-GR-09', 'admin 删除分数线组合 → 200', del.status === 200 && del.json?.data?.removed === 2, `status=${del.status} removed=${del.json?.data?.removed}`);
+
+  // 学生删除 → 403
+  const studentDel = await request('DELETE', api('/admin/grade-boundaries?subject_code=0580&exam_series=2026-05&component=P1'), { role: 'student' });
+  check('P4-GR-10', '学生删除分数线 → 403', studentDel.status === 403, `status=${studentDel.status}`);
+
+  // 删除缺参数 → 400
+  const badDel = await request('DELETE', api('/admin/grade-boundaries?subject_code=0580'), { role: 'admin' });
+  check('P4-GR-11', '删除缺 exam_series/component → 400', badDel.status === 400 && badDel.json?.error?.code === 'VALIDATION_FAIL', `status=${badDel.status} code=${badDel.json?.error?.code}`);
+}
+
 async function main() {
   await ensureAccounts();
   await testA();
@@ -970,6 +1036,7 @@ async function main() {
   await testP3BatchImport();
   await testP4Tts();
   await testP4CommandWords();
+  await testP4GradeBoundaries();
 
   const failed = results.filter((item) => !item.pass);
   console.log(`\nAPI 自测（阶段 1 + 3 + 4）：共 ${results.length} 项，通过 ${results.length - failed.length}，失败 ${failed.length}`);

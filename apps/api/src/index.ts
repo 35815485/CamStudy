@@ -19,6 +19,7 @@ import { aiRoutes } from './routes/ai';
 import { adminLlmRoutes } from './routes/adminLlm';
 import { adminTtsRoutes } from './routes/adminTts';
 import { commandWordRoutes } from './routes/commandWords';
+import { gradeBoundaryRoutes } from './routes/gradeBoundaries';
 import { runProviderHealthProbes } from './tasks/llmHealth';
 import { runDailyReviewSchedule } from './tasks/reviewSchedule';
 import { runVocabTtsBatchTask } from './tasks/vocabTtsBatch';
@@ -49,6 +50,7 @@ app.route('/api/v1', aiRoutes);
 app.route('/api/v1', adminLlmRoutes);
 app.route('/api/v1', adminTtsRoutes);
 app.route('/api/v1', commandWordRoutes);
+app.route('/api/v1', gradeBoundaryRoutes);
 
 app.notFound((c) => {
   const path = new URL(c.req.url).pathname;

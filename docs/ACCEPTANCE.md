@@ -196,3 +196,36 @@
 | P4-OCR-04 | 仅管理后台入口 | 学生身份访问 | 无 OCR 入口（导入页本身仅管理员可见） |
 
 > （注：部分内容由豆包 AI 生成）
+
+---
+
+## P4-GR. 阶段 4 · 等级预估分数线录入
+
+> 全部已进 `scripts/acceptance.mjs`（P4-GR-01 ~ P4-GR-11），`node scripts/acceptance.mjs` 一次跑完。
+> 核心原则：**无匹配分数线时返回空数组，不补默认值，由前端降级只展示得分率，绝不臆造等级**。
+> 阈值两种口径均支持：`min_marks`（原始分，需同时提供 `max_marks`）优先；缺 `max_marks` 时回退 `min_percent`（得分率）。
+
+| # | 用例 | 操作 | 预期 |
+|---|---|---|---|
+| P4-GR-01 | 未登录查分数线 | `GET /grade-boundaries?subject_code=0580`（无 cookie） | `401` |
+| P4-GR-02 | 无匹配分数线 → 空数组 | `GET /grade-boundaries?subject_code=0580&exam_series=2026-05&component=P1`（该组合无数据） | `200`，`boundaries=[]`，**不补默认值** |
+| P4-GR-03 | 学生录入 → 403 | `PUT /admin/grade-boundaries`（student） | `403` |
+| P4-GR-04 | admin 录入 → 200 | `PUT /admin/grade-boundaries`，body 含 2 个档位 | `200`，`inserted=2` |
+| P4-GR-05 | 重复录入幂等替换 | 同一组合再录一次，然后 `GET /grade-boundaries` | `200`，`boundaries.length=2`（先删后插，不累积） |
+| P4-GR-06 | 未登记科目 → 404 | `PUT /admin/grade-boundaries`，`subject_code=9999` | `404 NOT_FOUND` |
+| P4-GR-07 | 非法 exam_series → 400 | `PUT ...`，`exam_series=2026年5月` | `400 VALIDATION_FAIL` |
+| P4-GR-08 | 档位缺阈值 → 400 | `PUT ...`，`bands=[{grade:"A"}]`（缺 `min_marks` 与 `min_percent`） | `400 VALIDATION_FAIL` |
+| P4-GR-09 | admin 删除组合 → 200 | `DELETE /admin/grade-boundaries?subject_code=0580&exam_series=2026-05&component=P1` | `200`，`removed=2` |
+| P4-GR-10 | 学生删除 → 403 | 同上传 student 身份 | `403` |
+| P4-GR-11 | 删除缺参数 → 400 | `DELETE /admin/grade-boundaries?subject_code=0580`（缺 `exam_series`/`component`） | `400 VALIDATION_FAIL` |
+
+**换算规则**（`services/gradeEstimate.ts` · 8 个单测全覆盖）：
+
+1. 原始分优先：档位有 `min_marks` 且知道 `max_marks` 时，按 `min_marks` 从高到低匹配；
+2. 否则回退得分率：档位仅有 `min_percent` 时按百分比匹配；
+3. 有档位但缺可用阈值 → 返回 `{grade:null, reason:'NO_USABLE_BAND'}`，不臆造；
+4. 完全无数据 → 返回 `{grade:null, reason:'NO_BOUNDARIES'}`，由前端降级展示得分率。
+
+| # | 用例 | 操作 | 预期 |
+|---|---|---|---|
+| P4-GR-12 | 换算逻辑（单测） | `npm test -- --run` | `tests/gradeEstimate.spec.ts` 8 个用例全过：原始分优先 / 低于所有阈值取最低档 / 无原始分回退得分率 / 原始分与得分率同时存在时优先原始分 / 无分数线返回 `NO_BOUNDARIES` / 缺可用阈值返回 `NO_USABLE_BAND` / 缺 `max_marks` 回退得分率 / 满分非法时 `toPercent=null` |
