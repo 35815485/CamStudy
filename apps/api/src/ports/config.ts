@@ -9,6 +9,9 @@ export interface ConfigSource {
   APP_ENV?: string;
   PAPER_FETCH_ENABLED?: string;
   LLM_ALLOW_3P_FALLBACK?: string;
+  TTS_ALLOW_3P_FALLBACK?: string;
+  TTS_BATCH_ENABLED?: string;
+  TTS_MAX_PER_RUN?: string;
   RAG_MODE?: string;
   PBKDF2_ITERATIONS?: string;
   SESSION_TTL_HOURS?: string;
@@ -25,6 +28,9 @@ export interface AppConfig {
   appEnv: string;
   paperFetchEnabled: boolean;
   llmAllow3pFallback: boolean;
+  ttsAllow3pFallback: boolean;
+  ttsBatchEnabled: boolean;
+  ttsMaxPerRun: number;
   ragMode: string;
   pbkdf2Iterations: number;
   sessionTtlHours: number;
@@ -59,6 +65,9 @@ export function loadConfig(source: ConfigSource): AppConfig {
     appEnv: source.APP_ENV ?? 'unknown',
     paperFetchEnabled: flag(source.PAPER_FETCH_ENABLED),
     llmAllow3pFallback: flag(source.LLM_ALLOW_3P_FALLBACK),
+    ttsAllow3pFallback: flag(source.TTS_ALLOW_3P_FALLBACK),
+    ttsBatchEnabled: flag(source.TTS_BATCH_ENABLED),
+    ttsMaxPerRun: positiveInt(source.TTS_MAX_PER_RUN, 10),
     ragMode: source.RAG_MODE ?? 'fts',
     pbkdf2Iterations: positiveInt(source.PBKDF2_ITERATIONS, 100_000),
     sessionTtlHours: positiveInt(source.SESSION_TTL_HOURS, 168),

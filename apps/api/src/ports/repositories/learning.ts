@@ -278,4 +278,23 @@ export interface VocabRepository {
   findExistingTerm(termEn: string): Promise<{ id: string } | null>;
   insert(record: VocabInsertRecord): Promise<void>;
   insertSource(record: { id: string; vocabId: string; sourceType: string; sourceId: string; excerptEn: string }): Promise<void>;
+
+  // ========== TTS 音频批量生成（阶段 4）==========
+
+  /**
+   * 原子领取待生成音频的词汇：挑 audio_status='none' 置 'generating'，
+   * 按 freq DESC, created_at ASC 排序（词频优先），支持按科目筛选。
+   * D1 不支持 UPDATE...LIMIT，用 WHERE id IN (SELECT ... LIMIT ?)。
+   */
+  claimPendingAudioVocabs(limit: number, subjectCode?: string): Promise<Array<{ id: string; term_en: string }>>;
+  /** 标记音频就绪，带 WHERE audio_status='generating' 防并发覆盖 */
+  updateAudioReady(id: string, r2Key: string): Promise<void>;
+  /** 标记音频失败并记录错误 */
+  updateAudioFailed(id: string, error: string): Promise<void>;
+  /** 释放领取：generating → none（provider 不可用时不标记 failed，留给下次重试） */
+  releaseAudioClaim(id: string): Promise<void>;
+  /** admin 重试：failed → none，清空 audio_error */
+  resetAudioForRetry(id: string): Promise<void>;
+  /** 按科目统计各音频状态的词汇数（后台排查） */
+  audioStats(subjectCode?: string): Promise<Array<{ audio_status: string; count: number }>>;
 }

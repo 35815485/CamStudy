@@ -41,14 +41,18 @@ export interface LlmProviderSummary {
   id: string;
   name: string;
   type: string;
+  category: string;
   base_url: string;
+  endpoint_path: string | null;
   model_name: string;
+  voice: string | null;
+  audio_format: string;
   api_key_masked: string;
   priority: number;
   enabled: boolean;
   timeout_ms: number;
   allowed_use: string[];
-  capability: LlmCapability;
+  capability: string;
   status: string;
   fail_count: number;
   cooldown_until: string | null;
@@ -67,6 +71,10 @@ export interface LlmProviderCreateInput {
   timeout_ms: number;
   allowed_use_json: string[];
   capability: string;
+  endpoint_path?: string;
+  voice?: string;
+  audio_format?: string;
+  request_template_json?: string;
 }
 
 export interface LlmProviderPatchInput {
@@ -80,6 +88,10 @@ export interface LlmProviderPatchInput {
   timeout_ms?: number;
   allowed_use_json?: string[];
   capability?: string;
+  endpoint_path?: string;
+  voice?: string;
+  audio_format?: string;
+  request_template_json?: string;
 }
 
 export interface ProviderTestResult {

@@ -18,9 +18,10 @@ import {
   D1ImportRepository,
   D1PaperRepository,
 } from './adapters/d1/content';
-import { D1LlmRepository, D1RagRepository } from './adapters/d1/ai';
+import { D1LlmRepository, D1RagRepository, D1TtsRepository } from './adapters/d1/ai';
 import { R2BlobStorage } from './adapters/r2';
 import { LlmClientAdapter } from './adapters/llmClient';
+import { TtsClientAdapter } from './adapters/ttsClient';
 import { createWorkerTaskScheduler } from './adapters/taskScheduler';
 
 /**
@@ -30,6 +31,7 @@ import { createWorkerTaskScheduler } from './adapters/taskScheduler';
 export function createPorts(bindings: Env, ctx?: ExecutionContext): AppPorts {
   const config = loadConfig(bindings);
   const llmRepository = new D1LlmRepository(bindings.DB);
+  const ttsRepository = new D1TtsRepository(bindings.DB);
 
   return {
     config,
@@ -52,6 +54,7 @@ export function createPorts(bindings: Env, ctx?: ExecutionContext): AppPorts {
     },
     blob: new R2BlobStorage(bindings.BUCKET),
     llm: new LlmClientAdapter(llmRepository, config, bindings.AI),
+    tts: new TtsClientAdapter(llmRepository, ttsRepository, config),
     tasks: createWorkerTaskScheduler(ctx),
   };
 }

@@ -14,6 +14,11 @@ export interface Env {
   LLM_COOLDOWN_MINUTES: string;
   PAPER_FETCH_MIN_INTERVAL_SEC: string;
 
+  /** TTS 音频批量生成（阶段 4） */
+  TTS_ALLOW_3P_FALLBACK?: string;
+  TTS_BATCH_ENABLED?: string;
+  TTS_MAX_PER_RUN?: string;
+
   SESSION_SECRET: string;
   LLM_KEY_SECRET: string;
 

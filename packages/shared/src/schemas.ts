@@ -180,6 +180,11 @@ export const vocabExtractSchema = z.object({
   scope: z.enum(['lo', 'question', 'all']).default('all'),
 });
 
+export const ttsBatchSchema = z.object({
+  limit: z.number().int().min(1).max(50).optional(),
+  subject_code: z.string().trim().max(20).optional(),
+});
+
 export const importTextSchema = z.object({
   source_type: z.enum(['text', 'url', 'file']).default('text'),
   source_url: z.string().trim().max(1000).optional(),
@@ -200,15 +205,20 @@ export const importReviewSchema = z.object({
 
 export const llmProviderCreateSchema = z.object({
   name: z.string().trim().min(1).max(80),
-  type: z.enum(['user_own', 'cf_worker_ai', 'third_party_free']),
+  type: z.enum(['user_own', 'cf_worker_ai', 'third_party_free', 'tts_openai', 'tts_custom']),
   base_url: z.string().trim().url('base_url 必须是合法 URL'),
   model_name: z.string().trim().min(1),
   api_key: z.string().trim().min(1, '缺少 API Key'),
   priority: z.number().int().min(1).max(999).default(100),
   enabled: z.boolean().default(true),
   timeout_ms: z.number().int().min(1000).max(60_000).default(15_000),
-  allowed_use_json: z.array(z.enum(['tutor', 'score', 'translate', 'extract'])).min(1),
+  allowed_use_json: z.array(z.enum(['tutor', 'score', 'translate', 'extract', 'variant', 'tts'])).min(1),
   capability: z.enum(['strong', 'weak']).default('strong'),
+  // TTS 专用字段（type 为 tts_openai/tts_custom 时使用）
+  endpoint_path: z.string().trim().max(200).optional(),      // 如 '/audio/speech'
+  voice: z.string().trim().max(50).optional(),               // 默认音色
+  audio_format: z.enum(['mp3', 'opus', 'wav']).optional().default('mp3'),
+  request_template_json: z.string().max(2000).optional(),    // tts_custom 协议模板
 });
 
 export const llmProviderUpdateSchema = llmProviderCreateSchema.partial();

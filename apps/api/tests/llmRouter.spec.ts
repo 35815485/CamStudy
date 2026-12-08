@@ -6,6 +6,7 @@ function provider(overrides: Partial<LlmProviderConfig>): LlmProviderConfig {
     id: 'p1',
     name: 'p1',
     type: 'user_own',
+    category: 'llm',
     base_url: 'https://example.com/v1',
     model_name: 'model',
     api_key: 'sk-test',

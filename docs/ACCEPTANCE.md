@@ -130,4 +130,27 @@
 
 > 当前自动化截止 P3-07；P3-08 ~ P3-10 为人工核对项（同样已在本次实现中验证）。
 
+---
+
+## P4. 阶段 4 · TTS 音频批量生成
+
+> 全部已进 `scripts/acceptance.mjs`（P4-01 ~ P4-08），`node scripts/acceptance.mjs` 一次跑完。
+> 真实合成链路（P4-09 ~ P4-11）需接入真实 TTS provider 后在集成环境手工验证。
+
+| # | 用例 | 操作 | 预期 |
+|---|---|---|---|
+| P4-01 | 未登录触发批量 → 401 | `POST /admin/tts/vocab/batch`（无 cookie） | `401` |
+| P4-02 | 学生触发批量 → 403 | `POST /admin/tts/vocab/batch`（student） | `403` |
+| P4-03 | 无可用 TTS provider → 503 | admin 触发（本地 dev 未配置真实 provider） | `503 TTS_UNAVAILABLE`；预检拦在 claim 之前，词汇 `audio_status` 不变（不误标 failed） |
+| P4-04 | limit 超范围 → 400 | `{ limit: 100 }` | `400 VALIDATION_FAIL` |
+| P4-05 | 学生查 stats → 403 | `GET /admin/tts/stats`（student） | `403` |
+| P4-06 | admin 查 stats → 200 | `GET /admin/tts/stats`（admin） | `200`，含 `status_counts` 对象 |
+| P4-07 | 学生重试 → 403 | `POST /admin/tts/vocab/:id/retry`（student） | `403` |
+| P4-08 | 不存在词汇重试 → 404 | `POST /admin/tts/vocab/v_not_exists/retry`（admin） | `404 NOT_FOUND` |
+| P4-09 | 批量生成成功流转（集成） | 配置真实 TTS provider → admin 触发 batch | `200`，`generated>0`；词汇 `audio_status=ready`；R2 对象 `audio/vocab/{id}.mp3` 存在；`GET /vocab/:id/audio` 回源 `audio/mpeg` |
+| P4-10 | 幂等跳过（集成） | 对已 ready 词汇重复触发 batch | 不重复 claim（claim 只挑 `none`），`queued=0` |
+| P4-11 | 失败重试（集成） | 词汇 `audio_status=failed` → `POST /admin/tts/vocab/:id/retry` | `200`，状态回到 `none`；再次 batch 可重新生成 |
+
+> 当前自动化截止 P4-08；P4-09 ~ P4-11 需真实 TTS provider 接入后在集成环境验证。
+
 > （注：部分内容由豆包 AI 生成）

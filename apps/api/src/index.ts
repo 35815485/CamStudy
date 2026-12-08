@@ -17,8 +17,10 @@ import { importRoutes } from './routes/import';
 import { paperRoutes } from './routes/papers';
 import { aiRoutes } from './routes/ai';
 import { adminLlmRoutes } from './routes/adminLlm';
+import { adminTtsRoutes } from './routes/adminTts';
 import { runProviderHealthProbes } from './tasks/llmHealth';
 import { runDailyReviewSchedule } from './tasks/reviewSchedule';
+import { runVocabTtsBatchTask } from './tasks/vocabTtsBatch';
 
 const app = new Hono<AppEnv>();
 
@@ -44,6 +46,7 @@ app.route('/api/v1', importRoutes);
 app.route('/api/v1', paperRoutes);
 app.route('/api/v1', aiRoutes);
 app.route('/api/v1', adminLlmRoutes);
+app.route('/api/v1', adminTtsRoutes);
 
 app.notFound((c) => {
   const path = new URL(c.req.url).pathname;
@@ -58,6 +61,11 @@ export default {
     const ports = createPorts(env, ctx);
     if (event.cron === '0 1 * * *') {
       ctx.waitUntil(runDailyReviewSchedule(ports.repositories.errors));
+    } else if (event.cron === '0 2 * * *') {
+      // 每日 TTS 增量：按词频优先生成一批词汇音频（ttsBatchEnabled 开关控制）
+      if (ports.config.ttsBatchEnabled) {
+        ctx.waitUntil(runVocabTtsBatchTask(ports));
+      }
     } else {
       ctx.waitUntil(runProviderHealthProbes(ports.llm));
     }

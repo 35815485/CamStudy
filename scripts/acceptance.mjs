@@ -788,6 +788,42 @@ async function testP3BatchImport() {
   }
 }
 
+// ---------- P4. TTS 音频批量生成（adminTts.ts） ----------
+async function testP4Tts() {
+  // 未登录 → 401
+  const noAuth = await fetch(`${BASE}${api('/admin/tts/vocab/batch')}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ limit: 1 }) });
+  check('P4-01', '未登录批量生成 → 401', noAuth.status === 401, `status=${noAuth.status}`);
+
+  // 学生 → 403
+  const student = await request('POST', api('/admin/tts/vocab/batch'), { role: 'student', body: { limit: 1 } });
+  check('P4-02', '学生触发批量生成 → 403', student.status === 403, `status=${student.status}`);
+
+  // 无可用 TTS provider → 预检直接 503，且不 claim（词汇状态不变）
+  const noProvider = await request('POST', api('/admin/tts/vocab/batch'), { role: 'admin', body: { limit: 1 } });
+  check('P4-03', '无可用 TTS provider → 503 TTS_UNAVAILABLE', noProvider.status === 503 && noProvider.json?.error?.code === 'TTS_UNAVAILABLE', `status=${noProvider.status} code=${noProvider.json?.error?.code}`);
+
+  // limit 超范围 → 400
+  const tooBig = await request('POST', api('/admin/tts/vocab/batch'), { role: 'admin', body: { limit: 100 } });
+  check('P4-04', 'limit=100 超范围 → 400', tooBig.status === 400, `status=${tooBig.status}`);
+
+  // 学生访问 stats → 403
+  const studentStats = await request('GET', api('/admin/tts/stats'), { role: 'student' });
+  check('P4-05', '学生查询 stats → 403', studentStats.status === 403, `status=${studentStats.status}`);
+
+  // admin 查 stats → 200（返回 Array<{audio_status,count}>）
+  const stats = await request('GET', api('/admin/tts/stats'), { role: 'admin' });
+  const statsArr = stats.json?.data?.stats;
+  check('P4-06', 'admin 查 stats → 200 返回状态数组', stats.status === 200 && Array.isArray(statsArr), `status=${stats.status} entries=${Array.isArray(statsArr) ? statsArr.length : 'not-array'}`);
+
+  // 学生访问 retry → 403
+  const studentRetry = await request('POST', api('/admin/tts/vocab/v_test/retry'), { role: 'student' });
+  check('P4-07', '学生重试 → 403', studentRetry.status === 403, `status=${studentRetry.status}`);
+
+  // 不存在的 vocab id → 404
+  const missingRetry = await request('POST', api('/admin/tts/vocab/v_not_exists/retry'), { role: 'admin' });
+  check('P4-08', '不存在词汇重试 → 404', missingRetry.status === 404 && missingRetry.json?.error?.code === 'NOT_FOUND', `status=${missingRetry.status} code=${missingRetry.json?.error?.code}`);
+}
+
 async function main() {
   await ensureAccounts();
   await testA();
@@ -803,9 +839,10 @@ async function main() {
   await testP3Diagnose();
   await testP3Variant();
   await testP3BatchImport();
+  await testP4Tts();
 
   const failed = results.filter((item) => !item.pass);
-  console.log(`\nAPI 自测（阶段 1 + 阶段 3）：共 ${results.length} 项，通过 ${results.length - failed.length}，失败 ${failed.length}`);
+  console.log(`\nAPI 自测（阶段 1 + 阶段 3 + 阶段 4 TTS）：共 ${results.length} 项，通过 ${results.length - failed.length}，失败 ${failed.length}`);
   if (failed.length) {
     console.log('失败项：', failed.map((item) => item.id).join(', '));
     process.exitCode = 1;

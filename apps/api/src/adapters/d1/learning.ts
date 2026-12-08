@@ -480,4 +480,72 @@ export class D1VocabRepository implements VocabRepository {
       [record.id, record.vocabId, record.sourceType, record.sourceId, record.excerptEn],
     );
   }
+
+  // ========== TTS 音频批量生成（阶段 4）==========
+
+  async claimPendingAudioVocabs(limit: number, subjectCode?: string): Promise<Array<{ id: string; term_en: string }>> {
+    const cap = Math.max(1, Math.min(limit, 200));
+    const subjectFilter = subjectCode ? 'AND subject_code = ?' : '';
+    const params = subjectCode ? [subjectCode, cap] : [cap];
+    // 原子领取：UPDATE ... WHERE id IN (SELECT ... LIMIT ?)，返回领取的行
+    const rows = await allRows<{ id: string; term_en: string }>(
+      this.db,
+      `UPDATE vocabulary
+       SET audio_status = 'generating', updated_at = datetime('now')
+       WHERE id IN (
+         SELECT id FROM vocabulary WHERE audio_status = 'none' ${subjectFilter}
+         ORDER BY freq DESC, created_at ASC LIMIT ?
+       )
+       RETURNING id, term_en`,
+      params,
+    );
+    return rows;
+  }
+
+  async updateAudioReady(id: string, r2Key: string): Promise<void> {
+    await runSql(
+      this.db,
+      `UPDATE vocabulary SET audio_status = 'ready', audio_r2_key = ?, audio_error = NULL, updated_at = datetime('now')
+       WHERE id = ? AND audio_status = 'generating'`,
+      [r2Key, id],
+    );
+  }
+
+  async updateAudioFailed(id: string, error: string): Promise<void> {
+    await runSql(
+      this.db,
+      `UPDATE vocabulary SET audio_status = 'failed', audio_error = ?, updated_at = datetime('now')
+       WHERE id = ?`,
+      [error.slice(0, 500), id],
+    );
+  }
+
+  async releaseAudioClaim(id: string): Promise<void> {
+    await runSql(
+      this.db,
+      `UPDATE vocabulary SET audio_status = 'none', audio_error = NULL, updated_at = datetime('now')
+       WHERE id = ? AND audio_status = 'generating'`,
+      [id],
+    );
+  }
+
+  async resetAudioForRetry(id: string): Promise<void> {
+    await runSql(
+      this.db,
+      `UPDATE vocabulary SET audio_status = 'none', audio_error = NULL, updated_at = datetime('now')
+       WHERE id = ? AND audio_status = 'failed'`,
+      [id],
+    );
+  }
+
+  async audioStats(subjectCode?: string): Promise<Array<{ audio_status: string; count: number }>> {
+    const subjectFilter = subjectCode ? 'WHERE subject_code = ?' : '';
+    const params = subjectCode ? [subjectCode] : [];
+    const rows = await allRows<{ audio_status: string; count: number }>(
+      this.db,
+      `SELECT audio_status, COUNT(*) AS count FROM vocabulary ${subjectFilter} GROUP BY audio_status`,
+      params,
+    );
+    return rows.map((row) => ({ audio_status: row.audio_status, count: Number(row.count) }));
+  }
 }

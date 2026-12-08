@@ -1,11 +1,16 @@
-/** LLM provider 配置 / 调用日志 / RAG 检索 仓储端口 */
+/** LLM/TTS provider 配置 / 调用日志 / RAG 检索 仓储端口 */
 
 export interface ProviderRow {
   id: string;
   name: string;
-  type: 'user_own' | 'cf_worker_ai' | 'third_party_free';
+  type: 'user_own' | 'cf_worker_ai' | 'third_party_free' | 'tts_openai' | 'tts_custom';
+  category: 'llm' | 'tts';
   base_url: string;
+  endpoint_path: string | null;
   model_name: string;
+  voice: string | null;
+  audio_format: 'mp3' | 'opus' | 'wav';
+  request_template_json: string | null;
   api_key_enc: string;
   priority: number;
   enabled: number;
@@ -23,6 +28,7 @@ export interface ProviderInsertRecord {
   id: string;
   name: string;
   type: string;
+  category: string;
   baseUrl: string;
   modelName: string;
   apiKeyEnc: string;
@@ -31,6 +37,10 @@ export interface ProviderInsertRecord {
   timeoutMs: number;
   allowedUseJson: string;
   capability: string;
+  endpointPath?: string;
+  voice?: string;
+  audioFormat?: string;
+  requestTemplateJson?: string;
 }
 
 export interface CallLogRecord {

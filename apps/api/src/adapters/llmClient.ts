@@ -48,6 +48,7 @@ export class LlmClientAdapter implements LlmClient {
           id: row.id,
           name: row.name,
           type: row.type,
+          category: row.category,
           base_url: row.base_url,
           model_name: row.model_name,
           api_key: apiKey,
@@ -58,6 +59,10 @@ export class LlmClientAdapter implements LlmClient {
           capability: row.capability,
           fail_count: row.fail_count,
           cooldown_until: row.cooldown_until,
+          endpoint_path: row.endpoint_path ?? undefined,
+          voice: row.voice ?? undefined,
+          audio_format: row.audio_format,
+          request_template_json: row.request_template_json ?? undefined,
         });
       } catch (error) {
         await this.repo.updateProviderFields(row.id, {
@@ -73,6 +78,7 @@ export class LlmClientAdapter implements LlmClient {
         id: 'cf_worker_ai',
         name: 'Cloudflare Workers AI',
         type: 'cf_worker_ai',
+        category: 'llm',
         base_url: '',
         model_name: this.config.cfAi.model,
         api_key: '',
@@ -161,8 +167,12 @@ export class LlmClientAdapter implements LlmClient {
         id: row.id,
         name: row.name,
         type: row.type,
+        category: row.category,
         base_url: row.base_url,
+        endpoint_path: row.endpoint_path,
         model_name: row.model_name,
+        voice: row.voice,
+        audio_format: row.audio_format,
         api_key_masked: masked,
         priority: row.priority,
         enabled: Boolean(row.enabled),
@@ -184,11 +194,13 @@ export class LlmClientAdapter implements LlmClient {
   }
 
   async createProvider(input: LlmProviderCreateInput): Promise<LlmProviderSummary | undefined> {
+    const category = input.type.startsWith('tts_') ? 'tts' : 'llm';
     const id = `llm_${randomHex(8)}`;
     await this.repo.insertProvider({
       id,
       name: input.name,
       type: input.type,
+      category,
       baseUrl: input.base_url,
       modelName: input.model_name,
       apiKeyEnc: await aesGcmEncrypt(this.config.llmKeySecret, input.api_key),
@@ -197,6 +209,10 @@ export class LlmClientAdapter implements LlmClient {
       timeoutMs: input.timeout_ms,
       allowedUseJson: JSON.stringify(input.allowed_use_json),
       capability: input.capability,
+      endpointPath: input.endpoint_path,
+      voice: input.voice,
+      audioFormat: input.audio_format,
+      requestTemplateJson: input.request_template_json,
     });
     return (await this.maskedList()).find((item) => item.id === id);
   }
@@ -213,6 +229,10 @@ export class LlmClientAdapter implements LlmClient {
       ['timeout_ms', 'timeout_ms', (v) => v],
       ['allowed_use_json', 'allowed_use_json', (v) => JSON.stringify(v)],
       ['capability', 'capability', (v) => v],
+      ['endpoint_path', 'endpoint_path', (v) => v],
+      ['voice', 'voice', (v) => v],
+      ['audio_format', 'audio_format', (v) => v],
+      ['request_template_json', 'request_template_json', (v) => v],
     ];
     for (const [key, column, transform] of mapping) {
       if (patch[key] !== undefined) fields[column] = transform(patch[key]);
@@ -234,20 +254,32 @@ export class LlmClientAdapter implements LlmClient {
     if (!row) throw new Error('provider 不存在');
     const apiKey = await aesGcmDecrypt(this.config.llmKeySecret, row.api_key_enc);
     const base = row.base_url.replace(/\/+$/, '');
-    const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
+    const isTts = row.category === 'tts';
     const startedAt = Date.now();
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), row.timeout_ms || 15_000);
     try {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({
+      let url: string;
+      let body: string;
+      if (isTts) {
+        const path = row.endpoint_path || '/audio/speech';
+        url = path.startsWith('/') ? `${base}${path}` : path;
+        const voice = row.voice || 'alloy';
+        const respFormat = row.audio_format || 'mp3';
+        body = JSON.stringify({ model: row.model_name, input: 'ping', voice, response_format: respFormat });
+      } else {
+        url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
+        body = JSON.stringify({
           model: row.model_name,
           messages: [{ role: 'user', content: 'ping' }],
           max_tokens: 1,
           stream: false,
-        }),
+        });
+      }
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+        body,
         signal: controller.signal,
       });
       const latency = Date.now() - startedAt;

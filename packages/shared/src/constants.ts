@@ -68,14 +68,29 @@ export type LangMode = (typeof LANG_MODES)[number];
 export const VOCAB_AUDIO_STATUS = ['none', 'generating', 'ready', 'failed'] as const;
 export type VocabAudioStatus = (typeof VOCAB_AUDIO_STATUS)[number];
 
-export const LLM_PURPOSES = ['tutor', 'score', 'translate', 'extract', 'variant'] as const;
+export const LLM_PURPOSES = ['tutor', 'score', 'translate', 'extract', 'variant', 'tts'] as const;
 export type LlmPurpose = (typeof LLM_PURPOSES)[number];
 
 export const LLM_CAPABILITIES = ['strong', 'weak'] as const;
 export type LlmCapability = (typeof LLM_CAPABILITIES)[number];
 
-export const LLM_PROVIDER_TYPES = ['user_own', 'cf_worker_ai', 'third_party_free'] as const;
+export const LLM_PROVIDER_TYPES = [
+  'user_own',
+  'cf_worker_ai',
+  'third_party_free',
+  'tts_openai',
+  'tts_custom',
+] as const;
 export type LlmProviderType = (typeof LLM_PROVIDER_TYPES)[number];
+
+export const TTS_PROVIDER_TYPES = ['tts_openai', 'tts_custom'] as const;
+export type TtsProviderType = (typeof TTS_PROVIDER_TYPES)[number];
+
+export const PROVIDER_CATEGORIES = ['llm', 'tts'] as const;
+export type ProviderCategory = (typeof PROVIDER_CATEGORIES)[number];
+
+export const TTS_AUDIO_FORMATS = ['mp3', 'opus', 'wav'] as const;
+export type TtsAudioFormat = (typeof TTS_AUDIO_FORMATS)[number];
 
 export const ROLES = ['admin', 'tutor', 'student'] as const;
 export type Role = (typeof ROLES)[number];

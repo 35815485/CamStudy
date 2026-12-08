@@ -2,6 +2,7 @@ import type { AppConfig } from './config';
 import type { BlobStorage } from './blob';
 import type { LlmClient } from './llm';
 import type { TaskScheduler } from './tasks';
+import type { TtsClient } from './tts';
 import type { AuthRepository } from './repositories/auth';
 import type { SubjectRepository, SyllabusRepository, QuestionRepository, ExamRepository } from './repositories/catalog';
 import type { AttemptRepository, ErrorRepository, VocabRepository } from './repositories/learning';
@@ -15,6 +16,7 @@ import type { LlmRepository, RagRepository } from './repositories/ai';
 export * from './config';
 export * from './blob';
 export * from './llm';
+export * from './tts';
 export * from './tasks';
 export * from './repositories/auth';
 export * from './repositories/catalog';
@@ -50,5 +52,6 @@ export interface AppPorts {
   repositories: Repositories;
   blob: BlobStorage;
   llm: LlmClient;
+  tts: TtsClient;
   tasks: TaskScheduler;
 }

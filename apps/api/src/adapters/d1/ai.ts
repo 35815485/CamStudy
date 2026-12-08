@@ -6,8 +6,11 @@ import type {
   RagChunk,
   RagCounts,
   RagRepository,
+  TtsCallLog,
+  TtsRepository,
 } from '../../ports';
 import { allRows, firstRow, runSql } from './common';
+import { randomHex } from '../../lib/crypto';
 
 export class D1LlmRepository implements LlmRepository {
   constructor(private readonly db: D1Database) {}
@@ -23,14 +26,20 @@ export class D1LlmRepository implements LlmRepository {
   async insertProvider(record: ProviderInsertRecord): Promise<void> {
     await runSql(
       this.db,
-      `INSERT INTO llm_providers (id, name, type, base_url, model_name, api_key_enc, priority, enabled, timeout_ms,
-        allowed_use_json, capability, status) VALUES (?,?,?,?,?,?,?,?,?,?,?, 'ok')`,
+      `INSERT INTO llm_providers (id, name, type, category, base_url, endpoint_path, model_name, voice, audio_format,
+        request_template_json, api_key_enc, priority, enabled, timeout_ms, allowed_use_json, capability, status)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'ok')`,
       [
         record.id,
         record.name,
         record.type,
+        record.category ?? 'llm',
         record.baseUrl,
+        record.endpointPath ?? null,
         record.modelName,
+        record.voice ?? null,
+        record.audioFormat ?? 'mp3',
+        record.requestTemplateJson ?? null,
         record.apiKeyEnc,
         record.priority,
         record.enabled ? 1 : 0,
@@ -138,5 +147,33 @@ export class D1RagRepository implements RagRepository {
 
   async rebuild(): Promise<void> {
     await runSql(this.db, "INSERT INTO rag_chunks_fts(rag_chunks_fts) VALUES('rebuild')");
+  }
+}
+
+export class D1TtsRepository implements TtsRepository {
+  constructor(private readonly db: D1Database) {}
+
+  async insertCallLog(record: TtsCallLog): Promise<void> {
+    await runSql(
+      this.db,
+      'INSERT INTO tts_call_logs (id, provider_id, model_name, vocab_id, latency_ms, status, error_code) VALUES (?,?,?,?,?,?,?)',
+      [
+        record.id,
+        record.providerId,
+        record.modelName,
+        record.vocabId,
+        record.latencyMs,
+        record.status,
+        record.errorCode,
+      ],
+    );
+  }
+
+  listCallLogs(limit: number): Promise<Array<Record<string, unknown>>> {
+    return allRows<Record<string, unknown>>(
+      this.db,
+      `SELECT id, provider_id, model_name, vocab_id, latency_ms, status, error_code, created_at
+       FROM tts_call_logs ORDER BY created_at DESC LIMIT ${Math.min(limit, 200)}`,
+    );
   }
 }

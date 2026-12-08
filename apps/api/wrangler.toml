@@ -37,10 +37,15 @@ LLM_CF_ENABLED = "false"
 LLM_CF_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
 LLM_CF_PRIORITY = "900"
 
+# TTS 音频批量生成（阶段 4）：默认关闭，管理员手动触发或生产打开开关 + 每日 cron
+TTS_ALLOW_3P_FALLBACK = "false"
+TTS_BATCH_ENABLED = "false"
+TTS_MAX_PER_RUN = "10"
+
 # 生产启用 Workers AI 时取消下面两行注释，并把 LLM_CF_ENABLED 改为 "true"
 # [ai]
 # binding = "AI"
 
 [triggers]
-# */15：LLM 健康探测；0 1 * * *：每日错题到期归一
-crons = ["*/15 * * * *", "0 1 * * *"]
+# */15：LLM 健康探测；0 1 * * *：每日错题到期归一；0 2 * * *：每日 TTS 增量生成
+crons = ["*/15 * * * *", "0 1 * * *", "0 2 * * *"]
