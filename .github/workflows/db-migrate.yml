@@ -1,0 +1,33 @@
+name: D1 DB Migrate
+
+on:
+  workflow_dispatch:
+    description: 手动触发 D1 远程迁移（按顺序执行 migrations/*.sql）
+    inputs:
+      mode:
+        description: 迁移模式
+        required: false
+        default: remote
+        type: choice
+        options:
+          - remote
+          - local
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+
+      - name: Install deps
+        run: npm install
+
+      - name: Apply D1 migrations
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: apps/api
+          command: d1 migrations apply camstudy --${{ github.event.inputs.mode }}
