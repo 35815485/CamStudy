@@ -59,6 +59,10 @@ onMounted(() => {
             <RouterLink to="/errors">错题本</RouterLink>
             <RouterLink to="/vocab">词汇表</RouterLink>
             <RouterLink to="/command-words">指令词</RouterLink>
+            <RouterLink to="/grade-boundaries">📊 等级预估</RouterLink>
+            <RouterLink to="/experiments">🧪 实验</RouterLink>
+            <RouterLink to="/tutor-panel" v-if="currentUser && (currentUser.role === 'admin' || currentUser.role === 'tutor')">👩‍🏫 导师面板</RouterLink>
+            <RouterLink to="/h5p">🎯 H5P 互动</RouterLink>
             <RouterLink to="/admin">管理后台</RouterLink>
 
             <span class="nav-spacer" />

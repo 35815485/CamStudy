@@ -20,6 +20,10 @@ import { adminLlmRoutes } from './routes/adminLlm';
 import { adminTtsRoutes } from './routes/adminTts';
 import { commandWordRoutes } from './routes/commandWords';
 import { gradeBoundaryRoutes } from './routes/gradeBoundaries';
+import { h5pRoutes } from './routes/h5p';
+import { ragRoutes } from './routes/rag';
+import { experimentRoutes } from './routes/experiments';
+import { tutorRoutes } from './routes/tutor';
 import { runProviderHealthProbes } from './tasks/llmHealth';
 import { runDailyReviewSchedule } from './tasks/reviewSchedule';
 import { runVocabTtsBatchTask } from './tasks/vocabTtsBatch';
@@ -51,6 +55,10 @@ app.route('/api/v1', adminLlmRoutes);
 app.route('/api/v1', adminTtsRoutes);
 app.route('/api/v1', commandWordRoutes);
 app.route('/api/v1', gradeBoundaryRoutes);
+app.route('/api/v1', h5pRoutes);
+app.route('/api/v1', ragRoutes);
+app.route('/api/v1', experimentRoutes);
+app.route('/api/v1', tutorRoutes);
 
 app.notFound((c) => {
   const path = new URL(c.req.url).pathname;

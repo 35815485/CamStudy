@@ -10,7 +10,7 @@ workers_dev = true
 [[d1_databases]]
 binding = "DB"
 database_name = "camstudy"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "3391df99-4100-42e4-be65-10243c21f3a8"
 migrations_dir = "../../migrations"
 
 [[r2_buckets]]
@@ -19,7 +19,7 @@ bucket_name = "camstudy-media"
 
 [[kv_namespaces]]
 binding = "CACHE"
-id = "00000000000000000000000000000000"
+id = "ca3832f3f6004b23ba11c83e4b2bc642"
 
 [vars]
 APP_ENV = "development"
@@ -45,6 +45,14 @@ TTS_MAX_PER_RUN = "10"
 # 生产启用 Workers AI 时取消下面两行注释，并把 LLM_CF_ENABLED 改为 "true"
 # [ai]
 # binding = "AI"
+
+# Stage 5 · P5-VE Vectorize 语义检索（默认未启用；远程部署后手动打开）
+# 前提：Cloudflare 账户已开通 Vectorize + Workers AI（免费层 5000 索引 / 每天 10000 查询）
+# 创建索引命令：wrangler vectorize create camstudy-rag --dimensions 1024 --metric cosine
+# 打开下面 3 行注释 + 上面的 [ai]，再把 .dev.vars 或远程环境变量 RAG_MODE 改为 "vector"
+# [[vectorize]]
+# binding = "VECTORIZE"
+# index_name = "camstudy-rag"
 
 [triggers]
 # */15：LLM 健康探测；0 1 * * *：每日错题到期归一；0 2 * * *：每日 TTS 增量生成

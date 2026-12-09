@@ -429,6 +429,143 @@ export const questionBatchImportSchema = z.object({
     .min(1, '至少一行数据'),
 });
 
+// ---------------- 阶段 4 · P4-E H5P 互动课堂 ----------------
+
+/** H5P library 白名单（首批建议 3 个：image-hotspot / drag-text / chart） */
+export const h5pLibrarySchema = z.enum([
+  'H5P.ImageHotspotQuestion',
+  'H5P.DragText',
+  'H5P.Chart',
+  'H5P.MultiChoice',
+  'H5P.SingleChoiceSet',
+  'H5P.BranchingScenario',
+  'H5P.CoursePresentation',
+  'H5P.MemoryGame',
+  'H5P.Flashcards',
+]);
+
+export const h5pDifficultySchema = z.enum(['beginner', 'intermediate', 'advanced']);
+
+/** 创建 H5P 互动内容（管理员） */
+export const h5pContentCreateSchema = z.object({
+  subject_id: z.string().trim().min(1),
+  lo_id: z.string().trim().min(1).nullish(),
+  title_en: z.string().trim().min(1).max(200),
+  title_zh: z.string().trim().min(1).max(200),
+  description_en: z.string().trim().max(2000).nullish(),
+  description_zh: z.string().trim().max(2000).nullish(),
+  library: h5pLibrarySchema,
+  /** H5P content.json 的 JSON 内容（组件配置），前端直接传给 H5P renderer */
+  content_json: z.string().min(10, 'content_json 过短').max(500_000),
+  tags_json: z.array(z.string().trim().min(1).max(40)).default([]),
+  difficulty: h5pDifficultySchema.default('intermediate'),
+  vocab_ids_json: z.array(z.string().min(1)).default([]),
+});
+
+export const h5pContentUpdateSchema = h5pContentCreateSchema.partial().extend({
+  status: z.enum(['draft', 'pending', 'approved', 'rejected']).optional(),
+});
+
+/** 学生端查询（支持按科目、LO、状态筛选） */
+export const h5pContentQuerySchema = z.object({
+  subject_id: z.string().trim().optional(),
+  subject_code: z.string().trim().optional(),
+  lo_id: z.string().trim().optional(),
+  library: h5pLibrarySchema.optional(),
+  status: z.enum(['draft', 'pending', 'approved', 'rejected']).optional(),
+  difficulty: h5pDifficultySchema.optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+});
+
+/** xAPI 结果回传（H5P interaction 完成后前端回传） */
+export const h5pResultSubmitSchema = z.object({
+  h5p_content_id: z.string().min(1),
+  /** xAPI statement JSON（actor + verb + object + result） */
+  xapi_json: z.string().min(10, 'xapi_json 过短').max(100_000),
+  score: z.number().nonnegative().optional(),
+  max_score: z.number().nonnegative().optional(),
+  interaction_type: z.string().trim().max(80).optional(),
+  completed: z.boolean().default(true),
+  session_id: z.string().trim().max(80).optional(),
+});
+
+/** 查询某学生在某 H5P 内容上的历史结果 */
+export const h5pResultQuerySchema = z.object({
+  h5p_content_id: z.string().min(1).optional(),
+  student_id: z.string().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(50).optional(),
+});
+
+// ========== P5-EX 实验技能专项 ==========
+
+export const experimentStepSchema = z.object({
+  step_no: z.number().int().positive(),
+  title_en: z.string().trim().min(1),
+  title_zh: z.string().trim().min(1),
+  detail_en: z.string().trim(),
+  detail_zh: z.string().trim(),
+  equipment_en: z.string().trim().optional(),
+  equipment_zh: z.string().trim().optional(),
+});
+
+export const experimentRubricSchema = z.object({
+  skill_en: z.string().trim().min(1),
+  skill_zh: z.string().trim().min(1),
+  max_marks: z.number().int().positive(),
+  descriptors_en: z.array(z.string().trim().min(1)).min(1),
+  descriptors_zh: z.array(z.string().trim().min(1)).min(1),
+});
+
+/** Admin 创建 / 更新实验 */
+export const experimentCreateSchema = z.object({
+  subject_id: z.string().trim().min(1),
+  paper_id: z.string().trim().min(1).optional(),
+  title_en: z.string().trim().min(1).max(120),
+  title_zh: z.string().trim().min(1).max(120),
+  description_en: z.string().trim().max(1000).optional(),
+  description_zh: z.string().trim().max(1000).optional(),
+  steps: z.array(experimentStepSchema).min(1),
+  rubric: z.array(experimentRubricSchema).min(1),
+  duration_min: z.number().int().positive().optional(),
+  status: z.enum(['draft', 'published']).default('published'),
+});
+
+export const experimentUpdateSchema = experimentCreateSchema.partial();
+
+/** 学生端查询 */
+export const experimentQuerySchema = z.object({
+  subject_id: z.string().trim().optional(),
+  subject_code: z.string().trim().optional(),
+  status: z.enum(['draft', 'published']).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+});
+
+/** Admin 打分：给某学生的某实验打分 */
+export const experimentScoreSubmitSchema = z.object({
+  experiment_id: z.string().min(1),
+  student_id: z.string().min(1),
+  grade_json: z
+    .array(
+      z.object({
+        rubric_index: z.number().int().min(0),
+        skill: z.string().trim().min(1),
+        max_marks: z.number().int().positive(),
+        awarded: z.number().int().min(0),
+        descriptor_key: z.number().int().min(0).optional(),
+        note: z.string().trim().max(300).optional(),
+      }),
+    )
+    .min(1),
+  notes: z.string().trim().max(1000).optional(),
+});
+
+/** 查询某实验的所有打分（admin）/ 某学生的所有实验得分 */
+export const experimentScoreQuerySchema = z.object({
+  experiment_id: z.string().min(1).optional(),
+  student_id: z.string().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+});
+
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type QuestionCreateInput = z.infer<typeof questionCreateSchema>;

@@ -27,6 +27,13 @@ export interface Env {
   LLM_CF_ENABLED?: string;
   LLM_CF_MODEL?: string;
   LLM_CF_PRIORITY?: string;
+
+  /** Cloudflare Vectorize 语义检索索引（阶段 5 · P5-VE；未配置时 vector 模式自动降级 FTS） */
+  VECTORIZE?: {
+    query(vectors: number[], options?: { topK?: number; filter?: Record<string, unknown> }): Promise<{ matches: Array<{ id: string; score: number; metadata?: Record<string, unknown> }> }>;
+    upsert(points: Array<{ id: string; vector: number[]; metadata?: Record<string, unknown> }>): Promise<{ count: number }>;
+    delete(ids: string[]): Promise<{ count: number }>;
+  };
 }
 
 export type AppEnv = { Bindings: Env; Variables: { ports: AppPorts } };

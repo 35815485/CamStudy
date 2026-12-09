@@ -45,6 +45,7 @@ aiRoutes.post('/ai/tutor', async (c) => {
   const lastUser = [...input.messages].reverse().find((message) => message.role === 'user');
   const rag = await retrieve(ports.repositories.rag, lastUser?.content ?? '', {
     mode: ports.config.ragMode as RagMode,
+    vectorize: ports.vectorize ?? null,
   });
   context.ragChunks = rag.chunks.map((chunk) => chunk.content);
 

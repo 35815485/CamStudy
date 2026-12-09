@@ -84,4 +84,8 @@ export interface RagRepository {
   counts(): Promise<RagCounts>;
   /** 从原文重建全文索引（触发器漏建、批量导入后校准） */
   rebuild(): Promise<void>;
+  /** 按 chunk_id 列表反查 content（Vectorize 命中向量 → 回 D1 取原文） */
+  findChunksByIds(ids: number[]): Promise<RagChunk[]>;
+  /** 批量取所有 chunks（无过滤）——Vectorize embedding 重建时用 */
+  findAllChunks(limit?: number): Promise<RagChunk[]>;
 }

@@ -507,10 +507,10 @@ M13 建档全流程、M14 真题手动抓取、组卷校验、计时模考、AI 
 | ID | 任务 | 验收标准 | 状态 |
 |---|---|---|---|
 | P4-A | R2 音频缓存（TTS 批量生成） | 复用 LLM provider 框架扩展 TTS 类型；按词频优先、幂等跳过、分批执行；无 provider 返回 503 且不污染状态 | ✅ 已完成（commit `5e73985`）；验收 `P4-01`~`P4-08` 自动化通过，`P4-09`~`P4-11` 待接真实 provider |
-| P4-B | command word 专项 | 建 command word 词表与答题要求；按 `misread_command_word` 错因做专项练习与统计 | ⬜ 未开始 |
+| P4-B | command word 专项 | 建 command word 词表与答题要求；按 `misread_command_word` 错因做专项练习与统计 | ✅ 已完成：0008 迁移（10 词条 + 题干回填）+ `detectCommandWord` 服务（6 个识别用例 + 2 个统计用例）+ `commandWordRoutes` 5 个端点（词表 / 单词详情 + 下挂题目 / 学生统计 / admin 改写 / 校正单题）+ 前端 CommandWordsPage.vue；验收 `P4-CW-01~13` 全绿 |
 | P4-C | OCR 图片导入 | 浏览器端 tesseract.js + CDN 语言包；识别结果进 `import_drafts`，人工校正后入库；Worker 不承担识别算力 | ✅ 已完成：`lib/ocr.ts` CDN 动态加载（仅 `eng`）+ 管理后台导入页入口；验收 `P4-OCR-01~04`（人工，实测置信度 95%） |
-| P4-D | 等级预估（结构与录入） | 支持按科目 + 考季 + 组件配置分数线；初始档位留空、不臆造；无匹配分数线时前端只展示得分率 | ⬜ 未开始 |
-| P4-E | H5P 互动课堂 | H5P 渲染 + AI `[[LAB:key]]` 标记 + xAPI 结果回传；首批组件待定（SPEC 第 9 节待确认第 6 条） | ⬜ 未开始 |
+| P4-D | 等级预估（结构与录入） | 支持按科目 + 考季 + 组件配置分数线；初始档位留空、不臆造；无匹配分数线时前端只展示得分率 | ✅ 已完成：`grade_boundaries` 表（0009）+ `estimateGrade` 服务（8 个单测全覆盖，原始分优先 / 得分率回退 / NO_BOUNDARIES 不臆造）+ `GET/PUT/DELETE /grade-boundaries` 端点（幂等替换先删后插）+ 前端录入页 `/grade-boundaries`（admin 可编辑，学生只读）。验收 `P4-GR-01~11` 后端全绿 |
+| P4-E | H5P 互动课堂 | H5P 渲染 + AI `[[LAB:key]]` 标记 + xAPI 结果回传；首批组件待定（SPEC 第 9 节待确认第 6 条） | ✅ 已完成：0010 迁移（`h5p_content` + `h5p_results`，content.json 存 R2、D1 只存元数据 + h5p_r2_key）+ Worker `/raw` 代理不暴露桶直链 + 3 核心组件 E2E（ImageHotspot / DragText / Chart）+ bulk-status 审核 + `resolve-labels` 双匹配 + 前端 H5pPage.vue + H5pRenderer.vue（CDN 动态加载）。验收 `P4-H5P-01~24` |
 | P4-F | 平板适配 | 触控目标、横竖屏、宽表格滚动随页面迭代优化 | 🔄 伴随项，不单独排期 |
 
 ### 阶段 5（可选）

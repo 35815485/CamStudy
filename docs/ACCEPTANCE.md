@@ -229,3 +229,124 @@
 | # | 用例 | 操作 | 预期 |
 |---|---|---|---|
 | P4-GR-12 | 换算逻辑（单测） | `npm test -- --run` | `tests/gradeEstimate.spec.ts` 8 个用例全过：原始分优先 / 低于所有阈值取最低档 / 无原始分回退得分率 / 原始分与得分率同时存在时优先原始分 / 无分数线返回 `NO_BOUNDARIES` / 缺可用阈值返回 `NO_USABLE_BAND` / 缺 `max_marks` 回退得分率 / 满分非法时 `toPercent=null` |
+---
+
+## P4-H5P. 阶段 4 · H5P 互动课堂
+
+> 架构原则（2026-12-08 确认）：**content.json 存 R2，D1 只存元数据 + h5p_r2_key**（对齐 SPEC §1.2「D1 只存结构化小字段」）。
+> Worker 代理 `/h5p/content/:id/raw` 返回 content.json，**不暴露桶直链**。
+> 前端动态加载 H5P Standalone（CDN），Worker 不承担 H5P 打包/解压算力。
+> Library 白名单 9 种（见下），**首批验收只覆盖 3 个核心**（image-hotspot / drag-text / chart），其余 6 个走通即可不做组件级适配。
+
+| # | 用例 | 操作 | 预期 |
+|---|---|---|---|
+| P4-H5P-01 | 未登录查列表 → 401 | `GET /h5p/content`（无 cookie） | `401` |
+| P4-H5P-02 | 学生查列表（只看 approved） | `GET /h5p/content`（student） | `200`，只含 `status=approved` |
+| P4-H5P-03 | 管理员查列表（看全部状态） | `GET /h5p/content?status=pending`（admin） | `200`，含 pending 项 |
+| P4-H5P-04 | 列表返回 `content_url` 而非 JSON | 任意身份 `GET /h5p/content` | items 每个含 `content_url`（指向 `/h5p/content/:id/raw`），**不含** `content_json` 字段 |
+| P4-H5P-05 | 详情返回 `content_url` | `GET /h5p/content/:id` | item 含 `content_url`，**不含** `content_json` |
+| P4-H5P-06 | `/raw` 代理返回 content.json | 先 `POST /admin/h5p/content` 创建 → 再 `GET /h5p/content/:id/raw` | `200`，`content-type: application/json`，body 是合法 H5P content.json；Bucket 不对外暴露 |
+| P4-H5P-07 | `/raw` 对未审核内容不可用 | 学生对 pending 内容调 `GET /h5p/content/:id/raw` | `404 NOT_FOUND` |
+| P4-H5P-08 | `/raw` 对象不存在 → 404 | 把 R2 对象手动删了再调 | `404 NOT_FOUND`（不会 500） |
+| P4-H5P-09 | 学生创建 → 403 | `POST /admin/h5p/content`（student） | `403` |
+| P4-H5P-10 | admin 创建 → R2 + D1 双写 | `POST /admin/h5p/content`（admin），body 含 `content_json` | `201`，R2 对象路径 `h5p/{subject_code}/h5p_*.json`；D1 行含 `h5p_r2_key` 与 `content_size`；`status='pending'` |
+| P4-H5P-11 | 非法 library → 400 | `POST /admin/h5p/content`，`library='H5P.Bogus'` | `400 VALIDATION_FAIL` |
+| P4-H5P-12 | 创建默认 status=pending | 新建内容后 `GET /admin/h5p/content?status=pending` | 可见该条目 |
+| P4-H5P-13 | admin 审核 → 学生可见 | `PATCH /admin/h5p/content/bulk-status` 把 pending → approved | 刷新后学生端列表出现 |
+| P4-H5P-14 | 更新 content_json → 替换 R2 | `PATCH /admin/h5p/content/:id` body 含新 `content_json` | `200`，**沿用原 h5p_r2_key**（key 不变，D1 只更新 content_size + updated_at） |
+| P4-H5P-15 | delete → D1 级联 + R2 清理 | `DELETE /admin/h5p/content/:id`（admin） | `200`，返回 `deleted_r2_keys: [key]`；`h5p_results` 被级联删除；R2 对象实际消失 |
+| P4-H5P-16 | xAPI 回传 → 201 | 学生 `POST /h5p/results`，带 `xapi_json` | `201`，结果落 `h5p_results`（单条事件级，体积小，直接存 D1 TEXT） |
+| P4-H5P-17 | xAPI 对未审核内容 → 400 | 学生对 pending 内容回传 | `400 VALIDATION_FAIL` |
+| P4-H5P-18 | 结果权限隔离 | 学生 `GET /h5p/results?student_id=<他人>` | `200`，只返回自己的（后端强制覆盖 student_id） |
+| P4-H5P-19 | 统计接口（D1 原生聚合） | `GET /h5p/content/:id/stats` | `200`，含 `{totalAttempts, completedCount, avgScore, bestScore}`；D1 跑 AVG/COUNT，Worker 只做 I/O |
+| P4-H5P-20 | [[LAB:key]] 解析 | `POST /h5p/resolve-labels`，text 含 `[[LAB:drag-text]]` | `200`，返回 `replacements` + 带占位 `<span class="h5p-placeholder">` 的 HTML |
+| P4-H5P-21 | 前端页面渲染 | 浏览器打开 `/h5p` 登录 | 显示筛选栏 + 卡片列表 + 互动详情；content 卡片含 `content_url`；H5pRenderer 自动 fetch 该 URL 拉 content.json |
+| P4-H5P-22 | 前端 R2 代理正常流 | 进入 H5P 详情 → 网络面板 | 看到 `GET /api/v1/h5p/content/:id/raw`，200 JSON；**无桶直链请求** |
+| P4-H5P-23 | CDN 降级（前端） | 断网访问 H5P 详情 | 显示「H5P 脚本加载失败」，页面不崩溃，有「重试」按钮 |
+| P4-H5P-24 | 首批 3 核心组件完整可用 | 分别创建 ImageHotspot / DragText / Chart 三个内容 → 审核 → 学生打开 | 三个都能正常渲染、交互、触发 xAPI 回传 |
+
+**Library 白名单**（9 个；验收只覆盖前 3 个核心）：
+- ✅ `H5P.ImageHotspotQuestion`（图片热点）
+- ✅ `H5P.DragText`（拖放文本）
+- ✅ `H5P.Chart`（图表）
+- 📋 `H5P.MultiChoice` / `H5P.SingleChoiceSet` / `H5P.BranchingScenario` / `H5P.CoursePresentation` / `H5P.MemoryGame` / `H5P.Flashcards`（走通即可，不做组件级适配）
+
+---
+
+## P5-VE. 阶段 5 · Vectorize 语义检索
+
+> **部署策略（2026-12-08 确认）**：预埋全部适配代码，wrangler.toml 的 `[ai]` / `[[vectorize]]` 默认注释；
+> `RAG_MODE` 默认 `fts`，切 `vector` 需远程手动打开 binding + 切环境变量。
+> vector 模式任何异常自动降级 FTS + note 说明原因，**不阻塞 AI 辅导**。
+> 索引范围：全科目 rag_chunks LO 文本块；不扩展 syllabus。
+> 模型：`@cf/ai/text-embedding-v3`（Workers AI binding），输出 1024 维。
+> 本地 wrangler dev 没有 Vectorize binding，验收走**降级路径**即可。
+
+| # | 用例 | 操作 | 预期 |
+|---|---|---|---|
+| P5-VE-01 | /admin/rag/status 未登录 → 401 | 无 cookie | `401` |
+| P5-VE-02 | /admin/rag/status 正常返回 | admin `GET /admin/rag/status` | `200`，含 `{counts:{chunks,fts}, vectorize_enabled:bool, rag_mode:"fts"}`；本地 `vectorize_enabled=false` |
+| P5-VE-03 | /admin/rag/reindex 重建 FTS | admin `POST /admin/rag/reindex` | `200 {rebuilt:true}`；纯 D1 SQL，零代价 |
+| P5-VE-04 | /admin/rag/vectorize-index 未启用 binding → 400 | admin `POST /admin/rag/vectorize-index` | `400`，`code: VECTORIZE_NOT_CONFIGURED`（本地 wrangler dev 就是这种情况） |
+| P5-VE-05 | 业务层 FTS 路径（RAG_MODE=fts） | AI 辅导正常提问 | 响应头 `x-rag-mode: fts`，chunks 非空（假设 rag_chunks 有数据） |
+| P5-VE-06 | 业务层 vector 未启用自动降级 | 把 wrangler.toml RAG_MODE 临时改 vector + 无 binding | 响应头 `x-rag-mode: fts`（不是 vector），返回 note 说明"Vectorize 未启用" |
+| P5-VE-07 | RAG_MODE=off 静默跳过 | RAG_MODE=off 提问 | `x-rag-mode: off`，`context.ragChunks` 空数组，AI 不做 RAG 增强 |
+| P5-VE-08 | services/rag.ts 空 query → 空 chunks | `retrieve(repo, "", {mode:'fts'})` | `{chunks:[], mode:'fts'}`，不触发任何 FTS/Vectorize 调用 |
+
+**远程启用步骤（部署 Cloudflare 后手动执行）**：
+1. `wrangler vectorize create camstudy-rag --dimensions 1024 --metric cosine`
+2. 打开 wrangler.toml 的 `[ai]` + `[[vectorize]]` 注释
+3. 远程环境变量 `RAG_MODE=vector`
+4. admin 端点 `POST /admin/rag/vectorize-index` 跑全量 embedding（幂等，重复跑即覆盖）
+5. AI 辅导自动走 vector 语义检索，异常自动降级 FTS
+
+---
+
+## P5-EX. 阶段 5 · 实验技能专项
+
+> **范围（2026-12-08 确认）**：操作步骤 + Rubric 分量表录入 + admin 打分 + 学生只读。
+> 数据来源：admin 人工录入（不做 syllabus 自动解析）。
+> 评分模式：分量表 admin 打分（与现有 grading 体系一致）。
+> DDL：`experiments`（实验录入）+ `experiment_scores`（学生打分记录）。
+> 种子：物理 0625「单摆测 g」demo（4 步骤 · 5 分量表 · 20 分 · published）。
+
+| # | 用例 | 操作 | 预期 |
+|---|---|---|---|
+| P5-EX-01 | 学生 list 只看 published | 学生 `GET /experiments` | 所有 items 的 status 都是 published |
+| P5-EX-02 | admin list 能看全部状态（含 draft） | admin `GET /experiments` | total ≥ 2，含刚才创建的 draft |
+| P5-EX-03 | 学生 GET draft → 404 | 学生 `GET /experiments/:draft_id` | `404 NOT_FOUND`（draft 对学生不可见） |
+| P5-EX-04 | admin 创建实验（total_marks 自动求和） | admin `POST /admin/experiments` rubric=[4,3,4] → total=11 | `201 {total_marks:11}` |
+| P5-EX-05 | admin 打分 → 返回 score 记录 | admin `POST /admin/experiments/scores` awarded=[3,2,3] | `201 {total_marks:8, max_marks:11}` |
+| P5-EX-06 | 学生 scores 强制 student_id | 学生 `GET /experiments/scores` | 后端强制 student_id=当前用户，查不到别人的分 |
+| P5-EX-07 | admin patch rubric → 重算 total_marks | admin `PATCH rubric=[5,3] → total=8` | `200 {total_marks:8}` |
+| P5-EX-08 | admin 删除 → 级联 scores | admin `DELETE /admin/experiments/:id` | `200 {removed:true}`；再 GET → 404 |
+| P5-EX-09 | 未登录 scores → 401 | 无 cookie `GET /experiments/scores` | `401 UNAUTHORIZED` |
+
+**路由顺序注意**（踩过坑）：
+- `GET /experiments/scores` 必须在 `GET /experiments/:id` **之前**注册，否则 scores 会被当成 id='scores' 处理 → 返回 NOT_FOUND。
+- `POST /admin/experiments/scores` 同理，在 `POST /admin/experiments/:id` 之前注册。
+
+---
+
+## P5-MM. 阶段 5 · 导师多学生面板
+
+> **范围（2026-12-08 确认）**：导师(tutor) 查看名下（user_links 表）学生概览、attempts、errors；admin 管理绑定关系。
+> **零 DDL 迁移**：`users.role='tutor'` + `user_links`(student_id,tutor_id) 表均已在 0001_init.sql 存在。
+> **聚合 SQL**：`listStudents` 单次查询 JOIN users + user_links + attempts + error_records，返回 total_attempts / avg_score_percent / active_errors 等派生指标。
+> **权限模型**：tutor 只能查自己名下学生（后端强制校验）；admin 可查全部 + 管理绑定。
+
+| # | 用例 | 操作 | 预期 |
+|---|---|---|---|
+| P5-MM-01 | 未登录 tutor → 401 | 无 cookie `GET /tutor/students` | `401 UNAUTHORIZED` |
+| P5-MM-02 | student 无权访问 → 403 | student cookie `GET /tutor/students` | `403 FORBIDDEN` |
+| P5-MM-03 | tutor 看自己名下学生列表 | tutor cookie `GET /tutor/students` | items = 绑定学生数；每条含 overview 派生指标 |
+| P5-MM-04 | tutor 看学生详情（含 overview + attempts + errors） | `GET /tutor/students/:id` | `{ overview, recentAttempts:[], topErrors:[] }` 三字段齐全 |
+| P5-MM-05 | tutor 看不在名下学生 → 403 | 非绑定 student id → `GET /tutor/students/:other_id` | `403 FORBIDDEN`（后端强制 tutor 校验） |
+| P5-MM-06 | admin 查绑定关系 | `GET /admin/user-links?tutor_id=xxx` | 返回该 tutor 的 students 列表 |
+| P5-MM-07 | admin 绑定 tutor ↔ student | `POST /admin/user-links` | `200 {bound:true}` |
+| P5-MM-08 | admin 解除绑定 | `DELETE /admin/user-links?tutor_id=xxx&student_id=yyy` | `200 {unbound:true}`；tutor 再查 students 数量减 1 |
+| P5-MM-09 | tutor attempts 端点 | `GET /tutor/students/:id/attempts` | `{ attempts:[] }`（最多 10 条最近） |
+| P5-MM-10 | tutor errors 端点 | `GET /tutor/students/:id/errors` | `{ errors:[] }`（reps 排序前 10；含 fsrs_stability 相关字段） |
+
+**踩过的坑**：
+- `error_records` 表的列名是 `fsrs_reps` 不是 `reps`——SQL 直接 `SELECT reps` 会 500 Internal Server Error。迁移时仔细核对 0001_init.sql 原始 schema。

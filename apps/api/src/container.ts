@@ -21,10 +21,15 @@ import {
 import { D1LlmRepository, D1RagRepository, D1TtsRepository } from './adapters/d1/ai';
 import { D1CommandWordRepository } from './adapters/d1/commandWords';
 import { D1GradeBoundaryRepository } from './adapters/d1/gradeBoundaries';
+import { D1H5pContentRepository, D1H5pResultRepository } from './adapters/d1/h5p';
+import { D1ExperimentRepository, D1ExperimentScoreRepository } from './adapters/d1/experiments';
+import { D1TutorPanelRepository, D1UserLinkRepository } from './adapters/d1/tutorPanel';
 import { R2BlobStorage } from './adapters/r2';
 import { LlmClientAdapter } from './adapters/llmClient';
 import { TtsClientAdapter } from './adapters/ttsClient';
 import { createWorkerTaskScheduler } from './adapters/taskScheduler';
+import { CloudflareVectorizeAdapter } from './adapters/cloudflare/vectorize';
+import { VectorizeUnavailableError } from './ports/vectorize';
 
 /**
  * 依赖装配点：Worker 入口只调用这里。
@@ -34,6 +39,17 @@ export function createPorts(bindings: Env, ctx?: ExecutionContext): AppPorts {
   const config = loadConfig(bindings);
   const llmRepository = new D1LlmRepository(bindings.DB);
   const ttsRepository = new D1TtsRepository(bindings.DB);
+
+  // Vectorize 可选装配（Cloudflare binding 未配置时给 null，services/rag.ts 自动降级 FTS）
+  let vectorize: import('./ports/vectorize').VectorizePort | null = null;
+  try {
+    vectorize = new CloudflareVectorizeAdapter(bindings.AI, bindings.VECTORIZE);
+  } catch (err) {
+    if (!(err instanceof VectorizeUnavailableError)) {
+      console.warn('[vectorize] 装配失败，降级 null：', err instanceof Error ? err.message : err);
+    }
+    vectorize = null;
+  }
 
   return {
     config,
@@ -55,10 +71,17 @@ export function createPorts(bindings: Env, ctx?: ExecutionContext): AppPorts {
       rag: new D1RagRepository(bindings.DB),
       commandWords: new D1CommandWordRepository(bindings.DB),
       gradeBoundaries: new D1GradeBoundaryRepository(bindings.DB),
+      h5pContent: new D1H5pContentRepository(bindings.DB),
+      h5pResults: new D1H5pResultRepository(bindings.DB),
+      experiments: new D1ExperimentRepository(bindings.DB),
+      experimentScores: new D1ExperimentScoreRepository(bindings.DB),
+      tutorPanel: new D1TutorPanelRepository(bindings.DB),
+      userLinks: new D1UserLinkRepository(bindings.DB),
     },
     blob: new R2BlobStorage(bindings.BUCKET),
     llm: new LlmClientAdapter(llmRepository, config, bindings.AI),
     tts: new TtsClientAdapter(llmRepository, ttsRepository, config),
     tasks: createWorkerTaskScheduler(ctx),
+    vectorize,
   };
 }

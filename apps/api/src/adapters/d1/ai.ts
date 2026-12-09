@@ -148,6 +148,19 @@ export class D1RagRepository implements RagRepository {
   async rebuild(): Promise<void> {
     await runSql(this.db, "INSERT INTO rag_chunks_fts(rag_chunks_fts) VALUES('rebuild')");
   }
+
+  async findChunksByIds(ids: number[]): Promise<RagChunk[]> {
+    if (ids.length === 0) return [];
+    const placeholders = ids.map(() => '?').join(',');
+    return allRows<RagChunk>(this.db, `SELECT chunk_id, content FROM rag_chunks WHERE chunk_id IN (${placeholders}) ORDER BY chunk_id`, ids);
+  }
+
+  async findAllChunks(limit?: number): Promise<RagChunk[]> {
+    if (limit && limit > 0) {
+      return allRows<RagChunk>(this.db, 'SELECT chunk_id, content FROM rag_chunks ORDER BY chunk_id LIMIT ?', [limit]);
+    }
+    return allRows<RagChunk>(this.db, 'SELECT chunk_id, content FROM rag_chunks ORDER BY chunk_id', []);
+  }
 }
 
 export class D1TtsRepository implements TtsRepository {
