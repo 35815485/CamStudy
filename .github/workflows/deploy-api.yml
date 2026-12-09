@@ -2,7 +2,12 @@ name: Deploy API Worker
 on:
   push:
     branches: [main]
-    paths: ['apps/api/**']
+    paths:
+      - 'apps/api/**'
+      - '.github/workflows/deploy-api.yml'
+      - 'migrations/**'
+      - 'apps/web/package.json'
+      - 'packages/shared/**'
 
 jobs:
   deploy:
