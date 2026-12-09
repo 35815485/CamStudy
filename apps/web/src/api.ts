@@ -17,10 +17,7 @@ export interface ApiRequestInit extends Omit<RequestInit, 'body'> {
   body?: BodyInit;
 }
 
-/** 生产 Worker URL（构建时注入）；本地 dev 用相对路径走 vite proxy */
-const API_BASE =
-  (import.meta.env.VITE_API_BASE as string | undefined) ?? '';
-
+/** 统一相对路径 /api —— 本地走 vite proxy，生产走 Pages Routes 代理 Worker */
 /** 业务接口统一 /api/v1；失败响应固定 {ok:false,error:{code,message}} */
 export async function api<T>(path: string, init: ApiRequestInit = {}): Promise<T> {
   const { json, headers, ...rest } = init;
@@ -30,7 +27,7 @@ export async function api<T>(path: string, init: ApiRequestInit = {}): Promise<T
     finalHeaders.set('content-type', 'application/json');
     body = JSON.stringify(json);
   }
-  const url = `${API_BASE}${path.startsWith('/api') ? path : `/api/v1${path}`}`;
+  const url = path.startsWith('/api') ? path : `/api/v1${path}`;
   const response = await fetch(url, {
     credentials: 'include',
     ...rest,
