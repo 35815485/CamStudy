@@ -5,7 +5,7 @@ import type {
   UserAuthRow,
   UserProfileRow,
 } from '../../ports';
-import { DuplicateEmailError } from '../../ports';
+import { DuplicateUsernameError, DuplicateEmailError } from '../../ports';
 import { firstRow, isUniqueConstraintError, runSql } from './common';
 
 export class D1AuthRepository implements AuthRepository {
@@ -14,16 +14,25 @@ export class D1AuthRepository implements AuthRepository {
   findProfileById(id: string): Promise<UserProfileRow | null> {
     return firstRow<UserProfileRow>(
       this.db,
-      'SELECT id, role, email, name_en, name_zh, status, prefs_json FROM users WHERE id = ?',
+      'SELECT id, role, username, email, name_en, name_zh, status, prefs_json FROM users WHERE id = ?',
       [id],
     );
   }
 
-  findAuthByEmail(email: string): Promise<UserAuthRow | null> {
+  /** 按 username 或 email 查找（传入什么查什么） */
+  findAuthByLogin(login: string): Promise<UserAuthRow | null> {
+    // 含 @ → 按 email 查；否则按 username 查
+    if (login.includes('@')) {
+      return firstRow<UserAuthRow>(
+        this.db,
+        'SELECT id, role, username, email, status, pwd_hash, pwd_salt FROM users WHERE email = ?',
+        [login.toLowerCase()],
+      );
+    }
     return firstRow<UserAuthRow>(
       this.db,
-      'SELECT id, role, email, status, pwd_hash, pwd_salt FROM users WHERE email = ?',
-      [email],
+      'SELECT id, role, username, email, status, pwd_hash, pwd_salt FROM users WHERE username = ?',
+      [login],
     );
   }
 
@@ -31,12 +40,15 @@ export class D1AuthRepository implements AuthRepository {
     try {
       await runSql(
         this.db,
-        `INSERT INTO users (id, role, email, name_en, name_zh, pwd_hash, pwd_salt)
-         VALUES (?, 'student', ?, ?, ?, ?, ?)`,
-        [input.id, input.email, input.nameEn, input.nameZh, input.pwdHash, input.pwdSalt],
+        `INSERT INTO users (id, role, username, email, name_en, name_zh, pwd_hash, pwd_salt)
+         VALUES (?, 'student', ?, ?, ?, ?, ?, ?)`,
+        [input.id, input.username, input.email, input.nameEn, input.nameZh, input.pwdHash, input.pwdSalt],
       );
     } catch (error) {
-      if (isUniqueConstraintError(error)) throw new DuplicateEmailError();
+      if (isUniqueConstraintError(error)) {
+        // 无法精准区分 username vs email 的唯一约束违规，先抛 username（注册时 email 可选）
+        throw new DuplicateUsernameError();
+      }
       throw error;
     }
   }
@@ -52,7 +64,7 @@ export class D1AuthRepository implements AuthRepository {
   findSessionWithUser(tokenHash: string): Promise<SessionUserRow | null> {
     return firstRow<SessionUserRow>(
       this.db,
-      `SELECT u.id, u.role, u.email, u.name_en, u.name_zh, u.status, u.prefs_json, s.expires_at
+      `SELECT u.id, u.role, u.username, u.email, u.name_en, u.name_zh, u.status, u.prefs_json, s.expires_at
        FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`,
       [tokenHash],
     );

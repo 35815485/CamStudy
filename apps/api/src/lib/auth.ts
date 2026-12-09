@@ -9,7 +9,8 @@ import { hmacHex, randomHex, sha256Hex } from './crypto';
 export interface SessionUser {
   id: string;
   role: Role;
-  email: string;
+  username: string;
+  email: string | null;
   name_en: string | null;
   name_zh: string | null;
   prefs: Record<string, unknown>;
@@ -27,6 +28,7 @@ function toSessionUser(row: UserProfileRow): SessionUser {
   return {
     id: row.id,
     role: row.role as Role,
+    username: row.username,
     email: row.email,
     name_en: row.name_en,
     name_zh: row.name_zh,

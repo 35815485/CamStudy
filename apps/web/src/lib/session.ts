@@ -4,7 +4,8 @@ import { api } from '../api';
 export interface SessionUser {
   id: string;
   role: 'admin' | 'tutor' | 'student';
-  email: string;
+  username: string;
+  email: string | null;
   name_en: string | null;
   name_zh: string | null;
 }
@@ -24,16 +25,16 @@ export async function refreshSession(): Promise<SessionUser | null> {
   return currentUser.value;
 }
 
-export async function login(email: string, password: string): Promise<SessionUser> {
-  const data = await api<{ user: SessionUser }>('/auth/login', { method: 'POST', json: { email, password } });
+export async function login(username: string, password: string): Promise<SessionUser> {
+  const data = await api<{ user: SessionUser }>('/auth/login', { method: 'POST', json: { username, password } });
   currentUser.value = data.user;
   return data.user;
 }
 
-export async function register(email: string, password: string, nameEn?: string): Promise<SessionUser> {
+export async function register(username: string, password: string, nameZh?: string, email?: string): Promise<SessionUser> {
   const data = await api<{ user: SessionUser }>('/auth/register', {
     method: 'POST',
-    json: { email, password, name_en: nameEn, name_zh: nameEn },
+    json: { username, password, name_zh: nameZh, email: email || undefined },
   });
   currentUser.value = data.user;
   return data.user;

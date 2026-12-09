@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { loginSchema, registerSchema } from '@camstudy/shared';
 import type { AppEnv } from '../env';
-import { DuplicateEmailError } from '../ports';
+import { DuplicateUsernameError } from '../ports';
 import { ApiError, ok, parseJson } from '../lib/http';
 import { pbkdf2Hash, randomHex } from '../lib/crypto';
 import {
@@ -21,17 +21,19 @@ authRoutes.post('/register', async (c) => {
   const salt = randomHex(16);
   const hash = await pbkdf2Hash(input.password, salt, ports.config.pbkdf2Iterations);
   const id = `usr_${randomHex(8)}`;
+  const email = input.email?.trim().toLowerCase() || null;
   try {
     await ports.repositories.auth.createStudent({
       id,
-      email: input.email,
+      username: input.username,
+      email,
       nameEn: input.name_en ?? null,
       nameZh: input.name_zh ?? null,
       pwdHash: hash,
       pwdSalt: salt,
     });
   } catch (error) {
-    if (error instanceof DuplicateEmailError) throw new ApiError('CONFLICT', '该邮箱已注册');
+    if (error instanceof DuplicateUsernameError) throw new ApiError('CONFLICT', '该用户名已注册');
     throw error;
   }
   const user = await getUserById(ports.repositories.auth, id);
@@ -42,10 +44,11 @@ authRoutes.post('/register', async (c) => {
 authRoutes.post('/login', async (c) => {
   const ports = c.get('ports');
   const input = await parseJson(c.req.raw, loginSchema);
-  const row = await ports.repositories.auth.findAuthByEmail(input.email);
-  if (!row) throw new ApiError('UNAUTHORIZED', '邮箱或密码错误');
+  // 兼容：用户可能输 email 也可能输 username，统一按 login 字段查
+  const row = await ports.repositories.auth.findAuthByLogin(input.username);
+  if (!row) throw new ApiError('UNAUTHORIZED', '用户名或密码错误');
   const hash = await pbkdf2Hash(input.password, row.pwd_salt, ports.config.pbkdf2Iterations);
-  if (hash !== row.pwd_hash) throw new ApiError('UNAUTHORIZED', '邮箱或密码错误');
+  if (hash !== row.pwd_hash) throw new ApiError('UNAUTHORIZED', '用户名或密码错误');
   if (row.status !== 'active') throw new ApiError('FORBIDDEN', '账号已被停用');
 
   const session = await createSession(ports, row.id);

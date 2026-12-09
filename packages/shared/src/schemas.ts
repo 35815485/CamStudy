@@ -23,14 +23,16 @@ export const errorTagSchema = z.enum([
 ]);
 
 export const registerSchema = z.object({
-  email: z.string().trim().toLowerCase().email('邮箱格式不正确'),
+  username: z.string().trim().min(2, '用户名至少 2 位').max(40).regex(/^[\w\u4e00-\u9fa5]+$/, '用户名仅支持字母/数字/下划线/中文'),
   password: z.string().min(8, '密码至少 8 位').max(128),
+  email: z.string().trim().toLowerCase().email('邮箱格式不正确').optional().or(z.literal('')),
   name_en: z.string().trim().max(80).optional(),
   name_zh: z.string().trim().max(80).optional(),
 });
 
 export const loginSchema = z.object({
-  email: z.string().trim().toLowerCase().email('邮箱格式不正确'),
+  /** username 优先；也兼容 email 输入（自动检测 @ 符） */
+  username: z.string().trim().min(1, '请输入用户名'),
   password: z.string().min(1, '请输入密码'),
 });
 

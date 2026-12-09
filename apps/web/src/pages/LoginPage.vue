@@ -7,8 +7,9 @@ const route = useRoute();
 const router = useRouter();
 
 const mode = ref<'login' | 'register'>('login');
-const email = ref('');
+const username = ref('');
 const password = ref('');
+const email = ref('');
 const nameZh = ref('');
 const authError = ref('');
 const busy = ref(false);
@@ -18,11 +19,15 @@ async function handleSubmit(): Promise<void> {
   authError.value = '';
   try {
     if (mode.value === 'login') {
-      await login(email.value.trim(), password.value);
+      await login(username.value.trim(), password.value);
     } else {
-      await register(email.value.trim(), password.value, nameZh.value.trim() || undefined);
+      await register(
+        username.value.trim(),
+        password.value,
+        nameZh.value.trim() || undefined,
+        email.value.trim() || undefined,
+      );
     }
-    // 登录成功 → 跳回原目标，没目标就去首页
     const redirect = typeof route.query.redirect === 'string' ? route.query.redirect : '/';
     await router.push(redirect);
   } catch (e) {
@@ -41,21 +46,25 @@ async function handleSubmit(): Promise<void> {
         <RouterLink to="/" class="brand">CamStudy</RouterLink>
         <h1>{{ mode === 'login' ? '登录' : '注册新账号' }}</h1>
         <p v-if="mode === 'login'" class="muted">继续你的剑桥课程学习</p>
-        <p v-else class="muted">创建学生账号，开始免费学习</p>
+        <p v-else class="muted">创建账号，开始免费学习</p>
       </div>
 
       <form class="login-form" @submit.prevent="handleSubmit">
+        <label>
+          <span>用户名</span>
+          <input v-model="username" class="input" type="text" autocomplete="username" required placeholder="比如：小明 / zhangsan / m_student1" />
+        </label>
         <label v-if="mode === 'register'">
           <span>昵称（可选）</span>
-          <input v-model="nameZh" class="input" type="text" placeholder="比如：小明" autocomplete="nickname" />
+          <input v-model="nameZh" class="input" type="text" placeholder="显示在个人主页" />
         </label>
-        <label>
-          <span>邮箱</span>
-          <input v-model="email" class="input" type="email" autocomplete="username" required placeholder="you@example.com" />
+        <label v-if="mode === 'register'">
+          <span>邮箱（可选，用于找回密码）</span>
+          <input v-model="email" class="input" type="email" placeholder="you@example.com" />
         </label>
         <label>
           <span>密码</span>
-          <input v-model="password" class="input" type="password" autocomplete="current-password" required minlength="6" placeholder="至少 6 位" />
+          <input v-model="password" class="input" type="password" autocomplete="current-password" required :minlength="mode === 'register' ? 8 : 1" placeholder="{{ mode === 'register' ? '至少 8 位' : '请输入密码' }}" />
         </label>
 
         <p v-if="authError" class="badge bad">{{ authError }}</p>

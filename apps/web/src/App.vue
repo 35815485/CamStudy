@@ -64,7 +64,7 @@ onMounted(() => {
             </span>
 
             <span v-if="currentUser" class="session">
-              <span class="small muted">{{ currentUser.email }} · {{ currentUser.role }}</span>
+              <span class="small muted">{{ currentUser.username }} · {{ currentUser.role }}</span>
               <button class="btn ghost small-btn" type="button" @click="doLogout">退出</button>
             </span>
             <RouterLink v-else class="btn small-btn" to="/login">登录 / 注册</RouterLink>
