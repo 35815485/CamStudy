@@ -12,14 +12,14 @@ export interface RouteMeta {
 export const router = createRouter({
   history: createWebHistory(),
   routes: [
-    // ===== 公开（游客可访问）=====
+    // ===== 唯一公开入口：登录页 =====
     { path: '/login', name: 'login', component: () => import('./pages/LoginPage.vue') },
-    { path: '/', name: 'home', component: () => import('./pages/HomePage.vue') },
-    { path: '/subjects', name: 'subjects', component: () => import('./pages/SubjectsPage.vue'), meta: { title: '科目大纲' } },
-    { path: '/command-words', name: 'command-words', component: () => import('./pages/CommandWordsPage.vue'), meta: { title: '指令词' } },
-    { path: '/grade-boundaries', name: 'grade-boundaries', component: () => import('./pages/GradeBoundariesPage.vue'), meta: { title: '等级分数线' } },
 
-    // ===== 需登录（任意角色）=====
+    // ===== 以下全部需登录（强制登录墙）=====
+    { path: '/', name: 'home', component: () => import('./pages/HomePage.vue'), meta: { title: '首页', requiresAuth: true } },
+    { path: '/subjects', name: 'subjects', component: () => import('./pages/SubjectsPage.vue'), meta: { title: '科目大纲', requiresAuth: true } },
+    { path: '/command-words', name: 'command-words', component: () => import('./pages/CommandWordsPage.vue'), meta: { title: '指令词', requiresAuth: true } },
+    { path: '/grade-boundaries', name: 'grade-boundaries', component: () => import('./pages/GradeBoundariesPage.vue'), meta: { title: '等级分数线', requiresAuth: true } },
     { path: '/practice', name: 'practice', component: () => import('./pages/PracticePage.vue'), meta: { title: '练习', requiresAuth: true } },
     { path: '/reports/:id', name: 'report', component: () => import('./pages/ReportPage.vue'), meta: { title: '报告导出', requiresAuth: true } },
     { path: '/errors', name: 'errors', component: () => import('./pages/ErrorsPage.vue'), meta: { title: '错题本', requiresAuth: true } },
