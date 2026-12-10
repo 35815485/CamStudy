@@ -202,8 +202,45 @@ label.block {
 }
 
 /* ---------- 导航扩展 ---------- */
+.nav-sep {
+  width: 1px;
+  height: 1.2rem;
+  background: var(--border);
+  margin: 0 0.35rem;
+  flex-shrink: 0;
+}
+
+.nav-admin {
+  color: #8a5a00 !important;
+  font-weight: 600;
+}
+.nav-admin.router-link-active {
+  color: #5c3c00 !important;
+}
+
 .nav-spacer {
   flex: 1;
+}
+
+.user-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.28rem 0.7rem;
+  background: var(--brand-soft);
+  color: var(--brand);
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+.user-role {
+  font-size: 0.68rem;
+  background: var(--brand);
+  color: #fff;
+  padding: 0.05rem 0.4rem;
+  border-radius: 999px;
+  line-height: 1.4;
 }
 
 .lang-switch {
