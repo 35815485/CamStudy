@@ -78,10 +78,29 @@ vocabRoutes.get('/vocab/:id/audio', async (c) => {
 vocabRoutes.post('/vocab/:id/bookmark', async (c) => {
   const repo = c.get('ports').repositories.vocab;
   const user = await requireUser(c);
-  const row = await repo.findApprovedId(c.req.param('id'));
+  const vocabId = c.req.param('id');
+  const row = await repo.findApprovedId(vocabId);
   if (!row) throw new ApiError('NOT_FOUND', '词条不存在');
   await repo.createBookmark(`vr_${randomHex(8)}`, user.id, row.id);
+  // 自动建 vocab_reviews，让新词进复习队列（首次 FSRS 初始化，due_at 默认 NULL）
+  await repo.findOrCreateReview(user.id, row.id);
   return ok({ vocab_id: row.id, bookmarked: true });
+});
+
+/** 划词 lookup：批量查词匹配 vocabulary 表 + bookmark 状态 */
+vocabRoutes.post('/vocab/lookup', async (c) => {
+  const repo = c.get('ports').repositories.vocab;
+  const user = await requireUser(c);
+  const body = await c.req.json<{ words?: string | string[] }>();
+  const rawWords = Array.isArray(body.words)
+    ? body.words
+    : typeof body.words === 'string'
+      ? [body.words]
+      : [];
+  if (rawWords.length === 0) throw new ApiError('VALIDATION_FAIL', '必须提供 words 数组或字符串');
+  if (rawWords.length > 30) throw new ApiError('VALIDATION_FAIL', '单次最多查 30 个词');
+  const results = await repo.lookupWords(rawWords, user.id);
+  return ok({ matches: results });
 });
 
 vocabRoutes.patch('/admin/vocab/:id/status', async (c) => {

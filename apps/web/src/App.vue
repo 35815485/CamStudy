@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { NConfigProvider, NMessageProvider, NDialogProvider, zhCN, dateZhCN } from 'naive-ui';
 import { useRoute } from 'vue-router';
 import { LANG_LABELS, langMode, setLangMode } from './lib/i18n';
 import { currentUser, logout, refreshSession } from './lib/session';
+import WordHighlighter from './components/WordHighlighter.vue';
 
 async function doLogout(): Promise<void> {
   await logout();
@@ -136,6 +137,7 @@ onMounted(() => {
           <main class="app-main">
             <RouterView />
           </main>
+          <WordHighlighter />
         </div>
       </NDialogProvider>
     </NMessageProvider>

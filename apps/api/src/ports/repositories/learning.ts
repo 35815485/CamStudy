@@ -320,6 +320,20 @@ export interface VocabRepository {
   /** 统计：该学生有多少词汇正在复习中（vocab_reviews 总数） */
   countReviews(studentId: string): Promise<number>;
 
+  // ========== 划词 lookup ==========
+
+  /** 批量查词：返回每个词匹配到的 vocabulary + 是否已 bookmark */
+  lookupWords(words: string[], studentId?: string): Promise<Array<{
+    word: string;
+    vocab_id: string | null;
+    term_zh: string | null;
+    definition_zh: string | null;
+    subject_code: string | null;
+    audio_r2_key: string | null;
+    audio_status: string;
+    is_bookmarked: boolean;
+  }>>;
+
   // ========== TTS 音频批量生成（阶段 4）==========
 
   /**

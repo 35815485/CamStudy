@@ -549,6 +549,85 @@ export class D1VocabRepository implements VocabRepository {
     return Number(row?.count ?? 0);
   }
 
+  // ========== 划词 lookup ==========
+
+  async lookupWords(words: string[], studentId?: string): Promise<Array<{
+    word: string;
+    vocab_id: string | null;
+    term_zh: string | null;
+    definition_zh: string | null;
+    subject_code: string | null;
+    audio_r2_key: string | null;
+    audio_status: string;
+    is_bookmarked: boolean;
+  }>> {
+    const trimmed = words.map((w) => w.trim().toLowerCase()).filter(Boolean);
+    if (trimmed.length === 0) return [];
+
+    // 构建 (?, ?, ...) 占位符，IN 批量查询
+    const placeholders = trimmed.map(() => '?').join(',');
+    const sql = `
+      SELECT v.id, v.term_en, v.term_zh, v.definition_zh, v.subject_code,
+             v.audio_r2_key, v.audio_status
+      FROM vocabulary v
+      WHERE v.status = 'approved'
+        AND lower(v.term_en) IN (${placeholders})
+    `;
+    const rows = await allRows<{
+      id: string; term_en: string; term_zh: string | null;
+      definition_zh: string | null; subject_code: string | null;
+      audio_r2_key: string | null; audio_status: string;
+    }>(this.db, sql, trimmed);
+
+    // 如果没传 studentId，跳过 bookmark 查询
+    let bookmarkSet = new Set<string>();
+    if (studentId) {
+      const ids = rows.map((r) => r.id);
+      if (ids.length > 0) {
+        const bSql = `SELECT vocab_id FROM vocab_bookmarks WHERE student_id = ? AND vocab_id IN (${ids.map(() => '?').join(',')})`;
+        const bRows = await allRows<{ vocab_id: string }>(this.db, bSql, [studentId, ...ids]);
+        bookmarkSet = new Set(bRows.map((r) => r.vocab_id));
+      }
+    }
+
+    // 按输入顺序返回，未匹配的 word 也包含（vocab_id=null）
+    const result: Array<{
+      word: string; vocab_id: string | null; term_zh: string | null;
+      definition_zh: string | null; subject_code: string | null;
+      audio_r2_key: string | null; audio_status: string; is_bookmarked: boolean;
+    }> = [];
+    const matched = new Set<string>();
+    for (const row of rows) {
+      matched.add(row.term_en.toLowerCase());
+      result.push({
+        word: row.term_en.toLowerCase(),
+        vocab_id: row.id,
+        term_zh: row.term_zh,
+        definition_zh: row.definition_zh,
+        subject_code: row.subject_code,
+        audio_r2_key: row.audio_r2_key,
+        audio_status: row.audio_status,
+        is_bookmarked: bookmarkSet.has(row.id),
+      });
+    }
+    // 未匹配的词追加（vocab_id = null）
+    for (const w of trimmed) {
+      if (!matched.has(w)) {
+        result.push({
+          word: w,
+          vocab_id: null,
+          term_zh: null,
+          definition_zh: null,
+          subject_code: null,
+          audio_r2_key: null,
+          audio_status: 'none',
+          is_bookmarked: false,
+        });
+      }
+    }
+    return result;
+  }
+
   // ========== TTS 音频批量生成（阶段 4）==========
 
   async claimPendingAudioVocabs(limit: number, subjectCode?: string): Promise<Array<{ id: string; term_en: string }>> {

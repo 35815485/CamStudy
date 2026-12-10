@@ -467,7 +467,7 @@ onUnmounted(() => stopTimer());
         <span class="badge" :class="remainingSec <= 60 ? 'bad' : 'ok'">剩余 {{ remainingLabel }}</span>
         <span class="small muted">到点自动提交；服务端仍接受提交，但会标记超时（不丢答案）</span>
       </div>
-      <div v-for="(question, index) in chosen" :key="question.id" class="answer-item">
+      <div v-for="(question, index) in chosen" :key="question.id" class="answer-item highlight-zone">
         <p class="small muted">
           {{ index + 1 }}. {{ question.question_type }} · {{ question.marks_max }} 分 · {{ question.paper_type ?? '—' }}
         </p>
