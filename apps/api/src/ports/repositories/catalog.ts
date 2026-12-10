@@ -304,7 +304,15 @@ export interface QuestionRepository {
   findById(id: string): Promise<QuestionRow | null>;
   list(filter: QuestionFilter): Promise<QuestionRow[]>;
   listByIds(ids: string[]): Promise<QuestionBrief[]>;
-  listBySubject(subjectId: string): Promise<Array<{ id: string; stem_en: string; stem_zh: string }>>;
+  listBySubject(subjectId: string): Promise<Array<{
+    id: string;
+    stem_en: string;
+    stem_zh: string;
+    options_en_json: string | null;
+    mark_scheme_en_json: string | null;
+    correct_answer: string | null;
+    explanation_en: string | null;
+  }>>;
   findLatestImported(): Promise<QuestionRow | null>;
   insert(record: QuestionInsertRecord): Promise<void>;
   updateFields(id: string, fields: Record<string, unknown>): Promise<void>;
