@@ -107,10 +107,10 @@ onMounted(() => {
               </div>
             </div>
 
-            <span class="nav-spacer" />
-
-            <!-- ===== admin 专属（无二级）===== -->
+            <!-- ===== admin 专属（紧挨互动训练）===== -->
             <RouterLink v-if="isAdmin" to="/admin" class="nav-admin">⚙️ 管理后台</RouterLink>
+
+            <span class="nav-spacer" />
 
             <!-- ===== 语言切换 ===== -->
             <span class="lang-switch">
@@ -126,12 +126,9 @@ onMounted(() => {
               </button>
             </span>
 
-            <!-- ===== 用户信息 ===== -->
+            <!-- ===== 用户信息（仅用户名 + 退出）===== -->
             <span class="session">
-              <span class="user-chip">
-                {{ displayName }}
-                <span v-if="isAdmin" class="user-role">管理员</span>
-              </span>
+              <span class="user-name">{{ displayName }}</span>
               <button class="btn ghost small-btn" type="button" @click="doLogout">退出</button>
             </span>
           </nav>
