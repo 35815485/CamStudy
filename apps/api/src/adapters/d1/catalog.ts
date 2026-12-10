@@ -371,10 +371,20 @@ export class D1QuestionRepository implements QuestionRepository {
     );
   }
 
-  listBySubject(subjectId: string): Promise<Array<{ id: string; stem_en: string; stem_zh: string }>> {
+  listBySubject(subjectId: string): Promise<Array<{
+    id: string;
+    stem_en: string;
+    stem_zh: string;
+    options_en_json: string | null;
+    mark_scheme_en_json: string | null;
+    correct_answer: string | null;
+    explanation_en: string | null;
+  }>> {
     return allRows(
       this.db,
-      'SELECT id, stem_en, stem_zh FROM questions WHERE subject_id = ?',
+      `SELECT id, stem_en, stem_zh, options_en_json, mark_scheme_en_json,
+        correct_answer, explanation_en
+       FROM questions WHERE subject_id = ?`,
       [subjectId],
     );
   }

@@ -109,32 +109,68 @@ vocabRoutes.post('/admin/vocab/extract', async (c) => {
     return ok({ subject_code: subject.code, scanned: 0, created: 0, skipped_existing: 0, note: '该科目暂无阶段 1 术语表' });
   }
 
-  const texts: Array<{ source_type: string; source_id: string; text: string }> = [];
+  interface Source {
+    source_type: string;
+    source_id: string;
+    text: string;
+  }
+  const texts: Source[] = [];
+
   if (input.scope === 'lo' || input.scope === 'all') {
     const rows = await ports.repositories.syllabus.listLearningOutcomeTexts(subject.id);
     for (const row of rows) {
       texts.push({ source_type: 'lo', source_id: row.id, text: `${row.content_en ?? ''} ${row.content_zh ?? ''}` });
     }
   }
+
   if (input.scope === 'question' || input.scope === 'all') {
     const rows = await ports.repositories.questions.listBySubject(subject.id);
     for (const row of rows) {
-      texts.push({ source_type: 'question', source_id: row.id, text: `${row.stem_en} ${row.stem_zh}` });
+      // 扫：题干 + 选项 + 答案 + 评分标准 + 解析
+      const options = parseJsonSafe(row.options_en_json ?? '');
+      const answers = parseJsonSafe(row.mark_scheme_en_json ?? '');
+      const optText = Array.isArray(options) ? options.map((o: unknown) => typeof o === 'string' ? o : JSON.stringify(o)).join(' ') : '';
+      const ansText = Array.isArray(answers) ? answers.map((a: unknown) => typeof a === 'string' ? a : JSON.stringify(a)).join(' ') : (row.correct_answer ?? '');
+      const fullText = [row.stem_en, row.stem_zh, optText, ansText, row.explanation_en ?? ''].join(' ');
+      texts.push({ source_type: 'question', source_id: row.id, text: fullText });
     }
   }
 
   const qualification = (JSON.parse(subject.qualification_set_json) as string[])[0] ?? null;
   let created = 0;
   let skipped = 0;
+  let sourcesAdded = 0;
   const createdTerms: string[] = [];
+
+  // 提前加载所有已有词汇的 term_en → id 映射，避免 N+1 查询
+  const allVocab = await ports.repositories.vocab.list({ onlyApproved: false, limit: 5000 });
+  const existingMap = new Map<string, string>();
+  for (const v of allVocab) existingMap.set(v.term_en.toLowerCase(), v.id);
 
   for (const { source_type, source_id, text } of texts) {
     for (const hit of findTerms(text, terms)) {
-      const existing = await ports.repositories.vocab.findExistingTerm(hit.term.term_en);
-      if (existing) {
-        skipped += 1;
+      const existingId = existingMap.get(hit.term.term_en.toLowerCase());
+
+      if (existingId) {
+        // 词汇已存在：追加 source（去重），不跳过
+        const existingSources = await ports.repositories.vocab.listSources(existingId);
+        const alreadyLinked = existingSources.some(
+          (s) => s.source_type === source_type && s.source_id === source_id,
+        );
+        if (!alreadyLinked) {
+          await ports.repositories.vocab.insertSource({
+            id: `vs_${randomHex(8)}`,
+            vocabId: existingId,
+            sourceType: source_type,
+            sourceId: source_id,
+            excerptEn: hit.excerpt,
+          });
+          sourcesAdded++;
+        }
+        skipped++;
         continue;
       }
+
       const id = `v_${subject.code}_${randomHex(6)}`;
       await ports.repositories.vocab.insert({
         id,
@@ -158,7 +194,9 @@ vocabRoutes.post('/admin/vocab/extract', async (c) => {
         sourceId: source_id,
         excerptEn: hit.excerpt,
       });
-      created += 1;
+      existingMap.set(hit.term.term_en.toLowerCase(), id);
+      created++;
+      sourcesAdded++;
       createdTerms.push(hit.term.term_en);
     }
   }
@@ -168,9 +206,16 @@ vocabRoutes.post('/admin/vocab/extract', async (c) => {
     texts_scanned: texts.length,
     created,
     skipped_existing: skipped,
+    sources_added: sourcesAdded,
     created_terms: [...new Set(createdTerms)],
   });
 });
+
+/** 安全解析 JSON，失败返回 null */
+function parseJsonSafe(json: string): unknown | null {
+  if (!json) return null;
+  try { return JSON.parse(json); } catch { return null; }
+}
 
 // ========== FSRS 词汇复习端点 ==========
 
