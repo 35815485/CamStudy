@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue';
+import { computed, onMounted, reactive } from 'vue';
 import { NConfigProvider, NMessageProvider, NDialogProvider, zhCN, dateZhCN } from 'naive-ui';
+import { useRoute } from 'vue-router';
 import { LANG_LABELS, langMode, setLangMode } from './lib/i18n';
 import { currentUser, logout, refreshSession } from './lib/session';
 
@@ -9,9 +10,25 @@ async function doLogout(): Promise<void> {
   window.location.href = '/';
 }
 
+const route = useRoute();
 const isAdmin = computed(() => currentUser.value?.role === 'admin');
-/** 友好显示名：优先中文昵称，否则 username */
 const displayName = computed(() => currentUser.value?.name_zh || currentUser.value?.username || '');
+
+/** hover 展开的菜单项 */
+const openMenu = reactive<Record<string, boolean>>({});
+function enterMenu(key: string) {
+  openMenu[key] = true;
+}
+function leaveMenu(key: string) {
+  openMenu[key] = false;
+}
+
+/** 二级菜单当前是否激活（决定一级菜单高亮） */
+const menuActive = {
+  exam: computed(() => ['/command-words', '/grade-boundaries'].includes(route.path)),
+  study: computed(() => ['/vocab', '/practice', '/errors'].includes(route.path)),
+  interact: computed(() => ['/experiments', '/h5p'].includes(route.path)),
+};
 
 onMounted(() => {
   void refreshSession();
@@ -32,28 +49,67 @@ onMounted(() => {
           <nav class="app-nav">
             <RouterLink class="brand" to="/">CamStudy</RouterLink>
 
-            <!-- ===== 科目大纲（主入口）===== -->
+            <!-- ===== 一级：科目大纲（无二级）===== -->
             <RouterLink to="/subjects">📚 科目大纲</RouterLink>
 
-            <!-- ===== 考试说明 ===== -->
-            <span class="nav-sep" />
-            <RouterLink to="/command-words">📝 指令词</RouterLink>
-            <RouterLink to="/grade-boundaries">📊 等级预估</RouterLink>
+            <!-- ===== 一级：考试说明（二级：指令词 / 等级预估）===== -->
+            <div
+              class="nav-item has-dropdown"
+              @mouseenter="enterMenu('exam')"
+              @mouseleave="leaveMenu('exam')"
+            >
+              <RouterLink
+                to="/command-words"
+                :class="{ 'router-link-active': menuActive.exam }"
+              >
+                📋 考试说明 <span class="caret">▾</span>
+              </RouterLink>
+              <div v-if="openMenu.exam" class="dropdown">
+                <RouterLink to="/command-words" @click="leaveMenu('exam')">📝 考题指令</RouterLink>
+                <RouterLink to="/grade-boundaries" @click="leaveMenu('exam')">📊 等级预估</RouterLink>
+              </div>
+            </div>
 
-            <!-- ===== 学习训练 ===== -->
-            <span class="nav-sep" />
-            <RouterLink to="/vocab">📖 词汇表</RouterLink>
-            <RouterLink to="/practice">✍️ 练习题库</RouterLink>
-            <RouterLink to="/errors">❌ 错题本</RouterLink>
+            <!-- ===== 一级：学习训练（二级：词汇表 / 练习 / 错题）===== -->
+            <div
+              class="nav-item has-dropdown"
+              @mouseenter="enterMenu('study')"
+              @mouseleave="leaveMenu('study')"
+            >
+              <RouterLink
+                to="/practice"
+                :class="{ 'router-link-active': menuActive.study }"
+              >
+                🎓 学习训练 <span class="caret">▾</span>
+              </RouterLink>
+              <div v-if="openMenu.study" class="dropdown">
+                <RouterLink to="/vocab" @click="leaveMenu('study')">📖 词汇表</RouterLink>
+                <RouterLink to="/practice" @click="leaveMenu('study')">✍️ 练习题库</RouterLink>
+                <RouterLink to="/errors" @click="leaveMenu('study')">❌ 错题本</RouterLink>
+              </div>
+            </div>
 
-            <!-- ===== 互动训练 ===== -->
-            <span class="nav-sep" />
-            <RouterLink to="/experiments">🧪 实验技能</RouterLink>
-            <RouterLink to="/h5p">🎯 H5P 互动</RouterLink>
+            <!-- ===== 一级：互动训练（二级：实验 / H5P）===== -->
+            <div
+              class="nav-item has-dropdown"
+              @mouseenter="enterMenu('interact')"
+              @mouseleave="leaveMenu('interact')"
+            >
+              <RouterLink
+                to="/experiments"
+                :class="{ 'router-link-active': menuActive.interact }"
+              >
+                🎮 互动训练 <span class="caret">▾</span>
+              </RouterLink>
+              <div v-if="openMenu.interact" class="dropdown">
+                <RouterLink to="/experiments" @click="leaveMenu('interact')">🧪 实验技能</RouterLink>
+                <RouterLink to="/h5p" @click="leaveMenu('interact')">🎯 H5P 互动</RouterLink>
+              </div>
+            </div>
 
             <span class="nav-spacer" />
 
-            <!-- ===== admin 专属 ===== -->
+            <!-- ===== admin 专属（无二级）===== -->
             <RouterLink v-if="isAdmin" to="/admin" class="nav-admin">⚙️ 管理后台</RouterLink>
 
             <!-- ===== 语言切换 ===== -->
