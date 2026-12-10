@@ -302,6 +302,70 @@ function questionById(id: string): QuestionItem | undefined {
   return questions.value.find((item) => item.id === id);
 }
 
+async function autoStartFromDueErrors(): Promise<void> {
+  try {
+    const errorsData = await api<{
+      errors: Array<{ question_id: string; question: { subject_id: string } | null }>;
+    }>('/errors?due=today&is_mastered=0');
+
+    const errors = errorsData.errors ?? [];
+    if (errors.length === 0) {
+      error.value = '今日没有到期错题，先去做几组练习吧！';
+      return;
+    }
+
+    // 按 subject_id 分组，选最大的一组
+    const bySubject = new Map<string, string[]>();
+    for (const row of errors) {
+      const subjectId = row.question?.subject_id;
+      if (!subjectId) continue;
+      const list = bySubject.get(subjectId) ?? [];
+      list.push(row.question_id);
+      bySubject.set(subjectId, list);
+    }
+
+    let bestSubjectId = '';
+    let bestQuestionIds: string[] = [];
+    for (const [sid, ids] of bySubject) {
+      if (ids.length > bestQuestionIds.length) {
+        bestSubjectId = sid;
+        bestQuestionIds = ids;
+      }
+    }
+
+    if (!bestSubjectId) {
+      error.value = '错题无法关联到科目，请先手动练习';
+      return;
+    }
+
+    // 自动创建 exam → attempt → 进入答题
+    const exam = await api<{ exam: { id: string } }>('/exams', {
+      method: 'POST',
+      json: {
+        subject_id: bestSubjectId,
+        qualification: 'IGCSE', // default, backend will override from subject
+        exam_type: 'topic',
+        question_ids: bestQuestionIds,
+        title: `错题重练（${bestQuestionIds.length} 道）`,
+      },
+    });
+
+    const attempt = await api<{
+      attempt: { id: string; deadline_at: string | null; duration_min: number | null };
+    }>('/attempts', { method: 'POST', json: { exam_id: exam.exam.id } });
+
+    attemptId.value = attempt.attempt.id;
+    deadlineAt.value = attempt.attempt.deadline_at;
+    timeUsedSec.value = null;
+    isOvertime.value = false;
+    resetAnswers();
+    startTimer();
+    step.value = 'answer';
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '错题重练启动失败';
+  }
+}
+
 onMounted(() => {
   void loadSubjects().catch((e: unknown) => (error.value = e instanceof Error ? e.message : '加载失败'));
   void api<{ carry_forward: typeof carryForwards.value }>('/me/carry-forward')
@@ -311,6 +375,12 @@ onMounted(() => {
     .catch(() => {
       carryForwards.value = [];
     });
+
+  // 一键重练今日错题（从错题本页面跳转过来）
+  const dueErrors = new URLSearchParams(window.location.search).get('due_errors');
+  if (dueErrors === '1') {
+    void autoStartFromDueErrors();
+  }
 });
 
 onUnmounted(() => stopTimer());
