@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { api } from '../api';
 import { langMode, showEn, showZh } from '../lib/i18n';
 import { downloadCsv } from '../lib/csv';
@@ -23,6 +23,22 @@ const records = ref<ErrorRecord[]>([]);
 const filter = ref<'all' | 'today' | 'unmastered'>('unmastered');
 const loading = ref(false);
 const error = ref('');
+
+/** 本地统计：不额外调后端端点，基于 records 数组 */
+const stats = computed(() => {
+  const now = new Date();
+  const startOfWeek = new Date(now);
+  startOfWeek.setDate(now.getDate() - 7);
+  let dueToday = 0;
+  let newThisWeek = 0;
+  let mastered = 0;
+  for (const r of records.value) {
+    if (r.is_mastered) { mastered++; continue; }
+    if (r.due_at && new Date(r.due_at) <= now) dueToday++;
+    if (r.first_wrong_at && new Date(r.first_wrong_at) >= startOfWeek) newThisWeek++;
+  }
+  return { dueToday, newThisWeek, mastered, total: records.value.length };
+});
 
 async function load(): Promise<void> {
   loading.value = true;
@@ -88,6 +104,33 @@ onMounted(() => {
   <section class="page">
     <h1>错题本</h1>
     <p class="muted small">答错自动入库，复习到期时间由 ts-fsrs 计算。</p>
+
+    <!-- 统计条 -->
+    <div class="card stats-row">
+      <div class="stat-item">
+        <div class="stat-num">{{ stats.dueToday }}</div>
+        <div class="stat-label">📌 今日到期</div>
+      </div>
+      <div class="stat-item">
+        <div class="stat-num">{{ stats.total - stats.mastered }}</div>
+        <div class="stat-label">📚 待复习</div>
+      </div>
+      <div class="stat-item">
+        <div class="stat-num">{{ stats.mastered }}</div>
+        <div class="stat-label">✅ 已掌握</div>
+      </div>
+      <div class="stat-item">
+        <div class="stat-num">{{ stats.newThisWeek }}</div>
+        <div class="stat-label">🆕 本周新增</div>
+      </div>
+      <RouterLink
+        v-if="stats.dueToday > 0"
+        class="btn primary"
+        :to="`/practice?due_errors=1`"
+      >
+        ▶ 一键重练今日错题
+      </RouterLink>
+    </div>
 
     <div class="card">
       <div class="btn-row">

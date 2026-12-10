@@ -12,8 +12,10 @@ import type {
   FsrsSnapshot,
   LearningOutcomeReportRow,
   ScoreDraftRow,
+  VocabDueReviewRow,
   VocabInsertRecord,
   VocabRepository,
+  VocabReviewRow,
   VocabRow,
   VocabSourceRow,
 } from '../../ports';
@@ -484,6 +486,67 @@ export class D1VocabRepository implements VocabRepository {
       'INSERT INTO vocab_sources (id, vocab_id, source_type, source_id, excerpt_en) VALUES (?,?,?,?,?)',
       [record.id, record.vocabId, record.sourceType, record.sourceId, record.excerptEn],
     );
+  }
+
+  // ========== FSRS 词汇复习（阶段 5）==========
+
+  async findOrCreateReview(studentId: string, vocabId: string): Promise<VocabReviewRow> {
+    const existing = await firstRow<VocabReviewRow>(
+      this.db,
+      'SELECT * FROM vocab_reviews WHERE student_id = ? AND vocab_id = ?',
+      [studentId, vocabId],
+    );
+    if (existing) return existing;
+    const id = `vr_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    await runSql(
+      this.db,
+      `INSERT INTO vocab_reviews (id, student_id, vocab_id, fsrs_reps, fsrs_lapses)
+       VALUES (?,?,?,0,0)`,
+      [id, studentId, vocabId],
+    );
+    const row = await firstRow<VocabReviewRow>(
+      this.db,
+      'SELECT * FROM vocab_reviews WHERE id = ?',
+      [id],
+    );
+    if (!row) throw new Error('VOCAB_REVIEW_CREATE_FAILED');
+    return row;
+  }
+
+  async updateReview(
+    id: string,
+    snapshot: { stability: number | null; difficulty: number | null; reps: number; lapses: number; due_at: string },
+  ): Promise<void> {
+    await runSql(
+      this.db,
+      `UPDATE vocab_reviews SET fsrs_stability = ?, fsrs_difficulty = ?, fsrs_reps = ?, fsrs_lapses = ?,
+        due_at = ?, updated_at = datetime('now') WHERE id = ?`,
+      [snapshot.stability, snapshot.difficulty, snapshot.reps, snapshot.lapses, snapshot.due_at, id],
+    );
+  }
+
+  async listDueReviews(studentId: string, limit: number): Promise<VocabDueReviewRow[]> {
+    return allRows<VocabDueReviewRow>(
+      this.db,
+      `SELECT vr.*, v.term_en, v.term_zh, v.ipa, v.definition_zh, v.definition_en,
+        v.subject_code, v.audio_r2_key, v.audio_status
+       FROM vocab_reviews vr
+       JOIN vocabulary v ON v.id = vr.vocab_id
+       WHERE vr.student_id = ? AND v.status = 'approved'
+         AND (vr.due_at IS NULL OR date(vr.due_at) <= date('now'))
+       ORDER BY vr.due_at IS NULL, vr.due_at
+       LIMIT ${Math.max(1, Math.min(limit, 100))}`,
+      [studentId],
+    );
+  }
+
+  async countReviews(studentId: string): Promise<number> {
+    const row = await firstRow<{ count: number }>(
+      this.db,
+      'SELECT COUNT(*) AS count FROM vocab_reviews WHERE student_id = ?',
+      [studentId],
+    );
+    return Number(row?.count ?? 0);
   }
 
   // ========== TTS 音频批量生成（阶段 4）==========

@@ -261,6 +261,30 @@ export interface VocabInsertRecord {
   audioStatus: string;
 }
 
+export interface VocabReviewRow {
+  id: string;
+  student_id: string;
+  vocab_id: string;
+  fsrs_stability: number | null;
+  fsrs_difficulty: number | null;
+  fsrs_reps: number;
+  fsrs_lapses: number;
+  due_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface VocabDueReviewRow extends VocabReviewRow {
+  term_en: string;
+  term_zh: string | null;
+  ipa: string | null;
+  definition_zh: string | null;
+  definition_en: string | null;
+  subject_code: string | null;
+  audio_r2_key: string | null;
+  audio_status: string;
+}
+
 export interface VocabRepository {
   list(filter: {
     onlyApproved: boolean;
@@ -278,6 +302,23 @@ export interface VocabRepository {
   findExistingTerm(termEn: string): Promise<{ id: string } | null>;
   insert(record: VocabInsertRecord): Promise<void>;
   insertSource(record: { id: string; vocabId: string; sourceType: string; sourceId: string; excerptEn: string }): Promise<void>;
+
+  // ========== FSRS 词汇复习（阶段 5）==========
+
+  /** 查询或创建一条 vocab_reviews 记录（首次复习时自动建） */
+  findOrCreateReview(studentId: string, vocabId: string): Promise<VocabReviewRow>;
+  /** 更新 vocab_reviews 的 FSRS 参数 + due_at */
+  updateReview(id: string, snapshot: {
+    stability: number | null;
+    difficulty: number | null;
+    reps: number;
+    lapses: number;
+    due_at: string;
+  }): Promise<void>;
+  /** 今日到期词汇（vocab_reviews.due_at <= 今天） */
+  listDueReviews(studentId: string, limit: number): Promise<VocabDueReviewRow[]>;
+  /** 统计：该学生有多少词汇正在复习中（vocab_reviews 总数） */
+  countReviews(studentId: string): Promise<number>;
 
   // ========== TTS 音频批量生成（阶段 4）==========
 

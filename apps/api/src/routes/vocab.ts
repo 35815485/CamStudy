@@ -6,6 +6,7 @@ import { ApiError, ok, parseJson, parseQuery } from '../lib/http';
 import { getSessionUser, requireRole, requireUser } from '../lib/auth';
 import { randomHex } from '../lib/crypto';
 import { findTerms, TERM_DICT } from '../services/glossary';
+import { reviewVocabTerm, type VocabRating } from '../services/vocabReview';
 
 export const vocabRoutes = new Hono<AppEnv>();
 
@@ -169,4 +170,43 @@ vocabRoutes.post('/admin/vocab/extract', async (c) => {
     skipped_existing: skipped,
     created_terms: [...new Set(createdTerms)],
   });
+});
+
+// ========== FSRS 词汇复习端点 ==========
+
+/** 今日到期词汇（due_at <= 今天 或 NULL 还没开始复习） */
+vocabRoutes.get('/vocab/reviews/due', async (c) => {
+  const repo = c.get('ports').repositories.vocab;
+  const user = await requireUser(c);
+  const limit = Number(new URL(c.req.url).searchParams.get('limit') ?? 30);
+  const rows = await repo.listDueReviews(user.id, limit);
+  return ok({
+    due: rows.map((row) => ({
+      review_id: row.id,
+      vocab_id: row.vocab_id,
+      term_en: row.term_en,
+      term_zh: row.term_zh,
+      ipa: row.ipa,
+      definition_zh: row.definition_zh,
+      definition_en: row.definition_en,
+      subject_code: row.subject_code,
+      audio_url: row.audio_r2_key && row.audio_status === 'ready' ? `/api/v1/vocab/${row.vocab_id}/audio` : null,
+      fsrs_reps: row.fsrs_reps,
+      fsrs_lapses: row.fsrs_lapses,
+      due_at: row.due_at,
+    })),
+  });
+});
+
+/** 复习一个词汇：rating 决定 FSRS 重排（again/hard/good/easy） */
+vocabRoutes.post('/vocab/reviews/:vocabId', async (c) => {
+  const repo = c.get('ports').repositories.vocab;
+  const user = await requireUser(c);
+  const vocabId = c.req.param('vocabId');
+  const body = await c.req.json<{ rating?: string }>();
+  if (!body.rating || !['again', 'hard', 'good', 'easy'].includes(body.rating)) {
+    throw new ApiError('VALIDATION_FAIL', 'rating 必须是 again / hard / good / easy');
+  }
+  const result = await reviewVocabTerm(repo, user.id, vocabId, body.rating as VocabRating);
+  return ok({ review: result });
 });
