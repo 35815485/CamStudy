@@ -1,9 +1,18 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { api } from '../api';
 import { langMode, showEn, showZh } from '../lib/i18n';
 import { downloadCsv } from '../lib/csv';
 import PlayButton from '../components/PlayButton.vue';
+import VocabReviewMode from '../components/VocabReviewMode.vue';
+
+interface VocabSource {
+  id: string;
+  source_type: string; // 'question' | 'lo' | 'manual'
+  source_id: string | null;
+  excerpt_en: string;
+  excerpt_zh: string | null;
+}
 
 interface VocabTerm {
   id: string;
@@ -28,6 +37,16 @@ const loading = ref(false);
 const error = ref('');
 const message = ref('');
 
+/** 今日复习 */
+const dueCount = ref<number | null>(null); // null = 还没查
+const reviewOpen = ref(false);
+const reviewMode = ref<'listen' | 'spell' | 'flashcard'>('flashcard');
+
+/** 词条展开 sources */
+const expandedId = ref<string | null>(null);
+const sourcesCache = ref<Record<string, VocabSource[]>>({});
+const sourcesLoadingId = ref<string | null>(null);
+
 async function loadSubjects(): Promise<void> {
   const data = await api<{ subjects: Array<{ code: string }> }>('/subjects');
   codes.value = (data.subjects ?? []).map((item) => item.code);
@@ -49,13 +68,43 @@ async function load(): Promise<void> {
   }
 }
 
-async function bookmark(term: VocabTerm): Promise<void> {
+async function loadDueCount(): Promise<void> {
   try {
-    await api(`/vocab/${term.id}/bookmark`, { method: 'POST' });
-    message.value = `已加入生词本：${term.term_en}`;
-  } catch (e) {
-    message.value = e instanceof Error ? e.message : '加入失败';
+    const data = await api<{ due: unknown[] }>('/vocab/reviews/due?limit=1');
+    // 查 1 条只是为了知道有没有；真正数量靠 list 所有
+    const all = await api<{ due: unknown[] }>('/vocab/reviews/due?limit=200');
+    dueCount.value = (all.due ?? []).length;
+  } catch {
+    dueCount.value = 0;
   }
+}
+
+async function toggleSources(termId: string): Promise<void> {
+  if (expandedId.value === termId) {
+    expandedId.value = null;
+    return;
+  }
+  expandedId.value = termId;
+  if (sourcesCache.value[termId]) return;
+  sourcesLoadingId.value = termId;
+  try {
+    const data = await api<{ vocab: { sources: VocabSource[] } }>(`/vocab/${termId}`);
+    sourcesCache.value[termId] = data.vocab?.sources ?? [];
+  } catch {
+    sourcesCache.value[termId] = [];
+  } finally {
+    sourcesLoadingId.value = null;
+  }
+}
+
+function sourcesFor(id: string): VocabSource[] {
+  return sourcesCache.value[id] ?? [];
+}
+
+function bookmark(term: VocabTerm): Promise<void> {
+  return api(`/vocab/${term.id}/bookmark`, { method: 'POST' })
+    .then(() => { message.value = `已加入生词本：${term.term_en}`; })
+    .catch((e) => { message.value = e instanceof Error ? e.message : '加入失败'; });
 }
 
 function exportCsv(): void {
@@ -72,17 +121,53 @@ function exportCsv(): void {
   ]);
 }
 
+function openReview(mode: 'listen' | 'spell' | 'flashcard'): void {
+  reviewMode.value = mode;
+  reviewOpen.value = true;
+}
+
 onMounted(() => {
   void loadSubjects();
   void load();
+  void loadDueCount();
 });
 </script>
 
 <template>
   <section class="page">
     <h1>词汇表</h1>
-    <p class="muted small">只展示已校对（approved）词条；有 mp3 播 mp3，没有则用浏览器 en-GB 朗读。</p>
+    <p class="muted small">点击词条展开查看真题例句（vocab_sources），复习到期由 ts-fsrs 自动调度。</p>
 
+    <!-- ============ 今日复习入口卡片 ============ -->
+    <div v-if="dueCount !== null" class="card due-card">
+      <div class="due-left">
+        <div class="due-num">{{ dueCount }}</div>
+        <div class="due-label">📌 今日待复习词汇</div>
+      </div>
+      <div class="due-btns">
+        <button
+          v-if="dueCount > 0"
+          class="btn"
+          type="button"
+          @click="openReview('flashcard')"
+        >📖 快速认词</button>
+        <button
+          v-if="dueCount > 0"
+          class="btn"
+          type="button"
+          @click="openReview('spell')"
+        >✏️ 中译英拼写</button>
+        <button
+          v-if="dueCount > 0"
+          class="btn"
+          type="button"
+          @click="openReview('listen')"
+        >🔊 听音辨义</button>
+        <span v-else class="muted small">🎉 今天没有到期复习！继续保持～</span>
+      </div>
+    </div>
+
+    <!-- ============ 筛选 ============ -->
     <div class="card">
       <div class="form-grid">
         <label>
@@ -106,6 +191,7 @@ onMounted(() => {
       <p v-if="message" class="small muted">{{ message }}</p>
     </div>
 
+    <!-- ============ 词汇列表 ============ -->
     <p class="small muted">共 {{ terms.length }} 个词条</p>
     <div class="vocab-grid">
       <div v-for="term in terms" :key="term.id" class="card vocab-card">
@@ -121,9 +207,41 @@ onMounted(() => {
         </p>
         <div class="btn-row">
           <PlayButton :text="term.term_en" :audio-url="term.audio_url" />
-          <button class="btn ghost" type="button" @click="bookmark(term)">加入生词本</button>
+          <button class="btn ghost small-btn" type="button" @click="bookmark(term)">加入生词本</button>
+          <button
+            class="btn ghost small-btn"
+            type="button"
+            @click="toggleSources(term.id)"
+          >
+            {{ expandedId === term.id ? '收起' : '📝 例句' }}
+          </button>
+        </div>
+
+        <!-- ============ 展开：真题例句 ============ -->
+        <div v-if="expandedId === term.id" class="vocab-sources">
+          <p v-if="sourcesLoadingId === term.id" class="muted small">加载例句中…</p>
+          <template v-else-if="sourcesFor(term.id).length > 0">
+            <div
+              v-for="src in sourcesFor(term.id)"
+              :key="src.id"
+              class="source-item"
+            >
+              <span class="source-tag">{{ src.source_type === 'question' ? '📝 真题例句' : src.source_type === 'lo' ? '📚 知识点' : '✏️ 手动' }}</span>
+              <p class="source-en">{{ src.excerpt_en }}</p>
+              <p v-if="src.excerpt_zh" class="source-zh muted small">{{ src.excerpt_zh }}</p>
+            </div>
+          </template>
+          <p v-else class="muted small">暂无真题例句 —— 管理后台导入词汇时关联 question/lo 即可。</p>
         </div>
       </div>
     </div>
+
+    <!-- ============ Review Mode 弹窗 ============ -->
+    <VocabReviewMode
+      v-if="reviewOpen"
+      :mode="reviewMode"
+      :limit="30"
+      @close="reviewOpen = false; void loadDueCount();"
+    />
   </section>
 </template>

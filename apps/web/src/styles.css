@@ -324,6 +324,203 @@ label.block {
   color: var(--text-muted, #888);
 }
 
+/* ---------- 词汇今日复习卡片 ---------- */
+.due-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  background: linear-gradient(135deg, #e8f4ff 0%, #fff 60%);
+  border-left: 4px solid var(--brand);
+}
+.due-left {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+}
+.due-num {
+  font-size: 2rem;
+  font-weight: 800;
+  color: var(--brand);
+  line-height: 1;
+}
+.due-label {
+  font-size: 0.85rem;
+  color: var(--text-muted, #888);
+}
+.due-btns {
+  display: flex;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+/* 词汇例句展开 */
+.vocab-sources {
+  margin-top: 0.75rem;
+  padding-top: 0.6rem;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.source-item {
+  padding: 0.55rem 0.75rem;
+  background: #f8fafc;
+  border-radius: 6px;
+  border-left: 3px solid var(--brand-soft, #dbeafe);
+}
+.source-tag {
+  font-size: 0.7rem;
+  color: var(--brand);
+  font-weight: 600;
+  display: inline-block;
+  margin-bottom: 0.2rem;
+}
+.source-en {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.45;
+}
+.source-zh {
+  margin: 0.1rem 0 0;
+  font-size: 0.8rem;
+}
+
+/* ---------- 复习弹窗 ---------- */
+.review-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2000;
+  padding: 1rem;
+  animation: fadeIn 0.2s;
+}
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+.review-box {
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+  padding: 1.5rem 1.75rem;
+  width: 100%;
+  max-width: 480px;
+  max-height: 90vh;
+  overflow: auto;
+  animation: popIn 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes popIn {
+  from { opacity: 0; transform: translateY(20px) scale(0.96); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+.review-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 1rem;
+}
+.review-title {
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+.progress {
+  margin-left: auto;
+  font-size: 0.8rem;
+  color: var(--text-muted, #888);
+}
+.review-done {
+  text-align: center;
+  padding: 1.5rem 0;
+}
+
+/* Flashcard */
+.flashcard {
+  text-align: center;
+  padding: 1.25rem 0;
+}
+.flash-term {
+  font-size: 2rem;
+  font-weight: 700;
+  margin-bottom: 0.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.flash-def {
+  font-size: 1.05rem;
+  margin: 0.75rem 0 1rem;
+}
+.flash-actions {
+  display: flex;
+  gap: 0.75rem;
+  justify-content: center;
+  margin-top: 1rem;
+}
+
+/* Spell */
+.spell-mode {
+  padding: 0.75rem 0;
+}
+.spell-cue {
+  font-size: 1.1rem;
+  margin-bottom: 0.75rem;
+  text-align: center;
+}
+.spell-input {
+  font-size: 1.1rem;
+  text-align: center;
+  padding: 0.75rem 1rem;
+  width: 100%;
+  box-sizing: border-box;
+}
+.spell-feedback {
+  text-align: center;
+  margin-top: 1rem;
+}
+
+/* Listen */
+.listen-mode {
+  padding: 0.75rem 0;
+}
+.listen-audio {
+  text-align: center;
+  padding: 1rem;
+  background: #f8fafc;
+  border-radius: 10px;
+  margin-bottom: 1rem;
+}
+.listen-options {
+  display: grid;
+  gap: 0.5rem;
+}
+.listen-opt {
+  padding: 0.65rem 1rem;
+  text-align: left;
+  border: 1px solid var(--border);
+  background: #fff;
+  transition: all 0.15s;
+}
+.listen-opt:hover:not(:disabled) {
+  border-color: var(--brand);
+  background: var(--brand-soft, #eff6ff);
+}
+.listen-opt.correct {
+  background: #dcfce7;
+  border-color: #16a34a;
+  color: #166534;
+}
+.listen-opt.wrong {
+  background: #fee2e2;
+  border-color: #dc2626;
+  color: #991b1b;
+}
+
 .lang-btn {
   border: 0;
   background: #fff;
