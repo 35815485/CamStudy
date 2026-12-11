@@ -12,10 +12,10 @@ import type {
   TtsSynthInput,
 } from '../ports';
 import type { TtsAudioFormat } from '@camstudy/shared';
-import { aesGcmDecrypt, aesGcmEncrypt, maskKey, randomHex } from '../lib/crypto';
+import { maskKey, randomHex } from '../lib/crypto';
 import { callTts, selectProviders, type LlmProviderConfig } from '../services/llmRouter';
 
-const MASKED_FAILED = '***（解密失败）';
+const MASKED_FAILED = '***（空）';
 
 export class TtsClientAdapter implements TtsClient {
   constructor(
@@ -24,14 +24,14 @@ export class TtsClientAdapter implements TtsClient {
     private readonly config: AppConfig,
   ) {}
 
-  /** 从 llm_providers 加载 category='tts' 的 provider（复用加密、冷却、fail_count 字段） */
+  /** 从 llm_providers 加载 category='tts' 的 provider（⚠️ 明文 API Key） */
   private async loadTtsProviderConfigs(): Promise<LlmProviderConfig[]> {
     const rows = await this.llmRepo.listProviders();
     const configs: LlmProviderConfig[] = [];
     for (const row of rows) {
       if (row.category !== 'tts') continue;
       try {
-        const apiKey = await aesGcmDecrypt(this.config.llmKeySecret, row.api_key_enc);
+        const apiKey = row.api_key_enc ?? ''; // ⚠️ 明文
         configs.push({
           id: row.id,
           name: row.name,

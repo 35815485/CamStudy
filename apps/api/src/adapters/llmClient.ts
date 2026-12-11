@@ -11,7 +11,7 @@ import type {
   LlmTextResult,
   ProviderTestResult,
 } from '../ports';
-import { aesGcmDecrypt, aesGcmEncrypt, maskKey, randomHex } from '../lib/crypto';
+import { maskKey, randomHex } from '../lib/crypto';
 import { callLlm, type LlmAttemptLog, type LlmProviderConfig } from '../services/llmRouter';
 
 /** Workers AI binding 的最小形状；其他平台换成自己的实现即可 */
@@ -19,12 +19,12 @@ export interface AiTextBinding {
   run(model: string, input: Record<string, unknown>): Promise<unknown>;
 }
 
-const MASKED_FAILED = '***（解密失败）';
+const MASKED_FAILED = '***（空）';
 
 /**
  * LLM 端口的适配器：
- * provider 配置读取、Key 加解密、失败冷却与调用日志都在这里；
- * 业务层只看到 streamTutor / completeScore。
+ * provider 配置读取、Key（⚠️ 明文存储）、失败冷却与调用日志都在这里。
+ * 注：2026-12 用户要求明文 API Key，不再 AES-GCM 加密。
  */
 export class LlmClientAdapter implements LlmClient {
   constructor(
@@ -43,7 +43,8 @@ export class LlmClientAdapter implements LlmClient {
     const configs: LlmProviderConfig[] = [];
     for (const row of rows) {
       try {
-        const apiKey = await aesGcmDecrypt(this.config.llmKeySecret, row.api_key_enc);
+        // ⚠️ 明文 API Key（不再解密）
+        const apiKey = row.api_key_enc ?? '';
         configs.push({
           id: row.id,
           name: row.name,
@@ -157,12 +158,8 @@ export class LlmClientAdapter implements LlmClient {
     const rows = await this.repo.listProviders();
     const items: LlmProviderSummary[] = [];
     for (const row of rows) {
-      let masked = '***';
-      try {
-        masked = maskKey(await aesGcmDecrypt(this.config.llmKeySecret, row.api_key_enc));
-      } catch {
-        masked = MASKED_FAILED;
-      }
+      const key = row.api_key_enc ?? '';
+      const masked = key ? maskKey(key) : MASKED_FAILED;
       items.push({
         id: row.id,
         name: row.name,
@@ -203,7 +200,7 @@ export class LlmClientAdapter implements LlmClient {
       category,
       baseUrl: input.base_url,
       modelName: input.model_name,
-      apiKeyEnc: await aesGcmEncrypt(this.config.llmKeySecret, input.api_key),
+      apiKeyEnc: input.api_key, // ⚠️ 明文存储
       priority: input.priority,
       enabled: input.enabled,
       timeoutMs: input.timeout_ms,
@@ -237,7 +234,7 @@ export class LlmClientAdapter implements LlmClient {
     for (const [key, column, transform] of mapping) {
       if (patch[key] !== undefined) fields[column] = transform(patch[key]);
     }
-    if (patch.api_key) fields.api_key_enc = await aesGcmEncrypt(this.config.llmKeySecret, patch.api_key);
+    if (patch.api_key) fields.api_key_enc = patch.api_key; // ⚠️ 明文
 
     const exists = await this.repo.findProvider(id);
     if (!exists) return null;
@@ -252,7 +249,7 @@ export class LlmClientAdapter implements LlmClient {
   async testProvider(id: string): Promise<ProviderTestResult> {
     const row = await this.repo.findProvider(id);
     if (!row) throw new Error('provider 不存在');
-    const apiKey = await aesGcmDecrypt(this.config.llmKeySecret, row.api_key_enc);
+    const apiKey = row.api_key_enc ?? ''; // ⚠️ 明文
     const base = row.base_url.replace(/\/+$/, '');
     const isTts = row.category === 'tts';
     const startedAt = Date.now();

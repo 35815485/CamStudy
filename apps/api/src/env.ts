@@ -20,7 +20,8 @@ export interface Env {
   TTS_MAX_PER_RUN?: string;
 
   SESSION_SECRET: string;
-  LLM_KEY_SECRET: string;
+  /** 2026-12 已弃用：API Key 改明文存储，不再需要此 secret。保留字段留作将来可能恢复加密时使用。 */
+  LLM_KEY_SECRET?: string;
 
   /** Cloudflare Workers AI binding（可选；未配置时退化为普通第三方 provider 列表） */
   AI?: { run(model: string, input: Record<string, unknown>): Promise<unknown> };
