@@ -306,7 +306,7 @@ vocabRoutes.post('/vocab/proposals', async (c) => {
   await db.prepare(
     `INSERT INTO vocab_proposals (id, word, suggested_zh, context, subject_code, proposer_id, proposer_name, status, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', datetime('now'))`,
-  ).run(id, word, zh, ctx, code, user.id, user.username ?? user.id.slice(0, 8));
+  ).bind(id, word, zh, ctx, code, user.id, user.username ?? user.id.slice(0, 8)).run();
 
   return ok({ id, status: 'pending', already_exists: false });
 });
@@ -354,7 +354,7 @@ vocabRoutes.post('/admin/vocab/proposals/:id/review', async (c) => {
       vocabId = existing.id;
       await db.prepare(
         `UPDATE vocab_proposals SET status='merged', target_vocab_id=?, reviewed_at=datetime('now') WHERE id=?`,
-      ).run(vocabId, id);
+      ).bind(vocabId, id).run();
     } else {
       vocabId = `v_prop_${randomHex(8)}`;
       const termZh = (body.term_zh ?? proposal.suggested_zh ?? '').slice(0, 100);
@@ -363,16 +363,16 @@ vocabRoutes.post('/admin/vocab/proposals/:id/review', async (c) => {
       await db.prepare(
         `INSERT INTO vocabulary (id, term_en, term_zh, definition_zh, subject_code, source_type, translation_status, status, audio_status)
          VALUES (?, ?, ?, ?, ?, 'proposal', 'human', 'approved', 'none')`,
-      ).run(vocabId, proposal.word, termZh, defZh, subjectCode);
+      ).bind(vocabId, proposal.word, termZh, defZh, subjectCode).run();
       await db.prepare(
         `UPDATE vocab_proposals SET status='approved', target_vocab_id=?, reviewed_at=datetime('now') WHERE id=?`,
-      ).run(vocabId, id);
+      ).bind(vocabId, id).run();
     }
     return ok({ status: 'approved', vocab_id: vocabId });
   } else {
     await db.prepare(
       `UPDATE vocab_proposals SET status='rejected', reviewed_at=datetime('now') WHERE id=?`,
-    ).run(id);
+    ).bind(id).run();
     return ok({ status: 'rejected' });
   }
 });
