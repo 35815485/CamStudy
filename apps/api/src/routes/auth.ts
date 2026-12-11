@@ -70,13 +70,25 @@ authRoutes.get('/me', async (c) => {
   return ok({ user });
 });
 
-/** 极简单 D1 test */
+/** 极简单 D1 test — 彻底排查 */
 authRoutes.get('/ping-db', async (c) => {
   const db = c.env.DB;
-  // 绕过 firstRow，直接 .first()
-  const raw = db.prepare('SELECT COUNT(*) as cnt FROM users').first();
-  const rawKeys = raw && typeof raw === 'object' ? Object.keys(raw as object) : 'not-object';
-  const rawBool = !!raw;
-  const count = await firstRow<{ cnt: number }>(db, 'SELECT COUNT(*) as cnt FROM users');
-  return ok({ raw, rawKeys, rawBool, count });
+  const info: Record<string, unknown> = {};
+
+  // 1. raw .first()
+  info.first = db.prepare('SELECT COUNT(*) as cnt FROM users').first();
+
+  // 2. raw .all()
+  info.all = db.prepare('SELECT COUNT(*) as cnt FROM users').all();
+
+  // 3. .run() SELECT 1 (会报错，run 不支持 SELECT)
+  try { info.run = db.prepare('SELECT 1').run(); } catch (e) { info.runFAIL = String(e); }
+
+  // 4. .exec()
+  try { info.exec = db.exec('SELECT COUNT(*) as cnt FROM users'); } catch (e) { info.execFAIL = String(e); }
+
+  // 5. D1Database 本身的方法
+  info.dbProto = Object.getOwnPropertyNames(Object.getPrototypeOf(db));
+
+  return ok(info);
 });
