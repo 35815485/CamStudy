@@ -75,20 +75,38 @@ authRoutes.get('/ping-db', async (c) => {
   const db = c.env.DB;
   const info: Record<string, unknown> = {};
 
-  // 1. raw .first()
+  // 1. 不同 API 方法
   info.first = db.prepare('SELECT COUNT(*) as cnt FROM users').first();
-
-  // 2. raw .all()
   info.all = db.prepare('SELECT COUNT(*) as cnt FROM users').all();
 
-  // 3. .run() SELECT 1 (会报错，run 不支持 SELECT)
-  try { info.run = db.prepare('SELECT 1').run(); } catch (e) { info.runFAIL = String(e); }
+  // 2. db.query (新 API)
+  try {
+    const r = db.query('SELECT COUNT(*) as cnt FROM users');
+    info.query = r;
+    info.queryType = typeof r;
+    if (r && typeof r === 'object') info.queryKeys = Object.keys(r as object);
+  } catch (e) { info.queryFAIL = String(e); }
 
-  // 4. .exec()
-  try { info.exec = db.exec('SELECT COUNT(*) as cnt FROM users'); } catch (e) { info.execFAIL = String(e); }
+  // 3. db.query + bind
+  try {
+    const r = db.query('SELECT COUNT(*) as cnt FROM users').all();
+    info.queryAll = r;
+  } catch (e) { info.queryAllFAIL = String(e); }
 
-  // 5. D1Database 本身的方法
-  info.dbProto = Object.getOwnPropertyNames(Object.getPrototypeOf(db));
+  // 4. .exec() 看表列表
+  try { info.execTables = db.exec("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"); } catch (e) { info.execTablesFAIL = String(e); }
+
+  // 5. prepare 后 .bind() 再 .first()
+  try { info.bindFirst = db.prepare('SELECT COUNT(*) as cnt FROM users').bind().first(); } catch (e) { info.bindFirstFAIL = String(e); }
+
+  // 6. try inserting a test row + reading it
+  try {
+    db.prepare('CREATE TABLE IF NOT EXISTS d1_test (val TEXT)').run();
+    db.prepare("INSERT INTO d1_test (val) VALUES ('hello')").run();
+    info.insertOK = true;
+    const r = db.prepare('SELECT val FROM d1_test LIMIT 1').first();
+    info.insertThenFirst = r;
+  } catch (e) { info.insertFAIL = String(e); }
 
   return ok(info);
 });
