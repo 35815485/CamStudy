@@ -420,3 +420,62 @@ vocabRoutes.post('/admin/vocab/proposals/:id/review', async (c) => {
     return ok({ status: 'rejected' });
   }
 });
+
+// ========== Admin 清理端点 ==========
+
+/** admin 删除一条 vocabulary（硬删：级联清 reviews/sources/proposals 关联） */
+vocabRoutes.delete('/admin/vocab/:id', async (c) => {
+  await requireRole(c, 'admin');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+
+  const row = await firstRow<{ id: string; term_en: string }>(
+    db, 'SELECT id, term_en FROM vocabulary WHERE id=?', [id],
+  );
+  if (!row) throw new ApiError('NOT_FOUND', '词汇不存在');
+
+  // 级联清理
+  await db.prepare(`DELETE FROM vocab_reviews WHERE vocab_id=?`).bind(id).run();
+  await db.prepare(`DELETE FROM vocab_sources WHERE vocab_id=?`).bind(id).run();
+  await db.prepare(`DELETE FROM vocabulary WHERE id=?`).bind(id).run();
+  // proposals 的 target_vocab_id 设 NULL（保留申请记录，但不再关联已删词汇）
+  await db.prepare(`UPDATE vocab_proposals SET target_vocab_id=NULL, status='rejected', reviewed_at=datetime('now') WHERE target_vocab_id=?`).bind(id).run();
+
+  return ok({ deleted: id, term_en: row.term_en });
+});
+
+/** admin 批量清理 proposals（按 status 删除）
+ *  POST /admin/vocab/proposals/cleanup
+ *  body: { status?: 'pending'|'approved'|'merged'|'rejected', all?: boolean }
+ */
+vocabRoutes.post('/admin/vocab/proposals/cleanup', async (c) => {
+  await requireRole(c, 'admin');
+  const db = c.env.DB;
+  const body = await c.req.json<{ status?: string; all?: boolean; older_than_days?: number }>();
+
+  let where: string;
+  const bindings: unknown[] = [];
+
+  if (body.all) {
+    where = `WHERE 1=1`;
+  } else if (body.status && ['pending', 'approved', 'merged', 'rejected'].includes(body.status)) {
+    where = `WHERE status=?`;
+    bindings.push(body.status);
+  } else {
+    throw new ApiError('VALIDATION_FAIL', '必须提供 status 或 all=true');
+  }
+
+  if (body.older_than_days && body.older_than_days > 0) {
+    where += ` AND created_at < datetime('now', ?)`;
+    bindings.push(`-${body.older_than_days} days`);
+  }
+
+  const before = await firstRow<{ cnt: number }>(db, `SELECT COUNT(*) AS cnt FROM vocab_proposals ${where}`, bindings);
+  await db.prepare(`DELETE FROM vocab_proposals ${where}`).bind(...bindings).run();
+
+  return ok({
+    deleted: before?.cnt ?? 0,
+    filter: body.all ? 'all' : body.status,
+    older_than_days: body.older_than_days ?? null,
+  });
+});
