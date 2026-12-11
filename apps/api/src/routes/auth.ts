@@ -164,5 +164,26 @@ authRoutes.post('/fix-db', async (c) => {
     debug.dbRawFirst = `FAIL: ${(e as Error).message}`;
   }
 
-  return ok({ results, debug });
+  // 5. 检查 vocab_proposals 表和 admin 查询（诊断用）
+  const debug2: Record<string, unknown> = {};
+  try {
+    const portRows = await ports.repositories.vocab.listProposals?.();
+    debug2.portProposals = portRows;
+  } catch (e) {
+    debug2.portProposals = `FAIL: ${(e as Error).message}`;
+  }
+  try {
+    // 直接用 db.prepare 查 vocab_proposals
+    const count = db.prepare("SELECT COUNT(*) as cnt FROM vocab_proposals").first();
+    debug2.vpCountRaw = count;
+    // 用 repository 方式查（因为它用正确的 all()）
+    const allVp = db.prepare("SELECT * FROM vocab_proposals LIMIT 5").all();
+    debug2.vpAll = allVp;
+    debug2.vpAllType = Array.isArray(allVp) ? 'array' : typeof allVp;
+    debug2.vpAllIsArray = Array.isArray(allVp);
+  } catch (e) {
+    debug2.vpDiag = `FAIL: ${(e as Error).message}`;
+  }
+
+  return ok({ results, debug, debug2 });
 });
