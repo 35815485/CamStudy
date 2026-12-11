@@ -73,6 +73,10 @@ authRoutes.get('/me', async (c) => {
 /** 极简单 D1 test */
 authRoutes.get('/ping-db', async (c) => {
   const db = c.env.DB;
+  // 绕过 firstRow，直接 .first()
+  const raw = db.prepare('SELECT COUNT(*) as cnt FROM users').first();
+  const rawKeys = raw && typeof raw === 'object' ? Object.keys(raw as object) : 'not-object';
+  const rawBool = !!raw;
   const count = await firstRow<{ cnt: number }>(db, 'SELECT COUNT(*) as cnt FROM users');
-  return ok({ count });
+  return ok({ raw, rawKeys, rawBool, count });
 });
