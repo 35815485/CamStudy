@@ -1160,12 +1160,10 @@ onMounted(() => {
               @click="removeProvider(provider)"
             >删除</button>
             <button class="btn ghost" type="button" :disabled="testingIds.includes(provider.id)" @click="testProvider(provider)">
-              {{ testingIds.includes(provider.id) ? '测试中…' : '连通性测试' }}
+              {{ testingIds.includes(provider.id) ? '测试中…' : '测试' }}
             </button>
+            <button class="btn ghost" type="button" @click="loadLogs">日志</button>
           </div>
-        </div>
-        <div class="btn-row" style="margin-top: 1rem">
-          <button class="btn ghost" type="button" @click="loadLogs">查看调用日志</button>
         </div>
         <pre v-if="logs.length" class="payload">{{ JSON.stringify(logs.slice(0, 10), null, 2) }}</pre>
       </div>
