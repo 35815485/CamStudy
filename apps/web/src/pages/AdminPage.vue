@@ -1185,7 +1185,7 @@ onMounted(() => {
             <button class="btn primary" type="button" @click="openProposalApprove(p)">通过（自动建词条）</button>
             <button class="btn ghost" type="button" @click="reviewProposal(p.id, 'reject')">驳回</button>
           </div>
-          <div v-if="p.status === 'pending'" class="proposal-form" :id="'pf-' + p.id">
+          <div v-if="p.status === 'pending' && proposalForms[p.id]" class="proposal-form" :id="'pf-' + p.id">
             <input v-model="proposalForms[p.id].term_zh" class="input" placeholder="中文释义（必填）" />
             <input v-model="proposalForms[p.id].definition_zh" class="input" placeholder="详细定义（可选）" />
             <input v-model="proposalForms[p.id].subject_code" class="input" placeholder="科目代码，如 0625（可选）" />
