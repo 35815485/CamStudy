@@ -131,11 +131,21 @@ authRoutes.get('/d1-debug', async (c) => {
     info.sqliteVersion = v;
   } catch (e) { info.versionFAIL = (e as Error).message; }
 
-  // 9. 用 raw() 看看（如果存在）
+  // 9. 用 .raw() 看看
   try {
-    const r = db.prepare("SELECT 1 as one");
-    info.statementMethods = Object.getOwnPropertyNames(Object.getPrototypeOf(r));
-  } catch (e) { info.stmtFAIL = (e as Error).message; }
+    const stmt = db.prepare("SELECT id, username FROM users WHERE username='seedadmin007'");
+    info.rawResult = stmt.raw();
+    info.rawResultType = typeof info.rawResult;
+    if (info.rawResult && typeof info.rawResult === 'object') {
+      info.rawResultKeys = Object.keys(info.rawResult as object);
+      // raw 可能返回二维数组 [[value1, value2], ...]
+      // 让我 try 把值展开
+      const val = info.rawResult;
+      if (Array.isArray(val)) {
+        info.rawResultFirstRow = val[0] if val.length > 0 else 'empty-array';
+      }
+    }
+  } catch (e) { info.rawFAIL = (e as Error).message; }
 
   // 10. 检查是不是 Pages 代理层在搞鬼：请求是否真的到达 Worker?
   info.requestUrl = c.req.url;
