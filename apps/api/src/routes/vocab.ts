@@ -278,7 +278,12 @@ vocabRoutes.post('/vocab/reviews/:vocabId', async (c) => {
 
 // ========== 词汇申请（学生划词遇到不在表里的词 → 一键申请） ==========
 
-/** 学生提交一个词汇申请（幂等：同一学生同一词 pending 状态直接返回） */
+/** 学生提交一个词汇申请（幂等：同一学生同一词 pending/approved 直接返回）
+ *
+ * 自动通过逻辑：如果 master vocabulary 表已有同词条目 → proposal 标记 merged
+ *              如果 master 没有该词 → 自动创建 vocabulary 条目 + proposal 标记 approved
+ * admin 后台仍可看到全部 proposal 记录，用于后续清理/修正。
+ */
 vocabRoutes.post('/vocab/proposals', async (c) => {
   const user = await requireUser(c);
   const db = c.env.DB;
@@ -291,36 +296,75 @@ vocabRoutes.post('/vocab/proposals', async (c) => {
   const code = (body.subject_code ?? '').slice(0, 16) || null;
   const zh = (body.suggested_zh ?? '').slice(0, 100) || null;
 
-  // 幂等：同一学生同一词有 pending → 直接返回 existing
+  // 幂等：同一学生同一词有 pending/approved → 直接返回 existing
   const existing = await firstRow<{ id: string; status: string }>(
     db,
-    `SELECT id, status FROM vocab_proposals WHERE word=? AND proposer_id=? AND status IN ('pending','approved') LIMIT 1`,
+    `SELECT id, status FROM vocab_proposals WHERE word=? AND proposer_id=? AND status IN ('pending','approved','merged') LIMIT 1`,
     [word, user.id],
   );
   if (existing) {
     return ok({ id: existing.id, status: existing.status, already_exists: true });
   }
 
-  // 创建申请
-  const id = `vp_${randomHex(10)}`;
-  await db.prepare(
-    `INSERT INTO vocab_proposals (id, word, suggested_zh, context, subject_code, proposer_id, proposer_name, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', datetime('now'))`,
-  ).bind(id, word, zh, ctx, code, user.id, user.username ?? user.id.slice(0, 8)).run();
+  // 先查 master vocabulary 表有没有这个词（自动关联）
+  const existingVocab = await firstRow<{ id: string }>(
+    db, `SELECT id FROM vocabulary WHERE lower(term_en)=? LIMIT 1`, [word],
+  );
 
-  return ok({ id, status: 'pending', already_exists: false });
+  const proposalId = `vp_${randomHex(10)}`;
+  let targetVocabId: string | null = null;
+  let finalStatus: 'approved' | 'merged' = 'merged';
+
+  if (existingVocab) {
+    // master 已有 → proposal 直接 merged 到现有条目
+    targetVocabId = existingVocab.id;
+    finalStatus = 'merged';
+  } else {
+    // master 没有 → 自动创建 vocabulary 条目
+    targetVocabId = `v_prop_${randomHex(8)}`;
+    await db.prepare(
+      `INSERT INTO vocabulary (id, term_en, term_zh, definition_zh, subject_code, source_type, translation_status, status, audio_status)
+       VALUES (?, ?, ?, ?, ?, 'proposal', 'human', 'approved', 'none')`,
+    ).bind(targetVocabId, word, zh ?? '', null, code).run();
+    finalStatus = 'approved';
+  }
+
+  // 创建 proposal 记录（已自动审核通过）
+  await db.prepare(
+    `INSERT INTO vocab_proposals (id, word, suggested_zh, context, subject_code, proposer_id, proposer_name, status, target_vocab_id, created_at, reviewed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))`,
+  ).bind(proposalId, word, zh, ctx, code, user.id, user.username ?? user.id.slice(0, 8), finalStatus, targetVocabId).run();
+
+  return ok({
+    id: proposalId,
+    status: finalStatus,
+    target_vocab_id: targetVocabId,
+    already_exists: false,
+    auto_approved: true,
+  });
 });
 
-/** admin 查看 pending 申请（按申请数降序） */
+/** admin 查看全部词汇申请（pending/approved/merged/rejected），按申请数降序
+ *  - pending：还没自动处理或 admin 明确留待审核的
+ *  - approved：自动通过、已进 master vocabulary
+ *  - merged：master 本来就有，只是关联上了
+ *  - rejected：admin 手动拒绝过的
+ */
 vocabRoutes.get('/admin/vocab/proposals', async (c) => {
   await requireRole(c, 'admin');
   const db = c.env.DB;
+  const statusFilter = new URL(c.req.url).searchParams.get('status');
+  const validStatuses = new Set(['pending', 'approved', 'merged', 'rejected']);
+  const whereClause = validStatuses.has(statusFilter ?? '')
+    ? `WHERE p.status='${statusFilter}'`
+    : `WHERE p.status IN ('pending','approved','merged')`;
+
   const rows = await allRows(db,
     `SELECT p.id, p.word, p.suggested_zh, p.context, p.subject_code, p.proposer_name,
             p.status, p.created_at, p.reviewed_at, p.target_vocab_id,
-            (SELECT COUNT(*) FROM vocab_proposals p2 WHERE p2.word=p.word AND p2.status='pending') AS pending_count
+            (SELECT COUNT(*) FROM vocab_proposals p2 WHERE p2.word=p.word AND p2.status IN ('pending','approved')) AS pending_count
      FROM vocab_proposals p
-     WHERE p.status='pending'
+     ${whereClause}
      ORDER BY pending_count DESC, p.created_at DESC
      LIMIT 200`
   );
