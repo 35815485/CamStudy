@@ -274,3 +274,102 @@ vocabRoutes.post('/vocab/reviews/:vocabId', async (c) => {
   const result = await reviewVocabTerm(repo, user.id, vocabId, body.rating as VocabRating);
   return ok({ review: result });
 });
+
+// ========== 词汇申请（学生划词遇到不在表里的词 → 一键申请） ==========
+
+/** 学生提交一个词汇申请（幂等：同一学生同一词 pending 状态直接返回） */
+vocabRoutes.post('/vocab/proposals', async (c) => {
+  const user = await requireUser(c);
+  const db = c.env.DB;
+  const body = await c.req.json<{ word: string; context?: string; subject_code?: string; suggested_zh?: string }>();
+  if (!body.word || body.word.trim().length < 2 || body.word.trim().length > 60) {
+    throw new ApiError('VALIDATION_FAIL', 'word 长度 2-60');
+  }
+  const word = body.word.trim().toLowerCase();
+  const ctx = (body.context ?? '').slice(0, 200);
+  const code = (body.subject_code ?? '').slice(0, 16) || null;
+  const zh = (body.suggested_zh ?? '').slice(0, 100) || null;
+
+  // 幂等：同一学生同一词有 pending → 直接返回 existing
+  const existing = db.prepare(
+    `SELECT id, status FROM vocab_proposals WHERE word=? AND proposer_id=? AND status IN ('pending','approved') LIMIT 1`,
+  ).bind(word, user.id).first() as { id: string; status: string } | null;
+  if (existing) {
+    return ok({ id: existing.id, status: existing.status, already_exists: true });
+  }
+
+  // 创建申请
+  const id = `vp_${randomHex(10)}`;
+  db.prepare(
+    `INSERT INTO vocab_proposals (id, word, suggested_zh, context, subject_code, proposer_id, proposer_name, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', datetime('now'))`,
+  ).run(id, word, zh, ctx, code, user.id, user.username ?? user.id.slice(0, 8));
+
+  return ok({ id, status: 'pending', already_exists: false });
+});
+
+/** admin 查看 pending 申请（按申请数降序） */
+vocabRoutes.get('/admin/vocab/proposals', async (c) => {
+  await requireRole(c, 'admin');
+  const db = c.env.DB;
+  const rows = db.prepare(
+    `SELECT p.id, p.word, p.suggested_zh, p.context, p.subject_code, p.proposer_name,
+            p.status, p.created_at, p.reviewed_at, p.target_vocab_id,
+            (SELECT COUNT(*) FROM vocab_proposals p2 WHERE p2.word=p.word AND p2.status='pending') AS pending_count
+     FROM vocab_proposals p
+     WHERE p.status='pending'
+     ORDER BY pending_count DESC, p.created_at DESC
+     LIMIT 200`,
+  ).all() as Array<Record<string, unknown>>;
+  return ok({ proposals: rows });
+});
+
+/** admin 审核：approve → 自动建 vocabulary 条目 + 关联，reject 直接改状态 */
+vocabRoutes.post('/admin/vocab/proposals/:id/review', async (c) => {
+  await requireRole(c, 'admin');
+  const db = c.env.DB;
+  const id = c.req.param('id');
+  const body = await c.req.json<{ action: 'approve' | 'reject'; term_zh?: string; definition_zh?: string; subject_code?: string }>();
+  if (!['approve', 'reject'].includes(body.action)) {
+    throw new ApiError('VALIDATION_FAIL', 'action 必须是 approve 或 reject');
+  }
+
+  const proposal = db.prepare('SELECT * FROM vocab_proposals WHERE id=?').bind(id).first() as {
+    id: string; word: string; suggested_zh: string | null; subject_code: string | null; status: string;
+  } | null;
+  if (!proposal) throw new ApiError('NOT_FOUND', '申请不存在');
+  if (proposal.status !== 'pending') throw new ApiError('VALIDATION_FAIL', '该申请已处理');
+
+  if (body.action === 'approve') {
+    // 检查 vocabulary 表是否已有同词条目（避免重复）
+    const existing = db.prepare(
+      `SELECT id FROM vocabulary WHERE lower(term_en)=? LIMIT 1`,
+    ).bind(proposal.word).first() as { id: string } | null;
+
+    let vocabId: string;
+    if (existing) {
+      vocabId = existing.id;
+      db.prepare(
+        `UPDATE vocab_proposals SET status='merged', target_vocab_id=?, reviewed_at=datetime('now') WHERE id=?`,
+      ).run(vocabId, id);
+    } else {
+      vocabId = `v_prop_${randomHex(8)}`;
+      const termZh = (body.term_zh ?? proposal.suggested_zh ?? '').slice(0, 100);
+      const defZh = (body.definition_zh ?? '').slice(0, 500) || null;
+      const subjectCode = (body.subject_code ?? proposal.subject_code ?? '').slice(0, 16) || null;
+      db.prepare(
+        `INSERT INTO vocabulary (id, term_en, term_zh, definition_zh, subject_code, source_type, translation_status, status, audio_status)
+         VALUES (?, ?, ?, ?, ?, 'proposal', 'human', 'approved', 'none')`,
+      ).run(vocabId, proposal.word, termZh, defZh, subjectCode);
+      db.prepare(
+        `UPDATE vocab_proposals SET status='approved', target_vocab_id=?, reviewed_at=datetime('now') WHERE id=?`,
+      ).run(vocabId, id);
+    }
+    return ok({ status: 'approved', vocab_id: vocabId });
+  } else {
+    db.prepare(
+      `UPDATE vocab_proposals SET status='rejected', reviewed_at=datetime('now') WHERE id=?`,
+    ).run(id);
+    return ok({ status: 'rejected' });
+  }
+});

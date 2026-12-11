@@ -48,6 +48,8 @@ const popover = ref<{ x: number; y: number; show: boolean }>({ x: 0, y: 0, show:
 const loading = ref(false);
 const match = ref<LookupMatch | null>(null);
 const bookmarkState = ref(false);
+const proposalState = ref<'idle' | 'submitting' | 'done'>('idle');
+const selText = ref('');
 
 let debounceTimer: number | null = null;
 const popoverEl = ref<HTMLElement | null>(null);
@@ -55,6 +57,7 @@ const popoverEl = ref<HTMLElement | null>(null);
 function hidePopover(): void {
   popover.value.show = false;
   match.value = null;
+  proposalState.value = 'idle';
 }
 
 function updateFromSelection(): void {
@@ -76,6 +79,8 @@ function updateFromSelection(): void {
     popover.value.y = rect.bottom + window.scrollY + 8;
     popover.value.show = true;
     loading.value = true;
+    selText.value = text;
+    proposalState.value = 'idle';
 
     try {
       const candidates = extractCandidates(text);
@@ -101,6 +106,22 @@ async function doBookmark(): Promise<void> {
     await api(`/vocab/${match.value.vocab_id}/bookmark`, { method: 'POST' });
     bookmarkState.value = true;
   } catch { /* 静默失败 */ }
+}
+
+async function doPropose(): Promise<void> {
+  if (proposalState.value !== 'idle') return;
+  const text = (match.value?.word ?? selText.value).trim();
+  if (!text || text.length < 2) return;
+  proposalState.value = 'submitting';
+  try {
+    await api('/vocab/proposals', {
+      method: 'POST',
+      json: { word: text, context: selText.value.slice(0, 200) },
+    });
+    proposalState.value = 'done';
+  } catch {
+    proposalState.value = 'idle';
+  }
 }
 
 // 点击 popover 外部则关闭
@@ -172,7 +193,19 @@ const audioUrl = computed(() => {
         <div class="popover-head">
           <strong>{{ match.word }}</strong>
         </div>
-        <p class="muted small">📝 不在 CamStudy 词汇表中，无法加入生词本。</p>
+        <p v-if="proposalState === 'done'" class="muted small">✅ 已提交申请，管理员审核通过后会自动加入词汇表。</p>
+        <template v-else>
+          <p class="muted small">📝 不在 CamStudy 词汇表中。</p>
+          <div class="popover-actions">
+            <button
+              v-if="proposalState === 'idle'"
+              class="btn ghost small-btn"
+              type="button"
+              @click="doPropose"
+            >📝 申请加入词汇表</button>
+            <span v-else class="badge">提交中…</span>
+          </div>
+        </template>
       </template>
 
       <button class="popover-close" type="button" @click="hidePopover">✕</button>
