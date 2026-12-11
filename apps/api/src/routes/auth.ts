@@ -129,31 +129,26 @@ authRoutes.post('/fix-db', async (c) => {
     results.push(`fill missing email FAIL: ${e}`);
   }
 
-  // 4. 查询当前状态（用 raw 试下）
-  try {
-    const rows = db.prepare("SELECT username, role, email FROM users WHERE username IN ('admin','seedadmin007')").raw();
-    results.push(`current state (raw): ${JSON.stringify(rows)}`);
-  } catch (e) {
-    results.push(`query raw FAIL: ${e}`);
-  }
+  // 4. 查询当前状态（直接用 console 调试 + 返回更多信息）
+  const debug = {
+    count: null as unknown,
+    countKeys: [] as string[],
+    seed: null as unknown,
+    seedKeys: [] as string[],
+  };
   try {
     const rows2 = db.prepare("SELECT COUNT(*) as cnt FROM users").first();
-    results.push(`users count: ${JSON.stringify(rows2)}`);
+    debug.count = rows2;
+    debug.countKeys = rows2 ? Object.keys(rows2 as object) : [];
   } catch (e) {
-    results.push(`count FAIL: ${e}`);
+    debug.count = `FAIL: ${e}`;
   }
   try {
-    const rows3 = db.prepare("PRAGMA table_info(users)").all();
-    results.push(`users columns: ${JSON.stringify(rows3)}`);
+    const rows4 = db.prepare("SELECT id, username, role FROM users WHERE username=?").bind('seedadmin007').first();
+    debug.seed = rows4;
+    debug.seedKeys = rows4 ? Object.keys(rows4 as object) : [];
   } catch (e) {
-    results.push(`pragma FAIL: ${e}`);
+    debug.seed = `FAIL: ${e}`;
   }
-  try {
-    const rows4 = db.prepare("SELECT id FROM users WHERE username=?").bind('seedadmin007').first();
-    results.push(`seedadmin007 by bind: ${JSON.stringify(rows4)}`);
-  } catch (e) {
-    results.push(`bind FAIL: ${e}`);
-  }
-
-  return ok({ results });
+  return ok({ results, debug });
 });
