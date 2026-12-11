@@ -146,6 +146,33 @@ label.block {
   align-items: end;
 }
 
+/* 新增 provider 表单：强制单列竖排 */
+.provider-form {
+  grid-template-columns: 1fr !important;
+  max-width: 480px;
+}
+.provider-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-weight: 500;
+  font-size: 0.85rem;
+  color: #374151;
+}
+.provider-form .input {
+  width: 100%;
+  box-sizing: border-box;
+}
+/* 优先级 + 能力：最后一行并排（宽屏两列，窄屏变单列） */
+.form-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+}
+@media (max-width: 520px) {
+  .form-row-2 { grid-template-columns: 1fr; }
+}
+
 .btn {
   padding: 0.4rem 0.9rem;
   border-radius: 8px;

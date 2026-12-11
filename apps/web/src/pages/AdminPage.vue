@@ -1075,7 +1075,7 @@ onMounted(() => {
 
       <div class="card">
         <h2>新增 provider</h2>
-        <div class="form-grid">
+        <div class="form-grid provider-form">
           <label>名称<input v-model="providerForm.name" class="input" /></label>
           <label>
             类型
@@ -1085,17 +1085,19 @@ onMounted(() => {
               <option value="third_party_free">third_party_free</option>
             </select>
           </label>
-          <label>Base URL<input v-model="providerForm.base_url" class="input" /></label>
-          <label>模型<input v-model="providerForm.model_name" class="input" /></label>
-          <label>API Key<input v-model="providerForm.api_key" class="input" type="password" /></label>
-          <label>优先级<input v-model.number="providerForm.priority" class="input" type="number" min="1" /></label>
-          <label>
-            能力
-            <select v-model="providerForm.capability" class="input">
-              <option value="strong">strong</option>
-              <option value="weak">weak</option>
-            </select>
-          </label>
+          <label>Base URL<input v-model="providerForm.base_url" class="input" placeholder="https://api.example.com/v1" /></label>
+          <label>模型<input v-model="providerForm.model_name" class="input" placeholder="glm-4 / deepseek-chat / sensenova..." /></label>
+          <label>API Key<input v-model="providerForm.api_key" class="input" type="password" placeholder="sk-..." /></label>
+          <div class="form-row-2">
+            <label>优先级<input v-model.number="providerForm.priority" class="input" type="number" min="1" /></label>
+            <label>
+              能力
+              <select v-model="providerForm.capability" class="input">
+                <option value="strong">strong（可用作主力）</option>
+                <option value="weak">weak（仅作降级）</option>
+              </select>
+            </label>
+          </div>
         </div>
         <div class="btn-row">
           <button class="btn primary" type="button" @click="addProvider">添加</button>
