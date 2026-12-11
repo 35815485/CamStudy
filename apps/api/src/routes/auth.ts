@@ -4,6 +4,7 @@ import type { AppEnv } from '../env';
 import { DuplicateUsernameError } from '../ports';
 import { ApiError, ok, parseJson } from '../lib/http';
 import { pbkdf2Hash, randomHex } from '../lib/crypto';
+import { firstRow } from '../adapters/d1/common';
 import {
   buildClearCookie,
   buildSessionCookie,
@@ -67,4 +68,11 @@ authRoutes.post('/logout', async (c) => {
 authRoutes.get('/me', async (c) => {
   const user = await requireUser(c);
   return ok({ user });
+});
+
+/** 极简单 D1 test */
+authRoutes.get('/ping-db', async (c) => {
+  const db = c.env.DB;
+  const count = await firstRow<{ cnt: number }>(db, 'SELECT COUNT(*) as cnt FROM users');
+  return ok({ count });
 });
