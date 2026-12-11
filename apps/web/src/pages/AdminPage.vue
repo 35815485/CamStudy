@@ -124,6 +124,10 @@ const providerForm = ref({
 });
 /** 正在编辑的 provider id；null 表示新增模式 */
 const editingProviderId = ref<string | null>(null);
+/** 连通性测试结果缓存：provider.id → {ok, latency_ms, status, error} */
+const providerTestResults = ref<Record<string, { ok: boolean; latency_ms: number; status?: number; error?: string }>>({});
+/** 正在跑连通性测试的 provider ids */
+const testingIds = ref<string[]>([]);
 
 const isAdmin = computed(() => currentUser.value?.role === 'admin');
 
@@ -395,9 +399,21 @@ async function toggleProvider(provider: ProviderItem): Promise<void> {
 
 async function testProvider(provider: ProviderItem): Promise<void> {
   await guard(async () => {
-    const data = await api<Record<string, unknown>>(`/admin/llm/providers/${provider.id}/test`, { method: 'POST' });
-    message.value = `连通性测试：${JSON.stringify(data)}`;
-    await loadProviders();
+    if (testingIds.value.includes(provider.id)) return;
+    testingIds.value.push(provider.id);
+    try {
+      const data = await api<{ ok: boolean; latency_ms: number; status?: number; error?: string }>(
+        `/admin/llm/providers/${provider.id}/test`,
+        { method: 'POST' }
+      );
+      providerTestResults.value[provider.id] = data;
+      message.value = data.ok
+        ? `✅ 连通性 OK · ${data.latency_ms}ms`
+        : `❌ 连通性失败 · ${data.error ?? `HTTP ${data.status}`}`;
+    } finally {
+      testingIds.value = testingIds.value.filter((id) => id !== provider.id);
+      await loadProviders();
+    }
   });
 }
 
@@ -1126,12 +1142,26 @@ onMounted(() => {
           </div>
           <p class="small">{{ provider.name }} · {{ provider.model_name }} · {{ provider.base_url }}</p>
           <p class="small muted">Key：{{ provider.api_key_masked }}</p>
-          <p v-if="provider.last_error" class="small badge bad">{{ provider.last_error }}</p>
+          <p v-if="provider.last_error" class="small badge bad">最近错误：{{ provider.last_error }}</p>
+          <div v-if="providerTestResults[provider.id]" class="small"
+               :class="providerTestResults[provider.id].ok ? 'badge ok' : 'badge bad'">
+            连通性：{{ providerTestResults[provider.id].ok
+              ? `✅ OK · ${providerTestResults[provider.id].latency_ms}ms`
+              : `❌ 失败 · ${providerTestResults[provider.id].error ?? providerTestResults[provider.id].status}` }}
+          </div>
           <div class="btn-row">
             <button class="btn" type="button" @click="toggleProvider(provider)">{{ provider.enabled ? '停用' : '启用' }}</button>
-            <button class="btn ghost" type="button" @click="testProvider(provider)">连通性测试</button>
             <button class="btn ghost" type="button" @click="editProvider(provider)">修改</button>
-            <button class="btn ghost danger" type="button" @click="removeProvider(provider)">删除</button>
+            <button
+              class="btn ghost danger"
+              type="button"
+              :disabled="provider.enabled"
+              :title="provider.enabled ? '请先停用再删除' : '删除此 provider'"
+              @click="removeProvider(provider)"
+            >删除</button>
+            <button class="btn ghost" type="button" :disabled="testingIds.includes(provider.id)" @click="testProvider(provider)">
+              {{ testingIds.includes(provider.id) ? '测试中…' : '连通性测试' }}
+            </button>
           </div>
         </div>
         <div class="btn-row" style="margin-top: 1rem">
