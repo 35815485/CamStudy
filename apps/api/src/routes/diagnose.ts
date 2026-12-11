@@ -145,5 +145,48 @@ diagnoseRoutes.get('/diagnose/d1', async (c) => {
     result['table_exists_err'] = String(e);
   }
 
+  // 11. INSERT test A: statement.run() with spread args (same pattern as vocab.ts)
+  try {
+    const id = `vp_test_${Date.now()}`;
+    const r = await db.prepare(
+      `INSERT INTO vocab_proposals (id, word, suggested_zh, context, subject_code, proposer_id, proposer_name, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', datetime('now'))`,
+    ).run(id, 'testword', '测试中文', 'test context', 'biology', 'usr_test', 'testuser');
+    result['insert_A_run'] = r;
+  } catch (e: unknown) {
+    result['insert_A_run_err'] = String(e);
+  }
+
+  // 12. INSERT test B: statement.bind().run() (explicit bind)
+  try {
+    const id = `vp_test_${Date.now() + 1}`;
+    const r = await db.prepare(
+      `INSERT INTO vocab_proposals (id, word, suggested_zh, context, subject_code, proposer_id, proposer_name, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', datetime('now'))`,
+    ).bind(id, 'testword2', '测试2', 'ctx2', 'physics', 'usr_test', 'testuser2').run();
+    result['insert_B_bind_run'] = r;
+  } catch (e: unknown) {
+    result['insert_B_bind_run_err'] = String(e);
+  }
+
+  // 13. INSERT test C: simple INSERT with minimal columns
+  try {
+    const id = `vp_test_${Date.now() + 2}`;
+    const r = await db.prepare(
+      `INSERT INTO vocab_proposals (id, word, proposer_id, status, created_at) VALUES (?, ?, ?, 'pending', datetime('now'))`,
+    ).run(id, 'simpleword', 'usr_test');
+    result['insert_C_simple'] = r;
+  } catch (e: unknown) {
+    result['insert_C_simple_err'] = String(e);
+  }
+
+  // 14. 最终验证 COUNT
+  try {
+    const r = await db.prepare(countSql).first<{ cnt: number }>();
+    result['final_count'] = r;
+  } catch (e: unknown) {
+    result['final_count_err'] = String(e);
+  }
+
   return ok({ diagnose: result });
 });
