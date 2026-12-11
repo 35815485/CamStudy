@@ -84,6 +84,16 @@ const error = ref('');
 // ===== vocab tab 用的 computed（避免模板里写复杂表达式） =====
 const pendingProposals = computed(() => proposals.value.filter((p) => p.status === 'pending'));
 const approvedProposals = computed(() => proposals.value.filter((p) => p.status !== 'pending'));
+/** status 筛选：空 = 全部 */
+const proposalStatusFilter = ref<'' | 'pending' | 'approved' | 'merged' | 'rejected'>('');
+const filteredProposals = computed(() =>
+  proposalStatusFilter.value ? proposals.value.filter((p) => p.status === proposalStatusFilter.value) : proposals.value,
+);
+const statusCounts = computed(() => {
+  const c = { total: proposals.value.length, pending: 0, approved: 0, merged: 0, rejected: 0 };
+  for (const p of proposals.value) c[p.status as keyof typeof c] = (c[p.status as keyof typeof c] ?? 0) + 1;
+  return c;
+});
 const message = ref('');
 
 const subjects = ref<SubjectDto[]>([]);
@@ -94,12 +104,14 @@ const pendingVocab = ref<VocabItem[]>([]);
 const proposals = ref<Array<{
   id: string;
   word: string;
-  suggested_zh?: string;
+  suggested_zh?: string | null;
   context?: string;
-  subject_code?: string;
+  subject_code?: string | null;
   proposer_name: string;
   pending_count: number;
   created_at: string;
+  reviewed_at?: string | null;
+  target_vocab_id?: string | null;
   status: string;
 }>>([]);
 /** 每个 proposal 的审批表单临时值 */
@@ -1167,23 +1179,45 @@ onMounted(() => {
     <template v-if="tab === 'vocab'">
       <!-- 学生划词申请 -->
       <div class="card">
-        <h2>📋 学生词汇申请（{{ pendingProposals.length }} 待审核）</h2>
-        <p class="small muted">来源：学生在题目/大纲中划词 "📝 申请加入词汇表"。按申请人数降序，最热的排最前。</p>
+        <h2>📋 学生词汇申请
+          <span class="muted small">
+            共 {{ statusCounts.total }} 条
+            <span v-if="statusCounts.pending"> · {{ statusCounts.pending }} 待审核</span>
+            <span v-if="statusCounts.approved"> · {{ statusCounts.approved }} 已自动通过</span>
+            <span v-if="statusCounts.merged"> · {{ statusCounts.merged }} 已关联</span>
+            <span v-if="statusCounts.rejected"> · {{ statusCounts.rejected }} 已驳回</span>
+          </span>
+        </h2>
+        <p class="small muted">学生在划词弹窗中申请 → 自动进词汇表（无翻译则 AI 翻译）。admin 可查看全部申请记录，手动清理或修正。</p>
         <div class="btn-row" style="margin-bottom: 0.6rem">
-          <button class="btn ghost" type="button" @click="loadProposals">刷新</button>
+          <button
+            v-for="opt in [['', '全部'], ['pending', '待审核'], ['approved', '已通过'], ['merged', '已关联'], ['rejected', '已驳回']]"
+            :key="opt[0]"
+            class="btn ghost small-btn"
+            :class="{ primary: proposalStatusFilter === opt[0] }"
+            type="button"
+            @click="proposalStatusFilter = opt[0] as typeof proposalStatusFilter"
+          >{{ opt[1] }}</button>
+          <span class="flex-grow"></span>
+          <button class="btn ghost" type="button" @click="loadProposals">🔄 刷新</button>
         </div>
         <p v-if="proposals.length === 0" class="small muted">暂无申请。让学生在做题/看大纲时划词试试～</p>
-        <div v-for="p in proposals" :key="p.id" class="draft-item">
+        <p v-else-if="filteredProposals.length === 0" class="small muted">当前筛选下没有记录。</p>
+        <div v-for="p in filteredProposals" :key="p.id" class="draft-item">
           <div class="small muted">
             {{ p.proposer_name }} · {{ p.created_at }}
             <span v-if="p.pending_count > 1" class="badge ok">{{ p.pending_count }} 人申请</span>
-            <span class="badge" :class="p.status === 'pending' ? 'bad' : 'ok'">{{ p.status }}</span>
+            <span class="badge" :class="p.status === 'pending' ? 'bad' : p.status === 'approved' ? 'ok' : 'warn'">{{ p.status }}</span>
           </div>
           <p class="small">
             <strong>{{ p.word }}</strong>
             <span v-if="p.subject_code" class="muted"> · {{ p.subject_code }}</span>
           </p>
-          <p v-if="p.suggested_zh" class="small muted">学生建议释义：{{ p.suggested_zh }}</p>
+          <p v-if="p.suggested_zh" class="small">
+            <span class="muted">释义：</span>{{ p.suggested_zh }}
+            <span v-if="p.status === 'approved'" class="badge warn small">AI/自动</span>
+          </p>
+          <p v-else class="small muted">⚠️ 无释义 —— 该词汇可能没有 AI 翻译，建议 admin 补充</p>
           <p v-if="p.context" class="small muted">语境：{{ p.context.slice(0, 120) }}{{ p.context.length > 120 ? '…' : '' }}</p>
           <div v-if="p.status === 'pending'" class="btn-row">
             <button class="btn primary" type="button" @click="openProposalApprove(p)">通过（自动建词条）</button>

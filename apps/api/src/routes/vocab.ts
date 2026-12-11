@@ -282,11 +282,13 @@ vocabRoutes.post('/vocab/reviews/:vocabId', async (c) => {
  *
  * 自动通过逻辑：如果 master vocabulary 表已有同词条目 → proposal 标记 merged
  *              如果 master 没有该词 → 自动创建 vocabulary 条目 + proposal 标记 approved
+ *              如果学生没给 suggested_zh → 调用 LLM 自动翻译（失败则空，admin 后续补）
  * admin 后台仍可看到全部 proposal 记录，用于后续清理/修正。
  */
 vocabRoutes.post('/vocab/proposals', async (c) => {
   const user = await requireUser(c);
   const db = c.env.DB;
+  const ports = c.get('ports');
   const body = await c.req.json<{ word: string; context?: string; subject_code?: string; suggested_zh?: string }>();
   if (!body.word || body.word.trim().length < 2 || body.word.trim().length > 60) {
     throw new ApiError('VALIDATION_FAIL', 'word 长度 2-60');
@@ -294,7 +296,33 @@ vocabRoutes.post('/vocab/proposals', async (c) => {
   const word = body.word.trim().toLowerCase();
   const ctx = (body.context ?? '').slice(0, 200);
   const code = (body.subject_code ?? '').slice(0, 16) || null;
-  const zh = (body.suggested_zh ?? '').slice(0, 100) || null;
+  let zh = (body.suggested_zh ?? '').slice(0, 100) || null;
+  let translationStatus: 'human' | 'machine' = zh ? 'human' : 'pending';
+
+  // 如果学生没给中文释义 → 尝试 LLM 自动翻译
+  if (!zh) {
+    try {
+      const messages = [
+        { role: 'system' as const, content: '你是学科术语翻译专家。只输出中文译法，不要解释。' },
+        { role: 'user' as const, content: ctx
+            ? `将这个英文学科术语翻译成中文单词或短语：\n"${word}"\n语境：${ctx}\n\n只输出译文：`
+            : `将这个英文学科术语翻译成中文单词或短语：\n"${word}"\n\n只输出译文：` },
+      ];
+      const llmResult = await ports.llm.completeScore({ purpose: 'translate', messages, stream: false });
+      if (llmResult.ok && llmResult.content) {
+        const translated = llmResult.content.trim()
+          .replace(/^["'「『]+|["'」』。.]+$/g, '') // 去掉引号和句尾标点
+          .split('\n')[0]                         // 多行取第一行
+          .trim();
+        if (translated.length >= 1 && translated.length <= 30) {
+          zh = translated;
+          translationStatus = 'machine';
+        }
+      }
+    } catch {
+      // LLM 不可用 → 静默降级，zh 保持 null
+    }
+  }
 
   // 幂等：同一学生同一词有 pending/approved → 直接返回 existing
   const existing = await firstRow<{ id: string; status: string }>(
@@ -307,8 +335,8 @@ vocabRoutes.post('/vocab/proposals', async (c) => {
   }
 
   // 先查 master vocabulary 表有没有这个词（自动关联）
-  const existingVocab = await firstRow<{ id: string }>(
-    db, `SELECT id FROM vocabulary WHERE lower(term_en)=? LIMIT 1`, [word],
+  const existingVocab = await firstRow<{ id: string; term_zh: string | null }>(
+    db, `SELECT id, term_zh FROM vocabulary WHERE lower(term_en)=? LIMIT 1`, [word],
   );
 
   const proposalId = `vp_${randomHex(10)}`;
@@ -317,6 +345,10 @@ vocabRoutes.post('/vocab/proposals', async (c) => {
 
   if (existingVocab) {
     // master 已有 → proposal 直接 merged 到现有条目
+    // 如果 master 没有 zh 但我们这次翻出来了 → 顺便补上
+    if (!existingVocab.term_zh && zh) {
+      await db.prepare(`UPDATE vocabulary SET term_zh=?, translation_status='machine' WHERE id=?`).bind(zh, existingVocab.id).run();
+    }
     targetVocabId = existingVocab.id;
     finalStatus = 'merged';
   } else {
@@ -324,8 +356,8 @@ vocabRoutes.post('/vocab/proposals', async (c) => {
     targetVocabId = `v_prop_${randomHex(8)}`;
     await db.prepare(
       `INSERT INTO vocabulary (id, term_en, term_zh, definition_zh, subject_code, source_type, translation_status, status, audio_status)
-       VALUES (?, ?, ?, ?, ?, 'proposal', 'human', 'approved', 'none')`,
-    ).bind(targetVocabId, word, zh ?? '', null, code).run();
+       VALUES (?, ?, ?, ?, ?, 'proposal', ?, 'approved', 'none')`,
+    ).bind(targetVocabId, word, zh ?? '', null, code, translationStatus).run();
     finalStatus = 'approved';
   }
 
@@ -341,6 +373,7 @@ vocabRoutes.post('/vocab/proposals', async (c) => {
     target_vocab_id: targetVocabId,
     already_exists: false,
     auto_approved: true,
+    translated_by_llm: translationStatus === 'machine',
   });
 });
 
