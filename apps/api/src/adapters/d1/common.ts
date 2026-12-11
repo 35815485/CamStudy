@@ -25,15 +25,15 @@ export async function firstRow<T>(db: D1Database, sql: string, bindings: unknown
     ? statement.bind(...bindings).first<T>()
     : statement.first<T>();
 
-  // D1 查不到时返回 {} 空对象（不是 null），JSON 序列化后 = '{}'
-  // 空对象是 truthy 的！必须用 Object.keys 判断
+  // D1 查不到时返回 {} 空对象（不是 null）
   if (raw === null || raw === undefined) return null;
-  if (typeof raw === 'object' && raw !== null && Object.keys(raw as object).length === 0) return null;
-
-  // 某些 D1 版本可能包装成 { result: ... }
-  const wrapped = raw as unknown as { result?: T };
-  if (wrapped && 'result' in wrapped && wrapped.result !== undefined) {
-    return wrapped.result ?? null;
+  if (typeof raw === 'object' && raw !== null) {
+    const keys = Object.keys(raw as object);
+    if (keys.length === 0) return null;
+    // 安全：如果第一个 key 是 "result" 且值是 null，也返回 null
+    // （某些 D1 版本可能包装成 { result: null }）
+    const wrapped = raw as unknown as { result?: unknown };
+    if (keys.length === 1 && keys[0] === 'result' && wrapped.result === null) return null;
   }
 
   return raw as T;
