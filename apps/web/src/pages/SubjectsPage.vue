@@ -261,7 +261,7 @@ onMounted(() => {
           <div v-if="showEn(langMode)" class="content-block highlight-zone">
             <RichText :text="activeLo.content_en" />
           </div>
-          <div v-if="showZh(langMode)" class="content-block zh">
+          <div v-if="showZh(langMode)" class="content-block zh highlight-zone">
             {{ activeLo.content_zh }}
           </div>
           <p class="small muted">点英文里的高亮术语可看释义并发音（mp3 优先，缺失时用 en-GB 朗读）。</p>
