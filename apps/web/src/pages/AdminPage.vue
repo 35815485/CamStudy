@@ -80,6 +80,10 @@ interface BuildJob {
 type Tab = 'questions' | 'import' | 'vocab' | 'llm' | 'build' | 'papers' | 'ai' | 'index';
 const tab = ref<Tab>('questions');
 const error = ref('');
+
+// ===== vocab tab 用的 computed（避免模板里写复杂表达式） =====
+const pendingProposals = computed(() => proposals.value.filter((p) => p.status === 'pending'));
+const approvedProposals = computed(() => proposals.value.filter((p) => p.status !== 'pending'));
 const message = ref('');
 
 const subjects = ref<SubjectDto[]>([]);
@@ -834,7 +838,7 @@ onMounted(() => {
       <button class="tab" :class="{ active: tab === 'build' }" type="button" @click="tab = 'build'">科目建档</button>
       <button class="tab" :class="{ active: tab === 'papers' }" type="button" @click="tab = 'papers'; loadPapers()">真题抓取</button>
       <button class="tab" :class="{ active: tab === 'ai' }" type="button" @click="tab = 'ai'; loadAiDrafts()">AI 建议分</button>
-      <button class="tab" :class="{ active: tab === 'vocab' }" type="button" @click="tab = 'vocab'">词汇校对</button>
+      <button class="tab" :class="{ active: tab === 'vocab' }" type="button" @click="tab = 'vocab'; loadProposals(); loadVocab()">词汇校对</button>
       <button class="tab" :class="{ active: tab === 'llm' }" type="button" @click="tab = 'llm'">LLM 配置</button>
       <button class="tab" :class="{ active: tab === 'index' }" type="button" @click="tab = 'index'">代码索引</button>
     </div>
@@ -1163,7 +1167,7 @@ onMounted(() => {
     <template v-if="tab === 'vocab'">
       <!-- 学生划词申请 -->
       <div class="card">
-        <h2>📋 学生词汇申请（{{ proposals.filter((p) => p.status === 'pending').length }} 待审核）</h2>
+        <h2>📋 学生词汇申请（{{ pendingProposals.length }} 待审核）</h2>
         <p class="small muted">来源：学生在题目/大纲中划词 "📝 申请加入词汇表"。按申请人数降序，最热的排最前。</p>
         <div class="btn-row" style="margin-bottom: 0.6rem">
           <button class="btn ghost" type="button" @click="loadProposals">刷新</button>
