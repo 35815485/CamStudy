@@ -129,12 +129,30 @@ authRoutes.post('/fix-db', async (c) => {
     results.push(`fill missing email FAIL: ${e}`);
   }
 
-  // 4. 查询当前状态
+  // 4. 查询当前状态（用 raw 试下）
   try {
-    const rows = db.prepare("SELECT username, role, email FROM users WHERE username IN ('admin','seedadmin007')").all();
-    results.push(`current state: ${JSON.stringify(rows)}`);
+    const rows = db.prepare("SELECT username, role, email FROM users WHERE username IN ('admin','seedadmin007')").raw();
+    results.push(`current state (raw): ${JSON.stringify(rows)}`);
   } catch (e) {
-    results.push(`query FAIL: ${e}`);
+    results.push(`query raw FAIL: ${e}`);
+  }
+  try {
+    const rows2 = db.prepare("SELECT COUNT(*) as cnt FROM users").first();
+    results.push(`users count: ${JSON.stringify(rows2)}`);
+  } catch (e) {
+    results.push(`count FAIL: ${e}`);
+  }
+  try {
+    const rows3 = db.prepare("PRAGMA table_info(users)").all();
+    results.push(`users columns: ${JSON.stringify(rows3)}`);
+  } catch (e) {
+    results.push(`pragma FAIL: ${e}`);
+  }
+  try {
+    const rows4 = db.prepare("SELECT id FROM users WHERE username=?").bind('seedadmin007').first();
+    results.push(`seedadmin007 by bind: ${JSON.stringify(rows4)}`);
+  } catch (e) {
+    results.push(`bind FAIL: ${e}`);
   }
 
   return ok({ results });
