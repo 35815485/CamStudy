@@ -25,3 +25,21 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: apps/api
+
+      - name: Verify SESSION_SECRET after deploy
+        run: |
+          echo "--- Waiting for Worker to be reachable ---"
+          for i in 1 2 3 4 5 6; do
+            sleep 3
+            resp=$(curl -sS -m 10 https://camstudy-api.35815485.workers.dev/api/v1/health || echo "")
+            echo "Attempt $i: ${resp:0:200}"
+            set_secret=$(echo "$resp" | grep -o '"set":true' | head -1)
+            if [ "$set_secret" = '"set":true' ]; then
+              echo "✅ SESSION_SECRET verified OK"
+              echo "$resp"
+              exit 0
+            fi
+          done
+          echo "❌ SESSION_SECRET 未配置或 Worker 不可达！"
+          echo "请检查 Cloudflare Dashboard → camstudy-api → Variables and secrets"
+          exit 1
