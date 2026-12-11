@@ -76,9 +76,20 @@ authRoutes.get('/d1-debug', async (c) => {
   const db = c.env.DB;
   const info: Record<string, unknown> = {};
 
-  // 0. 先看环境变量和绑定
+  // 0. 先看 DB 绑定到底是什么
   info.dbType = typeof db;
   info.dbKeys = db && typeof db === 'object' ? Object.keys(db as object) : [];
+  info.dbProto = db && typeof db === 'object' ? Object.getOwnPropertyNames(Object.getPrototypeOf(db)) : 'n/a';
+  try {
+    info.dbJson = JSON.stringify(db);
+  } catch (e) { info.dbJsonFAIL = String(e); }
+
+  // 0b. 直接调 prepare 看看返回什么
+  try {
+    const stmt = db.prepare("SELECT 1 as one");
+    info.stmtType = typeof stmt;
+    info.stmtProto = Object.getOwnPropertyNames(Object.getPrototypeOf(stmt));
+  } catch (e) { info.stmtFAIL = String(e); }
 
   // 1. 直接 .first() 查
   const stmt1 = db.prepare("SELECT id, role, username FROM users WHERE username='seedadmin007'");
