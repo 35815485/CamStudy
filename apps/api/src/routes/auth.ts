@@ -71,13 +71,9 @@ authRoutes.get('/me', async (c) => {
 
 authRoutes.get('/debug-all', async (c) => {
   const db = c.env.DB;
-  const raw = db.prepare('SELECT * FROM vocab_proposals LIMIT 5').all();
-  const info: Record<string, unknown> = {
-    raw,
-    rawType: typeof raw,
-    isArray: Array.isArray(raw),
-    rawKeys: raw && typeof raw === 'object' ? Object.keys(raw as object) : [],
-    resultsField: (raw as { results?: unknown }).results,
-  };
-  return ok(info);
+  return ok({
+    all: db.prepare('SELECT * FROM vocab_proposals LIMIT 5').all(),
+    first: db.prepare('SELECT COUNT(*) as cnt FROM users').first(),
+    userFirst: db.prepare("SELECT username FROM users WHERE username='seedadmin007'").first(),
+  });
 });
