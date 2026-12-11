@@ -68,3 +68,16 @@ authRoutes.get('/me', async (c) => {
   const user = await requireUser(c);
   return ok({ user });
 });
+
+authRoutes.get('/debug-all', async (c) => {
+  const db = c.env.DB;
+  const raw = db.prepare('SELECT * FROM vocab_proposals LIMIT 5').all();
+  const info: Record<string, unknown> = {
+    raw,
+    rawType: typeof raw,
+    isArray: Array.isArray(raw),
+    rawKeys: raw && typeof raw === 'object' ? Object.keys(raw as object) : [],
+    resultsField: (raw as { results?: unknown }).results,
+  };
+  return ok(info);
+});
