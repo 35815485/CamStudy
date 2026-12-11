@@ -46,6 +46,7 @@ jobs:
       #         这是解决"deploy 后 SESSION_SECRET 丢失"的核心：
       #         每次 deploy 前强制重新写入，不管 Cloudflare 那边是否丢了。
       # ------------------------------------------------------------------
+      # env 必须是 step 级字段（和 uses/with 同级），不能嵌在 with 里
       - name: Sync Worker secrets from GitHub
         uses: cloudflare/wrangler-action@v4
         with:
@@ -53,14 +54,14 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: apps/api
           # 列出需要同步的 Worker secret 名称（一个一行）
-          # 每个名称对应下方 env 里的同名 GitHub secret
+          # 每个名称对应 step 级 env 里的同名变量
           secrets: |
             SESSION_SECRET
             LLM_KEY_SECRET
-          # 这些 env 变量的值来自 GitHub repo Secrets
-          env:
-            SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
-            LLM_KEY_SECRET: ${{ secrets.LLM_KEY_SECRET }}
+        env:
+          # 这些值来自 GitHub repo Settings → Secrets → Actions
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+          LLM_KEY_SECRET: ${{ secrets.LLM_KEY_SECRET }}
 
       # ------------------------------------------------------------------
       # 步骤 2：部署 Worker 代码（secrets 已在步骤 1 写入，deploy 不会碰它们）
