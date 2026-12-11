@@ -278,6 +278,38 @@ vocabRoutes.post('/vocab/reviews/:vocabId', async (c) => {
 
 // ========== 词汇申请（学生划词遇到不在表里的词 → 一键申请） ==========
 
+/** 临时诊断端点：直接查 vocab_proposals 原始状态 */
+vocabRoutes.get('/admin/vocab/proposals/debug', async (c) => {
+  const secret = new URL(c.req.url).searchParams.get('secret');
+  if (secret !== 'camstudy-debug-2026') throw new ApiError('FORBIDDEN', 'bad secret');
+  const db = c.env.DB;
+  const info: Record<string, unknown> = {};
+  try {
+    // 用 allRows helper
+    const all = await allRows(db, "SELECT * FROM vocab_proposals ORDER BY created_at DESC LIMIT 20");
+    info.rows = all;
+    info.rowsType = Array.isArray(all) ? 'array' : typeof all;
+    info.rowsLen = all.length;
+  } catch (e) { info.allRowsFAIL = (e as Error).message; }
+  try {
+    // 直接 .all() 看返回什么
+    const rawAll = db.prepare("SELECT COUNT(*) as cnt FROM vocab_proposals").all();
+    info.rawAllReturn = rawAll;
+    info.rawAllKeys = rawAll ? Object.keys(rawAll as object) : [];
+  } catch (e) { info.rawAllFAIL = (e as Error).message; }
+  try {
+    // 直接 .first() 看返回什么
+    const rawFirst = db.prepare("SELECT COUNT(*) as cnt FROM vocab_proposals").first();
+    info.rawFirstReturn = rawFirst;
+    info.rawFirstType = typeof rawFirst;
+    if (rawFirst && typeof rawFirst === 'object') {
+      info.rawFirstKeys = Object.keys(rawFirst as object);
+      info.rawFirstValues = Object.values(rawFirst as object);
+    }
+  } catch (e) { info.rawFirstFAIL = (e as Error).message; }
+  return ok(info);
+});
+
 /** 学生提交一个词汇申请（幂等：同一学生同一词 pending 状态直接返回） */
 vocabRoutes.post('/vocab/proposals', async (c) => {
   const user = await requireUser(c);
