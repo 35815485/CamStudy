@@ -1,4 +1,25 @@
 name: Deploy API Worker
+
+# =============================================================================
+# CamStudy API Worker 自动部署
+#
+# 关键设计：Worker secrets 丢失问题（用户反复反馈）
+#   Cloudflare Workers secrets 在 deploy 时理论上是"粘性"的，但实际上在
+#   某些 wrangler 版本 / Dashboard 操作 / 多环境切换 场景下会意外丢失。
+#   本 workflow 在 deploy 前主动用 `wrangler secret put` 从 GitHub Secrets
+#   同步一次，确保每次部署后 secret 一定存在。
+#
+#   单一真相源（Single Source of Truth）：
+#     Worker secrets ← GitHub repo Secrets（Settings → Secrets → Actions）
+#
+# 需要在 GitHub repo Settings → Secrets and variables → Actions 里配置：
+#   - CLOUDFLARE_API_TOKEN   （已有）
+#   - CLOUDFLARE_ACCOUNT_ID  （已有）
+#   - SESSION_SECRET         （本 workflow 新增 — 用户必须手动添加一次）
+#
+# SESSION_SECRET 值要求：任意非空字符串，建议 64 字符 hex 或 32+ 字符 base64
+# =============================================================================
+
 on:
   push:
     branches: [main]
@@ -6,8 +27,9 @@ on:
       - 'apps/api/**'
       - '.github/workflows/deploy-api.yml'
       - 'migrations/**'
-      - 'apps/web/package.json'
       - 'packages/shared/**'
+  workflow_dispatch:
+    description: 手动触发 Worker 部署（同步 secrets + deploy + 验证）
 
 jobs:
   deploy:
@@ -16,30 +38,76 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
-      
+
       - run: npm install
-      
-      - name: Deploy Worker
-        uses: cloudflare/wrangler-action@v3
+
+      # ------------------------------------------------------------------
+      # 步骤 1：同步 Worker secrets（从 GitHub repo Secrets 读取并写入 Worker）
+      #         这是解决"deploy 后 SESSION_SECRET 丢失"的核心：
+      #         每次 deploy 前强制重新写入，不管 Cloudflare 那边是否丢了。
+      # ------------------------------------------------------------------
+      - name: Sync Worker secrets from GitHub
+        uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: apps/api
+          # 列出需要同步的 Worker secret 名称（一个一行）
+          # 每个名称对应下方 env 里的同名 GitHub secret
+          secrets: |
+            SESSION_SECRET
+            LLM_KEY_SECRET
+          # 这些 env 变量的值来自 GitHub repo Secrets
+          env:
+            SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+            LLM_KEY_SECRET: ${{ secrets.LLM_KEY_SECRET }}
 
-      - name: Verify SESSION_SECRET after deploy
+      # ------------------------------------------------------------------
+      # 步骤 2：部署 Worker 代码（secrets 已在步骤 1 写入，deploy 不会碰它们）
+      # ------------------------------------------------------------------
+      - name: Deploy Worker
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: apps/api
+          command: deploy
+
+      # ------------------------------------------------------------------
+      # 步骤 3：验证 —— 确保 Worker 已上线且 SESSION_SECRET 可读
+      #         从 GitHub Actions runner（美国出口）直连 workers.dev，
+      #         不经过 GFW，所以能准确测到真实 Worker 状态。
+      # ------------------------------------------------------------------
+      - name: Verify Worker + SESSION_SECRET
         run: |
-          echo "--- Waiting for Worker to be reachable ---"
-          for i in 1 2 3 4 5 6; do
-            sleep 3
-            resp=$(curl -sS -m 10 https://camstudy-api.35815485.workers.dev/api/v1/health || echo "")
-            echo "Attempt $i: ${resp:0:200}"
-            set_secret=$(echo "$resp" | grep -o '"set":true' | head -1)
-            if [ "$set_secret" = '"set":true' ]; then
-              echo "✅ SESSION_SECRET verified OK"
-              echo "$resp"
-              exit 0
+          echo "=== 等待 Worker 上线 ==="
+          for i in 1 2 3 4 5 6 7 8; do
+            sleep 4
+            resp=$(curl -sS -m 10 https://camstudy-api.35815485.workers.dev/api/v1/health || echo "CURL_FAIL")
+            echo "[尝试 $i] ${resp:0:300}"
+
+            # 检查 HTTP 状态码
+            http_code=$(curl -sS -o /dev/null -w '%{http_code}' -m 10 https://camstudy-api.35815485.workers.dev/api/v1/health 2>/dev/null || echo "000")
+
+            if [ "$http_code" = "200" ]; then
+              set_secret=$(echo "$resp" | grep -o '"set":true' | head -1)
+              if [ "$set_secret" = '"set":true' ]; then
+                echo ""
+                echo "🎉 全部就绪！"
+                echo "   Worker 在线：HTTP $http_code"
+                echo "   SESSION_SECRET.set = true"
+                echo "   SESSION_SECRET.length = $(echo "$resp" | grep -o '"length":[0-9]*' | head -1)"
+                exit 0
+              else
+                echo "   Worker 在线但 SESSION_SECRET.set = false ❌"
+              fi
             fi
           done
-          echo "❌ SESSION_SECRET 未配置或 Worker 不可达！"
-          echo "请检查 Cloudflare Dashboard → camstudy-api → Variables and secrets"
+
+          echo ""
+          echo "❌ 部署验证失败！"
+          echo "   可能原因："
+          echo "   1. GitHub repo 没配 SESSION_SECRET（Settings → Secrets → Actions）"
+          echo "   2. Worker deploy 未成功"
+          echo "   3. wrangler.toml name 与 Dashboard 里的 Worker 名不匹配"
           exit 1
