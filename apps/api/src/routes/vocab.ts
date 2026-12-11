@@ -7,6 +7,7 @@ import { getSessionUser, requireRole, requireUser } from '../lib/auth';
 import { randomHex } from '../lib/crypto';
 import { findTerms, TERM_DICT } from '../services/glossary';
 import { reviewVocabTerm, type VocabRating } from '../services/vocabReview';
+import { allRows } from '../adapters/d1/common';
 
 export const vocabRoutes = new Hono<AppEnv>();
 
@@ -312,15 +313,15 @@ vocabRoutes.post('/vocab/proposals', async (c) => {
 vocabRoutes.get('/admin/vocab/proposals', async (c) => {
   await requireRole(c, 'admin');
   const db = c.env.DB;
-  const rows = db.prepare(
+  const rows = await allRows(db,
     `SELECT p.id, p.word, p.suggested_zh, p.context, p.subject_code, p.proposer_name,
             p.status, p.created_at, p.reviewed_at, p.target_vocab_id,
             (SELECT COUNT(*) FROM vocab_proposals p2 WHERE p2.word=p.word AND p2.status='pending') AS pending_count
      FROM vocab_proposals p
      WHERE p.status='pending'
      ORDER BY pending_count DESC, p.created_at DESC
-     LIMIT 200`,
-  ).all() as Array<Record<string, unknown>>;
+     LIMIT 200`
+  );
   return ok({ proposals: rows });
 });
 
