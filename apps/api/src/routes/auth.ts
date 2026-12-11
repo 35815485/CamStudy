@@ -21,7 +21,10 @@ authRoutes.post('/register', async (c) => {
   const salt = randomHex(16);
   const hash = await pbkdf2Hash(input.password, salt, ports.config.pbkdf2Iterations);
   const id = `usr_${randomHex(8)}`;
-  const email = input.email?.trim().toLowerCase() || null;
+  // email 可选：前端标签写"邮箱（可选）"，DB 有 NOT NULL + UNIQUE
+  // 用户跳过邮箱时生成唯一占位符，避免 NOT NULL 和 UNIQUE 冲突
+  const rawEmail = input.email?.trim().toLowerCase();
+  const email = rawEmail && rawEmail.length > 0 ? rawEmail : `none_${input.username}@camstudy.local`;
   try {
     await ports.repositories.auth.createStudent({
       id,
