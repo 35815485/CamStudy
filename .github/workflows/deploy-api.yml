@@ -63,7 +63,17 @@ jobs:
           SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
 
       # ------------------------------------------------------------------
-      # 步骤 2：部署 Worker 代码（secrets 已在步骤 1 写入，deploy 不会碰它们）
+      # 步骤 2：直接用 wrangler d1 execute 诊断数据库（D1 最近返回空对象）
+      # ------------------------------------------------------------------
+      - name: Diagnose D1 database
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: d1 execute camstudy --remote --command "SELECT COUNT(*) as cnt FROM users; SELECT username, role FROM users LIMIT 5;"
+
+      # ------------------------------------------------------------------
+      # 步骤 3：部署 Worker 代码（secrets 已在步骤 1 写入，deploy 不会碰它们）
       # ------------------------------------------------------------------
       - name: Deploy Worker
         uses: cloudflare/wrangler-action@v4
