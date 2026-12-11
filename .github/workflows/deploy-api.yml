@@ -79,7 +79,7 @@ jobs:
           command: d1 execute camstudy --remote --command "SELECT COUNT(*) as cnt FROM users;"
 
       # ------------------------------------------------------------------
-      # 步骤 3：部署 Worker 代码（secrets 已在步骤 1 写入，deploy 不会碰它们）
+      # 步骤 4：部署 Worker 代码
       # ------------------------------------------------------------------
       - name: Deploy Worker
         uses: cloudflare/wrangler-action@v4
@@ -88,6 +88,18 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: apps/api
           command: deploy
+
+      # ------------------------------------------------------------------
+      # 步骤 5：部署后 curl Worker ping-db 诊断（美区 runner 直连 workers.dev）
+      # ------------------------------------------------------------------
+      - name: Verify Worker ping-db
+        run: |
+          curl -sS 'https://camstudy-api.35815485.workers.dev/api/v1/auth/ping-db' | head -c 2000
+          echo ""
+
+      # ------------------------------------------------------------------
+      # 步骤 6：Verify Worker + SESSION_SECRET
+      # ------------------------------------------------------------------
 
       # ------------------------------------------------------------------
       # 步骤 3：验证 —— 确保 Worker 已上线且 SESSION_SECRET 可读

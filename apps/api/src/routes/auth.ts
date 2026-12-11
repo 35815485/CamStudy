@@ -4,7 +4,6 @@ import type { AppEnv } from '../env';
 import { DuplicateUsernameError } from '../ports';
 import { ApiError, ok, parseJson } from '../lib/http';
 import { pbkdf2Hash, randomHex } from '../lib/crypto';
-import { firstRow } from '../adapters/d1/common';
 import {
   buildClearCookie,
   buildSessionCookie,
@@ -68,45 +67,4 @@ authRoutes.post('/logout', async (c) => {
 authRoutes.get('/me', async (c) => {
   const user = await requireUser(c);
   return ok({ user });
-});
-
-/** 极简单 D1 test — 彻底排查 */
-authRoutes.get('/ping-db', async (c) => {
-  const db = c.env.DB;
-  const info: Record<string, unknown> = {};
-
-  // 1. 不同 API 方法
-  info.first = db.prepare('SELECT COUNT(*) as cnt FROM users').first();
-  info.all = db.prepare('SELECT COUNT(*) as cnt FROM users').all();
-
-  // 2. db.query (新 API)
-  try {
-    const r = db.query('SELECT COUNT(*) as cnt FROM users');
-    info.query = r;
-    info.queryType = typeof r;
-    if (r && typeof r === 'object') info.queryKeys = Object.keys(r as object);
-  } catch (e) { info.queryFAIL = String(e); }
-
-  // 3. db.query + bind
-  try {
-    const r = db.query('SELECT COUNT(*) as cnt FROM users').all();
-    info.queryAll = r;
-  } catch (e) { info.queryAllFAIL = String(e); }
-
-  // 4. .exec() 看表列表
-  try { info.execTables = db.exec("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"); } catch (e) { info.execTablesFAIL = String(e); }
-
-  // 5. prepare 后 .bind() 再 .first()
-  try { info.bindFirst = db.prepare('SELECT COUNT(*) as cnt FROM users').bind().first(); } catch (e) { info.bindFirstFAIL = String(e); }
-
-  // 6. try inserting a test row + reading it
-  try {
-    db.prepare('CREATE TABLE IF NOT EXISTS d1_test (val TEXT)').run();
-    db.prepare("INSERT INTO d1_test (val) VALUES ('hello')").run();
-    info.insertOK = true;
-    const r = db.prepare('SELECT val FROM d1_test LIMIT 1').first();
-    info.insertThenFirst = r;
-  } catch (e) { info.insertFAIL = String(e); }
-
-  return ok(info);
 });
