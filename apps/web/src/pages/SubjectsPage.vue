@@ -258,7 +258,7 @@ onMounted(() => {
             {{ activeLo.code }}
             <span v-if="showEn(langMode)">{{ activeLo.title_en }}</span>
           </h2>
-          <div v-if="showEn(langMode)" class="content-block">
+          <div v-if="showEn(langMode)" class="content-block highlight-zone">
             <RichText :text="activeLo.content_en" />
           </div>
           <div v-if="showZh(langMode)" class="content-block zh">
@@ -268,7 +268,7 @@ onMounted(() => {
 
           <h3>关联题目（{{ loQuestions.length }}）</h3>
           <p v-if="loQuestions.length === 0" class="muted small">该知识点暂无已审核题目。</p>
-          <div v-for="question in loQuestions" :key="question.id" class="question-preview">
+          <div v-for="question in loQuestions" :key="question.id" class="question-preview highlight-zone">
             <div class="small muted">
               {{ question.question_type }} · 满分 {{ question.marks_max }} · {{ question.paper_type ?? '—' }}
               <span v-if="question.tier"> · {{ question.tier }}</span>

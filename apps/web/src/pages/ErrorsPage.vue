@@ -144,7 +144,7 @@ onMounted(() => {
     </div>
 
     <p class="small muted">共 {{ records.length }} 条</p>
-    <div v-for="record in records" :key="record.id" class="card">
+    <div v-for="record in records" :key="record.id" class="card highlight-zone">
       <div class="small muted">
         到期：{{ record.due_at ?? '—' }} · 首次答错：{{ record.first_wrong_at ?? '—' }}
         <span v-if="record.is_mastered" class="badge ok">已掌握</span>

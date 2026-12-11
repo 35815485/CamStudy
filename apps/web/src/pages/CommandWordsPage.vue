@@ -136,7 +136,7 @@ onMounted(() => {
 
         <div v-if="activeKey === word.key" class="command-word-questions">
           <p v-if="questions.length === 0" class="small muted">该指令词下暂无已审核题目。</p>
-          <div v-for="item in questions" :key="item.id" class="command-word-question">
+          <div v-for="item in questions" :key="item.id" class="command-word-question highlight-zone">
             <p class="small">{{ item.stem_en }}</p>
             <p class="small muted">{{ item.stem_zh }}</p>
             <p class="small muted">

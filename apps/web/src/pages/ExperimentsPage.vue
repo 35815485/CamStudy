@@ -202,7 +202,7 @@ function totalPreview(): number { return form.value.rubric.reduce((s, r) => s + 
 
     <!-- 列表 -->
     <div class="exp-grid">
-      <div v-for="exp in items" :key="exp.id" class="exp-card" :class="{ draft: exp.status === 'draft' }">
+      <div v-for="exp in items" :key="exp.id" class="exp-card highlight-zone" :class="{ draft: exp.status === 'draft' }">
         <div class="exp-header">
           <span class="exp-status">{{ exp.status === 'published' ? '📢 已发布' : '📝 草稿' }}</span>
           <h3>{{ exp.title_zh }} <span class="exp-title-en">{{ exp.title_en }}</span></h3>
@@ -229,7 +229,7 @@ function totalPreview(): number { return form.value.rubric.reduce((s, r) => s + 
     <p v-if="items.length === 0 && !loading" class="empty">暂无实验（admin 创建后才会显示）</p>
 
     <!-- 详情抽屉 -->
-    <div v-if="viewingDetail && detail" class="detail-panel">
+    <div v-if="viewingDetail && detail" class="detail-panel highlight-zone">
       <button class="close-btn" type="button" @click="closeDetail">✕ 关闭</button>
       <h2>{{ detail.title_zh }} · {{ detail.title_en }}</h2>
       <p class="small muted" v-if="detail.description_zh">{{ detail.description_zh }}</p>
