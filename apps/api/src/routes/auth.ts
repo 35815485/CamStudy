@@ -76,33 +76,54 @@ authRoutes.get('/d1-debug', async (c) => {
   const db = c.env.DB;
   const info: Record<string, unknown> = {};
 
-  // 直接 .first() 查 seedadmin007
+  // 0. 先看环境变量和绑定
+  info.dbType = typeof db;
+  info.dbKeys = db && typeof db === 'object' ? Object.keys(db as object) : [];
+
+  // 1. 直接 .first() 查
   const stmt1 = db.prepare("SELECT id, role, username FROM users WHERE username='seedadmin007'");
   const raw1 = stmt1.first();
   info.seedDirectFirst = raw1;
-  info.seedDirectFirstType = typeof raw1;
-  if (raw1 && typeof raw1 === 'object') {
-    info.seedDirectFirstKeys = Object.keys(raw1 as object);
-  } else {
-    info.seedDirectFirstKeys = 'not object';
-  }
+  info.seedDirectFirstKeys = raw1 && typeof raw1 === 'object' ? Object.keys(raw1 as object) : 'not-object';
   info.seedDirectFirstBool = !!raw1;
-  info.seedDirectFirstJsonLen = JSON.stringify(raw1).length;
 
-  // .all() 查
+  // 2. 试 .bind() 后的 .first()
+  const stmt2 = db.prepare("SELECT id, role, username FROM users WHERE username=?");
+  const raw2 = stmt2.bind('seedadmin007').first();
+  info.seedBindFirst = raw2;
+  info.seedBindFirstKeys = raw2 && typeof raw2 === 'object' ? Object.keys(raw2 as object) : 'not-object';
+
+  // 3. 试 .all()
   const rawAll = db.prepare("SELECT id FROM users LIMIT 1").all();
   info.userDirectAll = rawAll;
-  info.userDirectAllType = typeof rawAll;
-  if (rawAll && typeof rawAll === 'object') {
-    info.userDirectAllKeys = Object.keys(rawAll as object);
-  }
+  info.userDirectAllKeys = rawAll && typeof rawAll === 'object' ? Object.keys(rawAll as object) : 'not-object';
 
-  // 用 firstRow helper 查
-  const ports = c.get('ports');
-  const user = await ports.repositories.auth.findAuthByLogin('seedadmin007');
-  info.helperResult = user;
-  info.helperResultType = typeof user;
-  info.helperResultBool = !!user;
+  // 4. 试 COUNT
+  const rawCount = db.prepare("SELECT COUNT(*) as cnt FROM users").first();
+  info.countFirst = rawCount;
+  info.countFirstKeys = rawCount && typeof rawCount === 'object' ? Object.keys(rawCount as object) : 'not-object';
+
+  // 5. 试 run() 一个 INSERT 验证 DB 活着
+  try {
+    const runTest = db.prepare("SELECT 1 as test_val").run();
+    info.runTest = runTest;
+    info.runTestType = typeof runTest;
+    if (runTest && typeof runTest === 'object') info.runTestKeys = Object.keys(runTest as object);
+  } catch (e) { info.runTestFAIL = (e as Error).message; }
+
+  // 6. 试 exec()
+  try {
+    const execResult = db.exec("SELECT * FROM users LIMIT 1");
+    info.execResult = execResult;
+  } catch (e) { info.execFAIL = (e as Error).message; }
+
+  // 7. 用 firstRow helper
+  try {
+    const fromHelper = await c.get('ports').repositories.auth.findAuthByLogin('seedadmin007');
+    info.helperResult = fromHelper;
+    info.helperBool = !!fromHelper;
+    if (fromHelper && typeof fromHelper === 'object') info.helperKeys = Object.keys(fromHelper as object);
+  } catch (e) { info.helperFAIL = (e as Error).message; }
 
   return ok(info);
 });
