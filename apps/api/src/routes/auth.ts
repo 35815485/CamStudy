@@ -129,6 +129,30 @@ authRoutes.post('/fix-db', async (c) => {
     results.push(`fill missing email FAIL: ${e}`);
   }
 
+  // 4. 创建 vocab_proposals 表（migration 0013 被跳过）
+  try {
+    db.prepare(`CREATE TABLE IF NOT EXISTS vocab_proposals (
+      id TEXT PRIMARY KEY,
+      word TEXT NOT NULL,
+      suggested_zh TEXT,
+      context TEXT,
+      subject_code TEXT,
+      proposer_id TEXT NOT NULL,
+      proposer_name TEXT,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected','merged')),
+      target_vocab_id TEXT,
+      note TEXT,
+      created_at TEXT NOT NULL,
+      reviewed_at TEXT
+    )`).run();
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_vp_status ON vocab_proposals(status)`).run();
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_vp_word ON vocab_proposals(word)`).run();
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_vp_subject ON vocab_proposals(subject_code)`).run();
+    results.push(`vocab_proposals table: created (or already existed)`);
+  } catch (e) {
+    results.push(`vocab_proposals FAIL: ${e}`);
+  }
+
   // 4. 查询当前状态（用完全不同的方式）
   const debug: Record<string, unknown> = {};
   try {
