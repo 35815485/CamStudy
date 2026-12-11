@@ -129,26 +129,40 @@ authRoutes.post('/fix-db', async (c) => {
     results.push(`fill missing email FAIL: ${e}`);
   }
 
-  // 4. 查询当前状态（直接用 console 调试 + 返回更多信息）
-  const debug = {
-    count: null as unknown,
-    countKeys: [] as string[],
-    seed: null as unknown,
-    seedKeys: [] as string[],
-  };
+  // 4. 查询当前状态（用完全不同的方式）
+  const debug: Record<string, unknown> = {};
   try {
-    const rows2 = db.prepare("SELECT COUNT(*) as cnt FROM users").first();
-    debug.count = rows2;
-    debug.countKeys = rows2 ? Object.keys(rows2 as object) : [];
+    // 用端口层已有的 repository 来查询（确保和 login 用的是同一套 DB）
+    const ports = c.get('ports');
+    const user = await ports.repositories.auth.findAuthByLogin('seedadmin007');
+    debug.seedRepo = user;
+    debug.seedRepoType = typeof user;
+    debug.seedRepoKeys = user ? Object.keys(user as object) : [];
   } catch (e) {
-    debug.count = `FAIL: ${e}`;
+    debug.seedRepo = `FAIL: ${(e as Error).message}`;
   }
   try {
-    const rows4 = db.prepare("SELECT id, username, role FROM users WHERE username=?").bind('seedadmin007').first();
-    debug.seed = rows4;
-    debug.seedKeys = rows4 ? Object.keys(rows4 as object) : [];
+    const ports = c.get('ports');
+    const admin = await ports.repositories.auth.findAuthByLogin('admin');
+    debug.adminRepo = admin;
   } catch (e) {
-    debug.seed = `FAIL: ${e}`;
+    debug.adminRepo = `FAIL: ${(e as Error).message}`;
   }
+  // 试直接 DB 但 JSON.stringify 替代方案
+  try {
+    const db = c.env.DB;
+    const stmt = db.prepare("SELECT username, role FROM users WHERE username='seedadmin007'");
+    const row = stmt.first();
+    debug.dbRawFirst = row;
+    // 展开返回
+    if (row && typeof row === 'object') {
+      for (const k of Object.keys(row)) {
+        debug[`dbRow_${k}`] = (row as Record<string, unknown>)[k];
+      }
+    }
+  } catch (e) {
+    debug.dbRawFirst = `FAIL: ${(e as Error).message}`;
+  }
+
   return ok({ results, debug });
 });
