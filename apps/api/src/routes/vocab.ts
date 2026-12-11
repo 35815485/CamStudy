@@ -297,7 +297,7 @@ vocabRoutes.post('/vocab/proposals', async (c) => {
   const ctx = (body.context ?? '').slice(0, 200);
   const code = (body.subject_code ?? '').slice(0, 16) || null;
   let zh = (body.suggested_zh ?? '').slice(0, 100) || null;
-  let translationStatus: 'human' | 'machine' = zh ? 'human' : 'pending';
+  let translationStatus: 'human' | 'machine' = zh ? 'human' : 'machine'; // constraint 只允许 machine/human
 
   // 如果学生没给中文释义 → 尝试 LLM 自动翻译
   if (!zh) {
