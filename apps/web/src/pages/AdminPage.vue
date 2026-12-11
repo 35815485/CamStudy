@@ -116,12 +116,14 @@ const newQuestion = ref({
 const providerForm = ref({
   name: '',
   type: 'user_own' as 'user_own' | 'cf_worker_ai' | 'third_party_free',
-  base_url: 'https://api.example.com/v1',
+  base_url: '',
   model_name: '',
   api_key: '',
   priority: 1,
   capability: 'strong' as 'strong' | 'weak',
 });
+/** 正在编辑的 provider id；null 表示新增模式 */
+const editingProviderId = ref<string | null>(null);
 
 const isAdmin = computed(() => currentUser.value?.role === 'admin');
 
@@ -402,6 +404,66 @@ async function testProvider(provider: ProviderItem): Promise<void> {
 async function removeProvider(provider: ProviderItem): Promise<void> {
   await guard(async () => {
     await api(`/admin/llm/providers/${provider.id}`, { method: 'DELETE' });
+    // 删的是正在编辑的那条 → 退出编辑态
+    if (editingProviderId.value === provider.id) cancelProviderEdit();
+    await loadProviders();
+  });
+}
+
+/** 进入编辑模式：把 provider 数据填入表单 */
+function editProvider(provider: ProviderItem): void {
+  editingProviderId.value = provider.id;
+  providerForm.value = {
+    name: provider.name,
+    type: provider.type as typeof providerForm.value.type,
+    base_url: provider.base_url,
+    model_name: provider.model_name,
+    api_key: '', // 出于安全，编辑态不回填旧 key；如果不填则后端保留原值
+    priority: provider.priority,
+    capability: provider.capability as typeof providerForm.value.capability,
+  };
+  window.scrollTo({ top: document.querySelector('.card h2')?.scrollTop ?? 0, behavior: 'smooth' });
+}
+
+/** 取消编辑 */
+function cancelProviderEdit(): void {
+  editingProviderId.value = null;
+  providerForm.value = {
+    name: '',
+    type: 'user_own',
+    base_url: '',
+    model_name: '',
+    api_key: '',
+    priority: 1,
+    capability: 'strong',
+  };
+}
+
+/** 保存（新增 或 修改） */
+async function saveProvider(): Promise<void> {
+  await guard(async () => {
+    const payload = {
+      name: providerForm.value.name,
+      type: providerForm.value.type,
+      base_url: providerForm.value.base_url,
+      model_name: providerForm.value.model_name,
+      api_key: providerForm.value.api_key || undefined, // 编辑时不填则 undefined，后端跳过
+      priority: Number(providerForm.value.priority),
+      enabled: true,
+      allowed_use_json: ['tutor', 'score'],
+      capability: providerForm.value.capability,
+    };
+    if (editingProviderId.value) {
+      await api(`/admin/llm/providers/${editingProviderId.value}`, {
+        method: 'PATCH',
+        json: payload,
+      });
+      message.value = 'provider 已更新';
+    } else {
+      await api('/admin/llm/providers', { method: 'POST', json: payload });
+      message.value = 'provider 已添加';
+    }
+    cancelProviderEdit();
     await loadProviders();
   });
 }
@@ -1068,13 +1130,19 @@ onMounted(() => {
           <div class="btn-row">
             <button class="btn" type="button" @click="toggleProvider(provider)">{{ provider.enabled ? '停用' : '启用' }}</button>
             <button class="btn ghost" type="button" @click="testProvider(provider)">连通性测试</button>
-            <button class="btn ghost" type="button" @click="removeProvider(provider)">删除</button>
+            <button class="btn ghost" type="button" @click="editProvider(provider)">修改</button>
+            <button class="btn ghost danger" type="button" @click="removeProvider(provider)">删除</button>
           </div>
         </div>
+        <div class="btn-row" style="margin-top: 1rem">
+          <button class="btn ghost" type="button" @click="loadLogs">查看调用日志</button>
+        </div>
+        <pre v-if="logs.length" class="payload">{{ JSON.stringify(logs.slice(0, 10), null, 2) }}</pre>
       </div>
 
       <div class="card">
-        <h2>新增 provider</h2>
+        <h2>{{ editingProviderId ? '修改 provider' : '新增 provider' }}</h2>
+        <p v-if="editingProviderId" class="small muted">编辑时 API Key 留空 → 保留原值；填写则更新。</p>
         <div class="form-grid provider-form">
           <label>名称<input v-model="providerForm.name" class="input" /></label>
           <label>
@@ -1087,7 +1155,15 @@ onMounted(() => {
           </label>
           <label>Base URL<input v-model="providerForm.base_url" class="input" placeholder="https://api.example.com/v1" /></label>
           <label>模型<input v-model="providerForm.model_name" class="input" placeholder="glm-4 / deepseek-chat / sensenova..." /></label>
-          <label>API Key<input v-model="providerForm.api_key" class="input" type="password" placeholder="sk-..." /></label>
+          <label>
+            API Key
+            <input
+              v-model="providerForm.api_key"
+              class="input"
+              type="password"
+              :placeholder="editingProviderId ? '留空保留原 Key' : 'sk-...'"
+            />
+          </label>
           <div class="form-row-2">
             <label>优先级<input v-model.number="providerForm.priority" class="input" type="number" min="1" /></label>
             <label>
@@ -1100,10 +1176,9 @@ onMounted(() => {
           </div>
         </div>
         <div class="btn-row">
-          <button class="btn primary" type="button" @click="addProvider">添加</button>
-          <button class="btn ghost" type="button" @click="loadLogs">查看调用日志</button>
+          <button class="btn primary" type="button" @click="saveProvider">{{ editingProviderId ? '保存修改' : '添加' }}</button>
+          <button v-if="editingProviderId" class="btn ghost" type="button" @click="cancelProviderEdit">取消</button>
         </div>
-        <pre v-if="logs.length" class="payload">{{ JSON.stringify(logs.slice(0, 10), null, 2) }}</pre>
       </div>
     </template>
 
