@@ -213,6 +213,25 @@ label.block {
   border-color: #dc2626;
 }
 
+/* proposal 审批表单 */
+.proposal-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+  margin-top: 0.6rem;
+  padding: 0.6rem;
+  background: #fafafa;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.proposal-form .input {
+  padding: 0.3rem 0.5rem;
+  font-size: 0.85rem;
+}
+@media (max-width: 520px) {
+  .proposal-form { grid-template-columns: 1fr; }
+}
+
 .btn:disabled {
   opacity: 0.55;
   cursor: not-allowed;
