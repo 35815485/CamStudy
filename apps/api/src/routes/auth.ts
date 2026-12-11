@@ -125,5 +125,21 @@ authRoutes.get('/d1-debug', async (c) => {
     if (fromHelper && typeof fromHelper === 'object') info.helperKeys = Object.keys(fromHelper as object);
   } catch (e) { info.helperFAIL = (e as Error).message; }
 
+  // 8. 最简单的测试：SELECT sqlite_version() + SELECT 1
+  try {
+    const v = db.prepare("SELECT sqlite_version() as v").first();
+    info.sqliteVersion = v;
+  } catch (e) { info.versionFAIL = (e as Error).message; }
+
+  // 9. 用 raw() 看看（如果存在）
+  try {
+    const r = db.prepare("SELECT 1 as one");
+    info.statementMethods = Object.getOwnPropertyNames(Object.getPrototypeOf(r));
+  } catch (e) { info.stmtFAIL = (e as Error).message; }
+
+  // 10. 检查是不是 Pages 代理层在搞鬼：请求是否真的到达 Worker?
+  info.requestUrl = c.req.url;
+  info.requestCf = (c.req as Request & { cf?: unknown }).cf;
+
   return ok(info);
 });
