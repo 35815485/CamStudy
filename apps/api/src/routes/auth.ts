@@ -21,8 +21,6 @@ authRoutes.post('/register', async (c) => {
   const salt = randomHex(16);
   const hash = await pbkdf2Hash(input.password, salt, ports.config.pbkdf2Iterations);
   const id = `usr_${randomHex(8)}`;
-  // email 可选：前端标签写"邮箱（可选）"，DB 有 NOT NULL + UNIQUE
-  // 用户跳过邮箱时生成唯一占位符，避免 NOT NULL 和 UNIQUE 冲突
   const rawEmail = input.email?.trim().toLowerCase();
   const email = rawEmail && rawEmail.length > 0 ? rawEmail : `none_${input.username}@camstudy.local`;
   try {
@@ -47,7 +45,6 @@ authRoutes.post('/register', async (c) => {
 authRoutes.post('/login', async (c) => {
   const ports = c.get('ports');
   const input = await parseJson(c.req.raw, loginSchema);
-  // 兼容：用户可能输 email 也可能输 username，统一按 login 字段查
   const row = await ports.repositories.auth.findAuthByLogin(input.username);
   if (!row) throw new ApiError('UNAUTHORIZED', '用户名或密码错误');
   const hash = await pbkdf2Hash(input.password, row.pwd_salt, ports.config.pbkdf2Iterations);
@@ -67,13 +64,4 @@ authRoutes.post('/logout', async (c) => {
 authRoutes.get('/me', async (c) => {
   const user = await requireUser(c);
   return ok({ user });
-});
-
-authRoutes.get('/debug-all', async (c) => {
-  const db = c.env.DB;
-  return ok({
-    all: db.prepare('SELECT * FROM vocab_proposals LIMIT 5').all(),
-    first: db.prepare('SELECT COUNT(*) as cnt FROM users').first(),
-    userFirst: db.prepare("SELECT username FROM users WHERE username='seedadmin007'").first(),
-  });
 });

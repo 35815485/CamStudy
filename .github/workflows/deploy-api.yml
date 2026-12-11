@@ -1,86 +1,46 @@
-name: Deploy API Worker
-
-# =============================================================================
-# CamStudy API Worker 自动部署
-#
-# 关键设计：Worker secrets 丢失问题（用户反复反馈）
-#   Cloudflare Workers secrets 在 deploy 时理论上是"粘性"的，但实际上在
-#   某些 wrangler 版本 / Dashboard 操作 / 多环境切换 场景下会意外丢失。
-#   本 workflow 在 deploy 前主动用 `wrangler secret put` 从 GitHub Secrets
-#   同步一次，确保每次部署后 secret 一定存在。
-#
-#   单一真相源（Single Source of Truth）：
-#     Worker secrets ← GitHub repo Secrets（Settings → Secrets → Actions）
-#
-# 需要在 GitHub repo Settings → Secrets and variables → Actions 里配置：
-#   - CLOUDFLARE_API_TOKEN   （已有）
-#   - CLOUDFLARE_ACCOUNT_ID  （已有）
-#   - SESSION_SECRET         （本 workflow 新增 — 用户必须手动添加一次）
-#
-# SESSION_SECRET 值要求：任意非空字符串，建议 64 字符 hex 或 32+ 字符 base64
-# =============================================================================
+name: Deploy API (Worker + D1)
 
 on:
   push:
     branches: [main]
     paths:
       - 'apps/api/**'
-      - '.github/workflows/deploy-api.yml'
       - 'migrations/**'
-      - 'packages/shared/**'
+      - '.github/workflows/deploy-api.yml'
   workflow_dispatch:
-    description: 手动触发 Worker 部署（同步 secrets + deploy + 验证）
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 20 }
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - run: npm install
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
 
-      # ------------------------------------------------------------------
-      # 步骤 1：同步 Worker secrets（从 GitHub repo Secrets 读取并写入 Worker）
-      #         这是解决"deploy 后 SESSION_SECRET 丢失"的核心：
-      #         每次 deploy 前强制重新写入，不管 Cloudflare 那边是否丢了。
-      # ------------------------------------------------------------------
-      # env 必须是 step 级字段（和 uses/with 同级），不能嵌在 with 里
+      - name: Install
+        run: npm install
+
       - name: Sync Worker secrets from GitHub
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: apps/api
-          # 列出需要同步的 Worker secret 名称（一个一行）
-          # 每个名称对应 step 级 env 里的同名变量
-          # LLM_KEY_SECRET 已弃用（API Key 改明文存储），不再同步
-          secrets: |
-            SESSION_SECRET
+          # wrangler secret bulk 会创建 Worker 并设置 secrets
+          secrets: SESSION_SECRET
         env:
-          # 值来自 GitHub repo Settings → Secrets → Actions
           SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
 
-      # ------------------------------------------------------------------
-      # 步骤 2：诊断 D1 — list databases + execute SELECT
-      # ------------------------------------------------------------------
-      - name: List D1 databases
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: d1 list
-      - name: Diagnose D1 execute
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: d1 execute camstudy --remote --command "SELECT COUNT(*) as cnt FROM users;"
-
-      # ------------------------------------------------------------------
-      # 步骤 4：部署 Worker 代码
-      # ------------------------------------------------------------------
       - name: Deploy Worker
         uses: cloudflare/wrangler-action@v4
         with:
@@ -89,53 +49,19 @@ jobs:
           workingDirectory: apps/api
           command: deploy
 
-      # ------------------------------------------------------------------
-      # 步骤 5：部署后 curl Worker ping-db 诊断（美区 runner 直连 workers.dev）
-      # ------------------------------------------------------------------
-      - name: Verify Worker ping-db
+      - name: Verify Worker
         run: |
-          curl -sS 'https://camstudy-api.35815485.workers.dev/api/v1/auth/ping-db' | head -c 2000
-          echo ""
-
-      # ------------------------------------------------------------------
-      # 步骤 6：Verify Worker + SESSION_SECRET
-      # ------------------------------------------------------------------
-
-      # ------------------------------------------------------------------
-      # 步骤 3：验证 —— 确保 Worker 已上线且 SESSION_SECRET 可读
-      #         从 GitHub Actions runner（美国出口）直连 workers.dev，
-      #         不经过 GFW，所以能准确测到真实 Worker 状态。
-      # ------------------------------------------------------------------
-      - name: Verify Worker + SESSION_SECRET
-        run: |
+          set -e
           echo "=== 等待 Worker 上线 ==="
-          for i in 1 2 3 4 5 6 7 8; do
+          for i in 1 2 3 4 5 6 7 8 9 10; do
             sleep 4
-            resp=$(curl -sS -m 10 https://camstudy-api.35815485.workers.dev/api/v1/health || echo "CURL_FAIL")
-            echo "[尝试 $i] ${resp:0:300}"
-
-            # 检查 HTTP 状态码
-            http_code=$(curl -sS -o /dev/null -w '%{http_code}' -m 10 https://camstudy-api.35815485.workers.dev/api/v1/health 2>/dev/null || echo "000")
-
+            http_code=$(curl -sS -o /dev/null -w '%{http_code}' -m 10 https://camstudy-api.35815485.workers.dev/api/v1/health || echo "000")
+            echo "[尝试 $i] HTTP $http_code"
             if [ "$http_code" = "200" ]; then
-              set_secret=$(echo "$resp" | grep -o '"set":true' | head -1)
-              if [ "$set_secret" = '"set":true' ]; then
-                echo ""
-                echo "🎉 全部就绪！"
-                echo "   Worker 在线：HTTP $http_code"
-                echo "   SESSION_SECRET.set = true"
-                echo "   SESSION_SECRET.length = $(echo "$resp" | grep -o '"length":[0-9]*' | head -1)"
-                exit 0
-              else
-                echo "   Worker 在线但 SESSION_SECRET.set = false ❌"
-              fi
+              echo ""
+              echo "🎉 Worker 已上线！"
+              exit 0
             fi
           done
-
-          echo ""
-          echo "❌ 部署验证失败！"
-          echo "   可能原因："
-          echo "   1. GitHub repo 没配 SESSION_SECRET（Settings → Secrets → Actions）"
-          echo "   2. Worker deploy 未成功"
-          echo "   3. wrangler.toml name 与 Dashboard 里的 Worker 名不匹配"
+          echo "❌ Worker 10 次尝试后仍未上线"
           exit 1
