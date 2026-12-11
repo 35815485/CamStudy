@@ -308,7 +308,8 @@ vocabRoutes.post('/vocab/proposals', async (c) => {
             ? `将这个英文学科术语翻译成中文单词或短语：\n"${word}"\n语境：${ctx}\n\n只输出译文：`
             : `将这个英文学科术语翻译成中文单词或短语：\n"${word}"\n\n只输出译文：` },
       ];
-      const llmResult = await ports.llm.completeScore({ purpose: 'translate', messages, stream: false });
+      // 用 purpose='score' 因为当前所有 provider 都允许它；'translate' 也可以
+      const llmResult = await ports.llm.completeScore({ purpose: 'score', messages, stream: false });
       if (llmResult.ok && llmResult.content) {
         const translated = llmResult.content.trim()
           .replace(/^["'「『]+|["'」』。.]+$/g, '') // 去掉引号和句尾标点
