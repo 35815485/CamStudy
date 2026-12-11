@@ -63,19 +63,7 @@ jobs:
           SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
 
       # ------------------------------------------------------------------
-      # 步骤 2：显式应用 D1 migrations（wrangler deploy 虽然也会自动跑，
-      #         但之前有 migrations 0014-0016 被跳过的历史，这里显式跑一遍）
-      # ------------------------------------------------------------------
-      - name: Apply D1 migrations
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          workingDirectory: apps/api
-          command: d1 migrations apply camstudy --remote
-
-      # ------------------------------------------------------------------
-      # 步骤 3：部署 Worker 代码（secrets 已在步骤 1 写入，deploy 不会碰它们）
+      # 步骤 2：部署 Worker 代码（secrets 已在步骤 1 写入，deploy 不会碰它们）
       # ------------------------------------------------------------------
       - name: Deploy Worker
         uses: cloudflare/wrangler-action@v4

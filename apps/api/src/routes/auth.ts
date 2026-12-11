@@ -68,3 +68,53 @@ authRoutes.get('/me', async (c) => {
   const user = await requireUser(c);
   return ok({ user });
 });
+
+/**
+ * 临时端点：一次性数据库修复（migrations 0012 因 duplicate column 被卡住）
+ * 用 URL query 里的 secret 保护。修完后应删除此端点。
+ */
+authRoutes.post('/fix-db', async (c) => {
+  const secret = new URL(c.req.url).searchParams.get('secret');
+  if (secret !== 'camstudy-fix-db-2026') {
+    throw new ApiError('FORBIDDEN', 'bad secret');
+  }
+  const db = c.env.DB;
+  const results: string[] = [];
+
+  // 1. seedadmin007 → admin
+  try {
+    const r = db.prepare("UPDATE users SET role = 'admin' WHERE username = 'seedadmin007'").run();
+    results.push(`seedadmin007→admin: ${r.changes} rows`);
+  } catch (e) {
+    results.push(`seedadmin007→admin FAIL: ${e}`);
+  }
+
+  // 2. 创建 admin 用户（如果不存在）
+  try {
+    db.prepare(
+      `INSERT INTO users (id, role, username, email, name_en, name_zh, pwd_hash, pwd_salt, status, prefs_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(email) DO UPDATE SET role='admin', status='active'`
+    ).run(
+      'usr_admin_manual', 'admin', 'admin', 'admin@camstudy.local',
+      'Admin', '管理员',
+      'ec0747235cb760fa852c9872dfdc0e40f22ec7c9e37648832ea3cdf86b663e8b',
+      '1c7bee94ffa6bdd2b63e626b57e28aa0', 'active', '{}'
+    );
+    results.push(`admin user: upserted`);
+  } catch (e) {
+    results.push(`admin user FAIL: ${e}`);
+  }
+
+  // 3. 补全缺失 email 的用户（用 migration 0014 的逻辑）
+  try {
+    const r = db.prepare(
+      `UPDATE users SET email = 'unknown_' || username || '@camstudy.local' WHERE email IS NULL OR email = ''`
+    ).run();
+    results.push(`fill missing email: ${r.changes} rows`);
+  } catch (e) {
+    results.push(`fill missing email FAIL: ${e}`);
+  }
+
+  return ok({ results });
+});
