@@ -87,10 +87,16 @@ const subjects = ref<SubjectDto[]>([]);
 const pendingQuestions = ref<AdminQuestion[]>([]);
 const drafts = ref<DraftItem[]>([]);
 const pendingVocab = ref<VocabItem[]>([]);
-/** 全部词条（admin 视角，含未通过），用于多选删除 */
-const allVocab = ref<VocabItem[]>([]);
-const selectedVocabIds = ref<Set<string>>(new Set());
-const allVocabSelected = computed(() => allVocab.value.length > 0 && allVocab.value.every((v) => selectedVocabIds.value.has(v.id)));
+/** 待删除词条（学生/管理员申请删除，admin 审核：真删或驳回） */
+const pendingDeleteRequests = ref<Array<{
+  proposal_id: string;
+  vocab_id: string;
+  term_en: string;
+  term_zh: string | null;
+  subject_code: string | null;
+  proposer_name: string | null;
+  created_at: string;
+}>>([]);
 const providers = ref<ProviderItem[]>([]);
 const logs = ref<Array<Record<string, unknown>>>([]);
 
@@ -342,44 +348,38 @@ async function reviewDraft(draft: DraftItem, action: 'approve' | 'reject'): Prom
 
 async function loadVocab(): Promise<void> {
   await guard(async () => {
-    const [pending, all] = await Promise.all([
+    const [pending, requests] = await Promise.all([
       api<{ vocab: VocabItem[] }>('/vocab?status=pending'),
-      api<{ vocab: VocabItem[] }>('/vocab?limit=300'),
+      api<{ requests: typeof pendingDeleteRequests.value }>('/admin/vocab/delete-requests'),
     ]);
     pendingVocab.value = pending.vocab ?? [];
-    allVocab.value = all.vocab ?? [];
+    pendingDeleteRequests.value = requests.requests ?? [];
   });
 }
 
-function toggleSelectVocab(id: string): void {
-  const next = new Set(selectedVocabIds.value);
-  if (next.has(id)) next.delete(id);
-  else next.add(id);
-  selectedVocabIds.value = next;
+type DeleteRequest = { proposal_id: string; vocab_id: string; term_en: string };
+
+/** 审核通过：真删词条（硬删，级联清复习记录、例句来源与申请关联） */
+async function approveDeleteRequest(request: DeleteRequest): Promise<void> {
+  try {
+    await api(`/admin/vocab/${request.vocab_id}`, { method: 'DELETE' });
+    await loadVocab();
+    // loadVocab 内部的 guard 会清空提示，所以最后再写
+    message.value = `已删除词条：${request.term_en}`;
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '删除失败';
+  }
 }
 
-function toggleSelectAllVocab(): void {
-  selectedVocabIds.value = allVocabSelected.value ? new Set() : new Set(allVocab.value.map((v) => v.id));
-}
-
-async function deleteSelectedVocab(): Promise<void> {
-  const ids = [...selectedVocabIds.value];
-  if (ids.length === 0) return;
-  const label = ids.length === 1 ? allVocab.value.find((v) => v.id === ids[0])?.term_en ?? '该词条' : `选中的 ${ids.length} 个词条`;
-  if (!confirm(`确定删除「${label}」？删除后复习记录、例句来源与申请关联会一并清理，且不可恢复。`)) return;
-  await guard(async () => {
-    for (const id of ids) {
-      await api(`/admin/vocab/${id}`, { method: 'DELETE' });
-    }
-    selectedVocabIds.value = new Set();
-    const [pending, all] = await Promise.all([
-      api<{ vocab: VocabItem[] }>('/vocab?status=pending'),
-      api<{ vocab: VocabItem[] }>('/vocab?limit=300'),
-    ]);
-    pendingVocab.value = pending.vocab ?? [];
-    allVocab.value = all.vocab ?? [];
-    message.value = `已删除 ${ids.length} 个词条`;
-  });
+/** 驳回删除申请：词条保留，申请记录置 rejected */
+async function rejectDeleteRequest(request: DeleteRequest): Promise<void> {
+  try {
+    await api(`/admin/vocab/${request.vocab_id}/delete-reject`, { method: 'POST' });
+    await loadVocab();
+    message.value = `已驳回删除申请：${request.term_en}`;
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '操作失败';
+  }
 }
 
 async function reviewVocab(id: string, status: 'approved' | 'rejected'): Promise<void> {
@@ -1170,43 +1170,22 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- 词条管理：表格多选删除 -->
+      <!-- 待删除词条：来自词汇表的删除申请，由 admin 审核 -->
       <div class="card">
-        <h2>词条管理（{{ allVocab.length }}）</h2>
-        <p class="small muted">勾选后可批量删除。删除为硬删，会一并清理复习记录、例句来源与申请关联。</p>
-        <div class="btn-row">
-          <span class="flex-grow"></span>
-          <button class="btn ghost" type="button" @click="loadVocab">🔄 刷新</button>
-          <button
-            class="btn ghost danger"
-            type="button"
-            :disabled="selectedVocabIds.size === 0"
-            @click="deleteSelectedVocab"
-          >🗑️ 删除选中（{{ selectedVocabIds.size }}）</button>
+        <h2>待删除词条（{{ pendingDeleteRequests.length }}）</h2>
+        <p class="small muted">学生在词汇表点删除后先进这里，不真的删。点「删除」才会硬删（一并清理复习记录、例句来源与申请关联），点「驳回」则词条保留。</p>
+        <p v-if="pendingDeleteRequests.length === 0" class="muted small">没有待删除词条。</p>
+        <div v-for="request in pendingDeleteRequests" :key="request.proposal_id" class="draft-item">
+          <div class="small muted">
+            {{ request.vocab_id }} · {{ request.subject_code ?? '—' }} · 申请于 {{ request.created_at }}
+            <span v-if="request.proposer_name"> · {{ request.proposer_name }}</span>
+          </div>
+          <p class="small"><strong>{{ request.term_en }}</strong> · {{ request.term_zh ?? '—' }}</p>
+          <div class="btn-row">
+            <button class="btn ghost danger" type="button" @click="approveDeleteRequest(request)">删除</button>
+            <button class="btn ghost" type="button" @click="rejectDeleteRequest(request)">驳回</button>
+          </div>
         </div>
-        <p v-if="allVocab.length === 0" class="muted small">暂无词条。</p>
-        <table v-else class="table">
-          <thead>
-            <tr>
-              <th><input type="checkbox" :checked="allVocabSelected" @change="toggleSelectAllVocab" /></th>
-              <th>term_en</th>
-              <th>term_zh</th>
-              <th>科目</th>
-              <th>翻译</th>
-              <th>状态</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="item in allVocab" :key="item.id" :class="{ selected: selectedVocabIds.has(item.id) }">
-              <td><input type="checkbox" :checked="selectedVocabIds.has(item.id)" @change="toggleSelectVocab(item.id)" /></td>
-              <td>{{ item.term_en }}</td>
-              <td>{{ item.term_zh ?? '—' }}</td>
-              <td>{{ item.subject_code ?? '—' }}</td>
-              <td>{{ item.translation_status }}</td>
-              <td>{{ item.status }}</td>
-            </tr>
-          </tbody>
-        </table>
       </div>
     </template>
 

@@ -48,6 +48,18 @@ const expandedId = ref<string | null>(null);
 const sourcesCache = ref<Record<string, VocabSource[]>>({});
 const sourcesLoadingId = ref<string | null>(null);
 
+/** 已提交删除申请、等待管理员审核的词条 id 集合 */
+const pendingDeleteIds = ref<Set<string>>(new Set());
+
+/** 轻量 toast：底部浮出提示，不弹 confirm/msgbox */
+const toast = ref<{ text: string; kind: 'ok' | 'error' } | null>(null);
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+function showToast(text: string, kind: 'ok' | 'error' = 'ok'): void {
+  toast.value = { text, kind };
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toast.value = null; }, 3200);
+}
+
 async function loadSubjects(): Promise<void> {
   const data = await api<{ subjects: Array<{ code: string }> }>('/subjects');
   codes.value = (data.subjects ?? []).map((item) => item.code);
@@ -116,18 +128,22 @@ function bookmark(term: VocabTerm): Promise<void> {
     .catch((e) => { message.value = e instanceof Error ? e.message : '加入失败'; });
 }
 
-/** 只有 admin 看到删除按钮（后台删除接口只允许 admin） */
+/** 只有 admin 看到删除按钮（删除审核也只在管理后台） */
 const isAdmin = computed(() => currentUser.value?.role === 'admin');
 
-/** 直接从词汇表删词条，不再先去管理后台 */
-async function removeTerm(term: VocabTerm): Promise<void> {
-  if (!confirm(`确定删除「${term.term_en}」？删除后复习记录、例句来源与申请关联会一并清理，且不可恢复。`)) return;
+/** 点删除不真删：提交删除申请，词条只标记待删，由 admin 在词汇校对里审核（删除或驳回）。
+ *  这里只弹 toast，不弹 confirm 弹框。 */
+async function requestDeleteTerm(term: VocabTerm): Promise<void> {
+  if (pendingDeleteIds.value.has(term.id)) {
+    showToast('该词条已在等待删除审核', 'ok');
+    return;
+  }
   try {
-    await api(`/admin/vocab/${term.id}`, { method: 'DELETE' });
-    terms.value = terms.value.filter((t) => t.id !== term.id);
-    message.value = `已删除：${term.term_en}`;
+    await api(`/admin/vocab/${term.id}/delete-request`, { method: 'POST' });
+    pendingDeleteIds.value = new Set(pendingDeleteIds.value).add(term.id);
+    showToast(`已提交删除申请：${term.term_en}（等待管理员审核）`);
   } catch (e) {
-    message.value = e instanceof Error ? e.message : '删除失败';
+    showToast(e instanceof Error ? e.message : '提交删除申请失败', 'error');
   }
 }
 
@@ -243,8 +259,9 @@ onMounted(() => {
             v-if="isAdmin"
             class="btn ghost danger small-btn"
             type="button"
-            @click="removeTerm(term)"
-          >删除</button>
+            :disabled="pendingDeleteIds.has(term.id)"
+            @click="requestDeleteTerm(term)"
+          >{{ pendingDeleteIds.has(term.id) ? '⏳ 待删除审核' : '删除' }}</button>
         </div>
 
         <!-- ============ 展开：真题例句 ============ -->
@@ -273,5 +290,8 @@ onMounted(() => {
       :limit="30"
       @close="reviewOpen = false; void loadDueCount();"
     />
+
+    <!-- ============ toast ============ -->
+    <div v-if="toast" class="toast" :class="{ error: toast.kind === 'error' }" role="status">{{ toast.text }}</div>
   </section>
 </template>

@@ -807,14 +807,37 @@ label.block {
   font-weight: 600;
 }
 
-.table th:first-child,
-.table td:first-child {
-  width: 1.6rem;
+/* ---------- 轻量 toast（底部浮出，不弹 confirm） ---------- */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 1.6rem;
+  transform: translateX(-50%);
+  background: #1f2937;
+  color: #fff;
+  padding: 0.6rem 1rem;
+  border-radius: 999px;
+  font-size: 0.84rem;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
+  z-index: 60;
+  max-width: min(90vw, 480px);
   text-align: center;
+  animation: toast-in 0.2s ease-out;
 }
 
-.table tr.selected td {
-  background: #eff6ff;
+.toast.error {
+  background: #b91c1c;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 0.6rem);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
 }
 
 /* ---------- 双语与划词 ---------- */

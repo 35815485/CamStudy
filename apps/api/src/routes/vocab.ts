@@ -429,8 +429,8 @@ vocabRoutes.get('/admin/vocab/proposals', async (c) => {
   const statusFilter = new URL(c.req.url).searchParams.get('status');
   const validStatuses = new Set(['pending', 'approved', 'merged', 'rejected']);
   const whereClause = validStatuses.has(statusFilter ?? '')
-    ? `WHERE p.status='${statusFilter}'`
-    : `WHERE p.status IN ('pending','approved','merged')`;
+    ? `WHERE p.status='${statusFilter}' AND (p.note IS NULL OR p.note <> 'delete_request')`
+    : `WHERE p.status IN ('pending','approved','merged') AND (p.note IS NULL OR p.note <> 'delete_request')`;
 
   const rows = await allRows(db,
     `SELECT p.id, p.word, p.suggested_zh, p.context, p.subject_code, p.proposer_name,
@@ -493,6 +493,69 @@ vocabRoutes.post('/admin/vocab/proposals/:id/review', async (c) => {
     ).bind(id).run();
     return ok({ status: 'rejected' });
   }
+});
+
+// ========== 词条删除申请（VocabPage 点删除 → 只标待删，admin 审核后才真删） ==========
+
+/** 申请删除：写一条 note='delete_request' 的 proposal（status=pending），词条本身不动。
+ *  幂等：已有 pending 的删除申请时直接返回，不重复写。 */
+vocabRoutes.post('/admin/vocab/:id/delete-request', async (c) => {
+  const user = await requireRole(c, ['admin']);
+  const db = c.env.DB;
+  const id = c.req.param('id');
+
+  const row = await firstRow<{ id: string; term_en: string; subject_code: string | null }>(
+    db, 'SELECT id, term_en, subject_code FROM vocabulary WHERE id=?', [id],
+  );
+  if (!row) throw new ApiError('NOT_FOUND', '词汇不存在');
+
+  const existing = await firstRow<{ id: string }>(
+    db,
+    `SELECT id FROM vocab_proposals WHERE target_vocab_id=? AND note='delete_request' AND status='pending' LIMIT 1`,
+    [id],
+  );
+  if (existing) return ok({ proposal_id: existing.id, requested: true, already_exists: true });
+
+  const proposalId = `vp_${randomHex(10)}`;
+  await db.prepare(
+    `INSERT INTO vocab_proposals (id, word, context, subject_code, proposer_id, proposer_name, status, target_vocab_id, note, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, 'delete_request', datetime('now'))`,
+  ).bind(proposalId, row.term_en.toLowerCase(), `申请删除词条 ${row.term_en}`, row.subject_code, user.id, user.username, id).run();
+
+  return ok({ proposal_id: proposalId, requested: true, already_exists: false });
+});
+
+/** 待删除词条列表（admin 词汇校对里的审核对象） */
+vocabRoutes.get('/admin/vocab/delete-requests', async (c) => {
+  await requireRole(c, ['admin']);
+  const rows = await allRows(
+    c.env.DB,
+    `SELECT p.id AS proposal_id, p.target_vocab_id AS vocab_id, p.proposer_name, p.created_at,
+            v.term_en, v.term_zh, v.subject_code, v.translation_status
+     FROM vocab_proposals p
+     JOIN vocabulary v ON v.id = p.target_vocab_id
+     WHERE p.note='delete_request' AND p.status='pending' AND p.target_vocab_id IS NOT NULL
+     ORDER BY p.created_at DESC
+     LIMIT 200`,
+  );
+  return ok({ requests: rows, total: rows.length });
+});
+
+/** 驳回删除申请：申请记录置 rejected，词条保留 */
+vocabRoutes.post('/admin/vocab/:id/delete-reject', async (c) => {
+  await requireRole(c, ['admin']);
+  const db = c.env.DB;
+  const id = c.req.param('id');
+
+  const row = await firstRow<{ id: string }>(
+    db, `SELECT id FROM vocab_proposals WHERE target_vocab_id=? AND note='delete_request' AND status='pending' LIMIT 1`, [id],
+  );
+  if (!row) throw new ApiError('NOT_FOUND', '没有待删除的词条');
+
+  await db.prepare(`UPDATE vocab_proposals SET status='rejected', reviewed_at=datetime('now') WHERE id=?`)
+    .bind(row.id).run();
+
+  return ok({ vocab_id: id, rejected: true });
 });
 
 // ========== Admin 清理端点 ==========
