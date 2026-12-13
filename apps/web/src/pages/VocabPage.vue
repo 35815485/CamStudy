@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { api } from '../api';
 import { langMode, showEn, showZh } from '../lib/i18n';
+import { currentUser } from '../lib/session';
 import { downloadCsv } from '../lib/csv';
 import PlayButton from '../components/PlayButton.vue';
 import VocabReviewMode from '../components/VocabReviewMode.vue';
@@ -115,6 +116,21 @@ function bookmark(term: VocabTerm): Promise<void> {
     .catch((e) => { message.value = e instanceof Error ? e.message : '加入失败'; });
 }
 
+/** 只有 admin 看到删除按钮（后台删除接口只允许 admin） */
+const isAdmin = computed(() => currentUser.value?.role === 'admin');
+
+/** 直接从词汇表删词条，不再先去管理后台 */
+async function removeTerm(term: VocabTerm): Promise<void> {
+  if (!confirm(`确定删除「${term.term_en}」？删除后复习记录、例句来源与申请关联会一并清理，且不可恢复。`)) return;
+  try {
+    await api(`/admin/vocab/${term.id}`, { method: 'DELETE' });
+    terms.value = terms.value.filter((t) => t.id !== term.id);
+    message.value = `已删除：${term.term_en}`;
+  } catch (e) {
+    message.value = e instanceof Error ? e.message : '删除失败';
+  }
+}
+
 function exportCsv(): void {
   downloadCsv(`vocabulary-${new Date().toISOString().slice(0, 10)}.csv`, [
     ['term_en', 'term_zh', 'ipa', 'definition_en', 'definition_zh', 'subject_code'],
@@ -223,6 +239,12 @@ onMounted(() => {
           >
             {{ expandedId === term.id ? '收起' : '📝 例句' }}
           </button>
+          <button
+            v-if="isAdmin"
+            class="btn ghost danger small-btn"
+            type="button"
+            @click="removeTerm(term)"
+          >删除</button>
         </div>
 
         <!-- ============ 展开：真题例句 ============ -->

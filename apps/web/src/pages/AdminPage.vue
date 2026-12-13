@@ -81,19 +81,6 @@ type Tab = 'questions' | 'import' | 'vocab' | 'llm' | 'build' | 'papers' | 'ai' 
 const tab = ref<Tab>('questions');
 const error = ref('');
 
-// ===== vocab tab 用的 computed（避免模板里写复杂表达式） =====
-const pendingProposals = computed(() => proposals.value.filter((p) => p.status === 'pending'));
-const approvedProposals = computed(() => proposals.value.filter((p) => p.status !== 'pending'));
-/** status 筛选：空 = 全部 */
-const proposalStatusFilter = ref<'' | 'pending' | 'approved' | 'merged' | 'rejected'>('');
-const filteredProposals = computed(() =>
-  proposalStatusFilter.value ? proposals.value.filter((p) => p.status === proposalStatusFilter.value) : proposals.value,
-);
-const statusCounts = computed(() => {
-  const c = { total: proposals.value.length, pending: 0, approved: 0, merged: 0, rejected: 0 };
-  for (const p of proposals.value) c[p.status as keyof typeof c] = (c[p.status as keyof typeof c] ?? 0) + 1;
-  return c;
-});
 const message = ref('');
 
 const subjects = ref<SubjectDto[]>([]);
@@ -104,36 +91,6 @@ const pendingVocab = ref<VocabItem[]>([]);
 const allVocab = ref<VocabItem[]>([]);
 const selectedVocabIds = ref<Set<string>>(new Set());
 const allVocabSelected = computed(() => allVocab.value.length > 0 && allVocab.value.every((v) => selectedVocabIds.value.has(v.id)));
-/** 学生划词申请加入词汇表 */
-const proposals = ref<Array<{
-  id: string;
-  word: string;
-  suggested_zh?: string | null;
-  context?: string;
-  subject_code?: string | null;
-  proposer_name: string;
-  pending_count: number;
-  created_at: string;
-  reviewed_at?: string | null;
-  target_vocab_id?: string | null;
-  status: string;
-}>>([]);
-/** 每个 proposal 的审批表单临时值 */
-const proposalForms = ref<Record<string, { term_zh: string; definition_zh: string; subject_code: string }>>({});
-
-/** 打开审批表单（展开并预填学生建议释义） */
-function openProposalApprove(p: typeof proposals.value[number]): void {
-  const key = 'pf-' + p.id;
-  const el = document.getElementById(key);
-  if (el) el.style.display = el.style.display === 'none' ? '' : ''; // 确保显示
-  proposalForms.value[p.id] = {
-    term_zh: p.suggested_zh ?? '',
-    definition_zh: '',
-    subject_code: p.subject_code ?? '',
-  };
-  // 滚到这个表单
-  setTimeout(() => el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
-}
 const providers = ref<ProviderItem[]>([]);
 const logs = ref<Array<Record<string, unknown>>>([]);
 
@@ -258,7 +215,7 @@ async function loadAll(): Promise<void> {
     if (subjects.value.length > 0 && !importSubject.value) importSubject.value = subjects.value[0].code;
     if (subjects.value.length > 0 && !newQuestion.value.subject_id) newQuestion.value.subject_id = subjects.value[0].id;
   });
-  await Promise.all([loadQuestions(), loadDrafts(), loadVocab(), loadProviders(), loadProposals()]);
+  await Promise.all([loadQuestions(), loadDrafts(), loadVocab(), loadProviders()]);
 }
 
 async function loadQuestions(): Promise<void> {
@@ -440,29 +397,6 @@ async function extractVocab(): Promise<void> {
       json: { code: importSubject.value, scope: 'all' },
     });
     message.value = `抽取完成：新增 ${data.created}，已存在 ${data.skipped_existing}`;
-    await loadVocab();
-  });
-}
-
-async function loadProposals(): Promise<void> {
-  await guard(async () => {
-    const data = await api<{ proposals: typeof proposals.value }>('/admin/vocab/proposals');
-    proposals.value = data.proposals ?? [];
-  });
-}
-
-async function reviewProposal(
-  id: string,
-  action: 'approve' | 'reject',
-  form: { term_zh?: string; definition_zh?: string; subject_code?: string } = {}
-): Promise<void> {
-  await guard(async () => {
-    await api(`/admin/vocab/proposals/${id}/review`, {
-      method: 'POST',
-      json: { action, ...form },
-    });
-    message.value = `申请已${action === 'approve' ? '通过，已自动建词条' : '驳回'}`;
-    await loadProposals();
     await loadVocab();
   });
 }
@@ -889,7 +823,7 @@ onMounted(() => {
       <button class="tab" :class="{ active: tab === 'build' }" type="button" @click="tab = 'build'">科目建档</button>
       <button class="tab" :class="{ active: tab === 'papers' }" type="button" @click="tab = 'papers'; loadPapers()">真题抓取</button>
       <button class="tab" :class="{ active: tab === 'ai' }" type="button" @click="tab = 'ai'; loadAiDrafts()">AI 建议分</button>
-      <button class="tab" :class="{ active: tab === 'vocab' }" type="button" @click="tab = 'vocab'; loadProposals(); loadVocab()">词汇校对</button>
+      <button class="tab" :class="{ active: tab === 'vocab' }" type="button" @click="tab = 'vocab'; loadVocab()">词汇校对</button>
       <button class="tab" :class="{ active: tab === 'llm' }" type="button" @click="tab = 'llm'">LLM 配置</button>
       <button class="tab" :class="{ active: tab === 'index' }" type="button" @click="tab = 'index'">代码索引</button>
     </div>
@@ -1216,62 +1150,7 @@ onMounted(() => {
     </template>
 
     <template v-if="tab === 'vocab'">
-      <!-- 学生划词申请 -->
-      <div class="card">
-        <h2>📋 学生词汇申请
-          <span class="muted small">
-            共 {{ statusCounts.total }} 条
-            <span v-if="statusCounts.pending"> · {{ statusCounts.pending }} 待审核</span>
-            <span v-if="statusCounts.approved"> · {{ statusCounts.approved }} 已自动通过</span>
-            <span v-if="statusCounts.merged"> · {{ statusCounts.merged }} 已关联</span>
-            <span v-if="statusCounts.rejected"> · {{ statusCounts.rejected }} 已驳回</span>
-          </span>
-        </h2>
-        <p class="small muted">学生在划词弹窗中申请 → 自动进词汇表（无翻译则 AI 翻译）。admin 可查看全部申请记录，手动清理或修正。</p>
-        <div class="btn-row" style="margin-bottom: 0.6rem">
-          <button
-            v-for="opt in [['', '全部'], ['pending', '待审核'], ['approved', '已通过'], ['merged', '已关联'], ['rejected', '已驳回']]"
-            :key="opt[0]"
-            class="btn ghost small-btn"
-            :class="{ primary: proposalStatusFilter === opt[0] }"
-            type="button"
-            @click="proposalStatusFilter = opt[0] as typeof proposalStatusFilter"
-          >{{ opt[1] }}</button>
-          <span class="flex-grow"></span>
-          <button class="btn ghost" type="button" @click="loadProposals">🔄 刷新</button>
-        </div>
-        <p v-if="proposals.length === 0" class="small muted">暂无申请。让学生在做题/看大纲时划词试试～</p>
-        <p v-else-if="filteredProposals.length === 0" class="small muted">当前筛选下没有记录。</p>
-        <div v-for="p in filteredProposals" :key="p.id" class="draft-item">
-          <div class="small muted">
-            {{ p.proposer_name }} · {{ p.created_at }}
-            <span v-if="p.pending_count > 1" class="badge ok">{{ p.pending_count }} 人申请</span>
-            <span class="badge" :class="p.status === 'pending' ? 'bad' : p.status === 'approved' ? 'ok' : 'warn'">{{ p.status }}</span>
-          </div>
-          <p class="small">
-            <strong>{{ p.word }}</strong>
-            <span v-if="p.subject_code" class="muted"> · {{ p.subject_code }}</span>
-          </p>
-          <p v-if="p.suggested_zh" class="small">
-            <span class="muted">释义：</span>{{ p.suggested_zh }}
-            <span v-if="p.status === 'approved'" class="badge warn small">AI/自动</span>
-          </p>
-          <p v-else class="small muted">⚠️ 无释义 —— 该词汇可能没有 AI 翻译，建议 admin 补充</p>
-          <p v-if="p.context" class="small muted">语境：{{ p.context.slice(0, 120) }}{{ p.context.length > 120 ? '…' : '' }}</p>
-          <div v-if="p.status === 'pending'" class="btn-row">
-            <button class="btn primary" type="button" @click="openProposalApprove(p)">通过（自动建词条）</button>
-            <button class="btn ghost" type="button" @click="reviewProposal(p.id, 'reject')">驳回</button>
-          </div>
-          <div v-if="p.status === 'pending' && proposalForms[p.id]" class="proposal-form" :id="'pf-' + p.id">
-            <input v-model="proposalForms[p.id].term_zh" class="input" placeholder="中文释义（必填）" />
-            <input v-model="proposalForms[p.id].definition_zh" class="input" placeholder="详细定义（可选）" />
-            <input v-model="proposalForms[p.id].subject_code" class="input" placeholder="科目代码，如 0625（可选）" />
-            <button class="btn" type="button" @click="reviewProposal(p.id, 'approve', proposalForms[p.id])">确认通过</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- 原有：抽取术语 + 待校对词条 -->
+      <!-- 抽取术语 + 待校对词条 -->
       <div class="card">
         <div class="btn-row">
           <button class="btn" type="button" @click="extractVocab">从 {{ importSubject || '所选科目' }} 抽取术语</button>
