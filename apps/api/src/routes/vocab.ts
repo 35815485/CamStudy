@@ -237,6 +237,32 @@ function parseJsonSafe(json: string): unknown | null {
   try { return JSON.parse(json); } catch { return null; }
 }
 
+/** 解析 LLM 返回的「术语定义」JSON；宽容处理代码块/引号/多余文字，返回 sanitized 字段 */
+function parseVocabDefinition(text: string): { zh: string | null; definitionEn: string | null; definitionZh: string | null } {
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start === -1 || end <= start) return { zh: null, definitionEn: null, definitionZh: null };
+  try {
+    const obj = JSON.parse(text.slice(start, end + 1)) as {
+      term_zh?: unknown;
+      definition_en?: unknown;
+      definition_zh?: unknown;
+    };
+    const clean = (value: unknown, max: number): string | null => {
+      if (typeof value !== 'string') return null;
+      const s = value.trim().replace(/^["'`]+|["'`]+$/g, '').replace(/\s+/g, ' ');
+      return s.length >= 1 && s.length <= max ? s : null;
+    };
+    return {
+      zh: clean(obj.term_zh, 30),
+      definitionEn: clean(obj.definition_en, 500),
+      definitionZh: clean(obj.definition_zh, 500),
+    };
+  } catch {
+    return { zh: null, definitionEn: null, definitionZh: null };
+  }
+}
+
 // ========== FSRS 词汇复习端点 ==========
 
 /** 今日到期词汇（due_at <= 今天 或 NULL 还没开始复习） */
@@ -299,26 +325,35 @@ vocabRoutes.post('/vocab/proposals', async (c) => {
   const ctx = (body.context ?? '').slice(0, 200);
   const code = (body.subject_code ?? '').slice(0, 16) || null;
   let zh = (body.suggested_zh ?? '').slice(0, 100) || null;
+  let definitionEn: string | null = null;
+  let definitionZh: string | null = null;
   let translationStatus: 'human' | 'machine' = zh ? 'human' : 'machine'; // constraint 只允许 machine/human
 
-  // 如果学生没给中文释义 → 尝试 LLM 自动翻译
+  // 如果学生没给中文释义 → 尝试 LLM 自动翻译（中文译名 + 中英定义），让词卡在两种语言模式下都有内容
   if (!zh) {
     try {
       const messages = [
-        { role: 'system' as const, content: '你是学科术语翻译专家。只输出中文译法，不要解释。' },
-        { role: 'user' as const, content: ctx
-            ? `将这个英文学科术语翻译成中文单词或短语：\n"${word}"\n语境：${ctx}\n\n只输出译文：`
-            : `将这个英文学科术语翻译成中文单词或短语：\n"${word}"\n\n只输出译文：` },
+        {
+          role: 'system' as const,
+          content: '你是学科术语词典编辑。针对给定的英文学科术语，只输出一个 JSON 对象，不要输出其他任何文字：' +
+            '{"term_zh":"术语的中文译名（简短词或短语）","definition_en":"一句英文定义，解释该术语在本学科中的含义，必要时注明单位",' +
+            '"definition_zh":"与 definition_en 对应的一句中文定义"}',
+        },
+        {
+          role: 'user' as const,
+          content: ctx
+            ? `术语："${word}"\n语境：${ctx}\n\n输出 JSON 对象：`
+            : `术语："${word}"\n\n输出 JSON 对象：`,
+        },
       ];
       // 用 purpose='score' 因为当前所有 provider 都允许它；'translate' 也可以
       const llmResult = await ports.llm.completeScore({ purpose: 'score', messages, stream: false });
       if (llmResult.ok && llmResult.content) {
-        const translated = llmResult.content.trim()
-          .replace(/^["'「『]+|["'」』。.]+$/g, '') // 去掉引号和句尾标点
-          .split('\n')[0]                         // 多行取第一行
-          .trim();
-        if (translated.length >= 1 && translated.length <= 30) {
-          zh = translated;
+        const parsed = parseVocabDefinition(llmResult.content);
+        if (parsed.zh) {
+          zh = parsed.zh;
+          definitionEn = parsed.definitionEn;
+          definitionZh = parsed.definitionZh;
           translationStatus = 'machine';
         }
       }
@@ -348,9 +383,11 @@ vocabRoutes.post('/vocab/proposals', async (c) => {
 
   if (existingVocab) {
     // master 已有 → proposal 直接 merged 到现有条目
-    // 如果 master 没有 zh 但我们这次翻出来了 → 顺便补上
+    // 如果 master 没有 zh 但我们这次翻出来了 → 顺便补上（缺失的定义一并回填，不覆盖已有值）
     if (!existingVocab.term_zh && zh) {
-      await db.prepare(`UPDATE vocabulary SET term_zh=?, translation_status='machine' WHERE id=?`).bind(zh, existingVocab.id).run();
+      await db.prepare(
+        `UPDATE vocabulary SET term_zh=?, definition_en=COALESCE(definition_en, ?), definition_zh=COALESCE(definition_zh, ?), translation_status='machine' WHERE id=?`,
+      ).bind(zh, definitionEn, definitionZh, existingVocab.id).run();
     }
     targetVocabId = existingVocab.id;
     finalStatus = 'merged';
@@ -358,9 +395,9 @@ vocabRoutes.post('/vocab/proposals', async (c) => {
     // master 没有 → 自动创建 vocabulary 条目
     targetVocabId = `v_prop_${randomHex(8)}`;
     await db.prepare(
-      `INSERT INTO vocabulary (id, term_en, term_zh, definition_zh, subject_code, source_type, translation_status, status, audio_status)
-       VALUES (?, ?, ?, ?, ?, 'proposal', ?, 'approved', 'none')`,
-    ).bind(targetVocabId, word, zh, null, code, translationStatus).run();
+      `INSERT INTO vocabulary (id, term_en, term_zh, definition_en, definition_zh, subject_code, source_type, translation_status, status, audio_status)
+       VALUES (?, ?, ?, ?, ?, ?, 'proposal', ?, 'approved', 'none')`,
+    ).bind(targetVocabId, word, zh, definitionEn, definitionZh, code, translationStatus).run();
     finalStatus = 'approved';
   }
 

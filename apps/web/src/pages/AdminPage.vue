@@ -100,6 +100,10 @@ const subjects = ref<SubjectDto[]>([]);
 const pendingQuestions = ref<AdminQuestion[]>([]);
 const drafts = ref<DraftItem[]>([]);
 const pendingVocab = ref<VocabItem[]>([]);
+/** 全部词条（admin 视角，含未通过），用于多选删除 */
+const allVocab = ref<VocabItem[]>([]);
+const selectedVocabIds = ref<Set<string>>(new Set());
+const allVocabSelected = computed(() => allVocab.value.length > 0 && allVocab.value.every((v) => selectedVocabIds.value.has(v.id)));
 /** 学生划词申请加入词汇表 */
 const proposals = ref<Array<{
   id: string;
@@ -381,8 +385,43 @@ async function reviewDraft(draft: DraftItem, action: 'approve' | 'reject'): Prom
 
 async function loadVocab(): Promise<void> {
   await guard(async () => {
-    const data = await api<{ vocab: VocabItem[] }>('/vocab?status=pending');
-    pendingVocab.value = data.vocab ?? [];
+    const [pending, all] = await Promise.all([
+      api<{ vocab: VocabItem[] }>('/vocab?status=pending'),
+      api<{ vocab: VocabItem[] }>('/vocab?limit=300'),
+    ]);
+    pendingVocab.value = pending.vocab ?? [];
+    allVocab.value = all.vocab ?? [];
+  });
+}
+
+function toggleSelectVocab(id: string): void {
+  const next = new Set(selectedVocabIds.value);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  selectedVocabIds.value = next;
+}
+
+function toggleSelectAllVocab(): void {
+  selectedVocabIds.value = allVocabSelected.value ? new Set() : new Set(allVocab.value.map((v) => v.id));
+}
+
+async function deleteSelectedVocab(): Promise<void> {
+  const ids = [...selectedVocabIds.value];
+  if (ids.length === 0) return;
+  const label = ids.length === 1 ? allVocab.value.find((v) => v.id === ids[0])?.term_en ?? '该词条' : `选中的 ${ids.length} 个词条`;
+  if (!confirm(`确定删除「${label}」？删除后复习记录、例句来源与申请关联会一并清理，且不可恢复。`)) return;
+  await guard(async () => {
+    for (const id of ids) {
+      await api(`/admin/vocab/${id}`, { method: 'DELETE' });
+    }
+    selectedVocabIds.value = new Set();
+    const [pending, all] = await Promise.all([
+      api<{ vocab: VocabItem[] }>('/vocab?status=pending'),
+      api<{ vocab: VocabItem[] }>('/vocab?limit=300'),
+    ]);
+    pendingVocab.value = pending.vocab ?? [];
+    allVocab.value = all.vocab ?? [];
+    message.value = `已删除 ${ids.length} 个词条`;
   });
 }
 
@@ -1250,6 +1289,45 @@ onMounted(() => {
             <button class="btn ghost" type="button" @click="reviewVocab(item.id, 'rejected')">驳回</button>
           </div>
         </div>
+      </div>
+
+      <!-- 词条管理：表格多选删除 -->
+      <div class="card">
+        <h2>词条管理（{{ allVocab.length }}）</h2>
+        <p class="small muted">勾选后可批量删除。删除为硬删，会一并清理复习记录、例句来源与申请关联。</p>
+        <div class="btn-row">
+          <span class="flex-grow"></span>
+          <button class="btn ghost" type="button" @click="loadVocab">🔄 刷新</button>
+          <button
+            class="btn ghost danger"
+            type="button"
+            :disabled="selectedVocabIds.size === 0"
+            @click="deleteSelectedVocab"
+          >🗑️ 删除选中（{{ selectedVocabIds.size }}）</button>
+        </div>
+        <p v-if="allVocab.length === 0" class="muted small">暂无词条。</p>
+        <table v-else class="table">
+          <thead>
+            <tr>
+              <th><input type="checkbox" :checked="allVocabSelected" @change="toggleSelectAllVocab" /></th>
+              <th>term_en</th>
+              <th>term_zh</th>
+              <th>科目</th>
+              <th>翻译</th>
+              <th>状态</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="item in allVocab" :key="item.id" :class="{ selected: selectedVocabIds.has(item.id) }">
+              <td><input type="checkbox" :checked="selectedVocabIds.has(item.id)" @change="toggleSelectVocab(item.id)" /></td>
+              <td>{{ item.term_en }}</td>
+              <td>{{ item.term_zh ?? '—' }}</td>
+              <td>{{ item.subject_code ?? '—' }}</td>
+              <td>{{ item.translation_status }}</td>
+              <td>{{ item.status }}</td>
+            </tr>
+          </tbody>
+        </table>
       </div>
     </template>
 

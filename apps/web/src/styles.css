@@ -204,6 +204,17 @@ label.block {
   background: transparent;
 }
 
+/* ghost 与 primary 同用时保留 primary 底色：否则会是透明底 + 白字，选中态看不见 */
+.btn.ghost.primary {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+
+.btn.ghost.primary:hover {
+  color: #fff;
+}
+
 .btn.ghost.danger {
   color: #dc2626;
   border-color: #fecaca;
@@ -813,6 +824,16 @@ label.block {
 .table th {
   color: var(--muted);
   font-weight: 600;
+}
+
+.table th:first-child,
+.table td:first-child {
+  width: 1.6rem;
+  text-align: center;
+}
+
+.table tr.selected td {
+  background: #eff6ff;
 }
 
 /* ---------- 双语与划词 ---------- */
