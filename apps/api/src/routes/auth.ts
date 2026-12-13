@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { loginSchema, registerSchema } from '@camstudy/shared';
 import type { AppEnv } from '../env';
-import { DuplicateUsernameError } from '../ports';
+import { DuplicateEmailError, DuplicateUsernameError } from '../ports';
 import { ApiError, ok, parseJson } from '../lib/http';
 import { pbkdf2Hash, randomHex } from '../lib/crypto';
 import {
@@ -35,6 +35,7 @@ authRoutes.post('/register', async (c) => {
     });
   } catch (error) {
     if (error instanceof DuplicateUsernameError) throw new ApiError('CONFLICT', '该用户名已注册');
+    if (error instanceof DuplicateEmailError) throw new ApiError('CONFLICT', '该邮箱已注册');
     throw error;
   }
   const user = await getUserById(ports.repositories.auth, id);

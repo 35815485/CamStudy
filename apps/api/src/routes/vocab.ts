@@ -243,7 +243,9 @@ function parseJsonSafe(json: string): unknown | null {
 vocabRoutes.get('/vocab/reviews/due', async (c) => {
   const repo = c.get('ports').repositories.vocab;
   const user = await requireUser(c);
-  const limit = Number(new URL(c.req.url).searchParams.get('limit') ?? 30);
+  const rawLimit = (new URL(c.req.url).searchParams.get('limit') ?? '').trim();
+  const parsedLimit = Number(rawLimit);
+  const limit = rawLimit && Number.isFinite(parsedLimit) ? Math.max(1, Math.min(Math.trunc(parsedLimit), 100)) : 30;
   const rows = await repo.listDueReviews(user.id, limit);
   return ok({
     due: rows.map((row) => ({
@@ -358,7 +360,7 @@ vocabRoutes.post('/vocab/proposals', async (c) => {
     await db.prepare(
       `INSERT INTO vocabulary (id, term_en, term_zh, definition_zh, subject_code, source_type, translation_status, status, audio_status)
        VALUES (?, ?, ?, ?, ?, 'proposal', ?, 'approved', 'none')`,
-    ).bind(targetVocabId, word, zh ?? '', null, code, translationStatus).run();
+    ).bind(targetVocabId, word, zh, null, code, translationStatus).run();
     finalStatus = 'approved';
   }
 
@@ -385,7 +387,7 @@ vocabRoutes.post('/vocab/proposals', async (c) => {
  *  - rejected：admin 手动拒绝过的
  */
 vocabRoutes.get('/admin/vocab/proposals', async (c) => {
-  await requireRole(c, 'admin');
+  await requireRole(c, ['admin']);
   const db = c.env.DB;
   const statusFilter = new URL(c.req.url).searchParams.get('status');
   const validStatuses = new Set(['pending', 'approved', 'merged', 'rejected']);
@@ -407,7 +409,7 @@ vocabRoutes.get('/admin/vocab/proposals', async (c) => {
 
 /** admin 审核：approve → 自动建 vocabulary 条目 + 关联，reject 直接改状态 */
 vocabRoutes.post('/admin/vocab/proposals/:id/review', async (c) => {
-  await requireRole(c, 'admin');
+  await requireRole(c, ['admin']);
   const db = c.env.DB;
   const id = c.req.param('id');
   const body = await c.req.json<{ action: 'approve' | 'reject'; term_zh?: string; definition_zh?: string; subject_code?: string }>();
@@ -435,7 +437,8 @@ vocabRoutes.post('/admin/vocab/proposals/:id/review', async (c) => {
       ).bind(vocabId, id).run();
     } else {
       vocabId = `v_prop_${randomHex(8)}`;
-      const termZh = (body.term_zh ?? proposal.suggested_zh ?? '').slice(0, 100);
+      const rawTermZh = (body.term_zh ?? proposal.suggested_zh ?? '').slice(0, 100).trim();
+      const termZh = rawTermZh.length > 0 ? rawTermZh : null;
       const defZh = (body.definition_zh ?? '').slice(0, 500) || null;
       const subjectCode = (body.subject_code ?? proposal.subject_code ?? '').slice(0, 16) || null;
       await db.prepare(
@@ -459,7 +462,7 @@ vocabRoutes.post('/admin/vocab/proposals/:id/review', async (c) => {
 
 /** admin 删除一条 vocabulary（硬删：级联清 reviews/sources/proposals 关联） */
 vocabRoutes.delete('/admin/vocab/:id', async (c) => {
-  await requireRole(c, 'admin');
+  await requireRole(c, ['admin']);
   const db = c.env.DB;
   const id = c.req.param('id');
 
@@ -483,7 +486,7 @@ vocabRoutes.delete('/admin/vocab/:id', async (c) => {
  *  body: { status?: 'pending'|'approved'|'merged'|'rejected', all?: boolean }
  */
 vocabRoutes.post('/admin/vocab/proposals/cleanup', async (c) => {
-  await requireRole(c, 'admin');
+  await requireRole(c, ['admin']);
   const db = c.env.DB;
   const body = await c.req.json<{ status?: string; all?: boolean; older_than_days?: number }>();
 

@@ -37,6 +37,9 @@ export class D1AuthRepository implements AuthRepository {
   }
 
   async createStudent(input: CreateUserInput): Promise<void> {
+    // 先查邮箱，才能把“邮箱重复”和“用户名重复”分开提示（UNIQUE 报错本身不说是哪个字段）
+    const existingEmail = await firstRow<{ id: string }>(this.db, 'SELECT id FROM users WHERE email = ?', [input.email]);
+    if (existingEmail) throw new DuplicateEmailError();
     try {
       await runSql(
         this.db,
@@ -46,7 +49,6 @@ export class D1AuthRepository implements AuthRepository {
       );
     } catch (error) {
       if (isUniqueConstraintError(error)) {
-        // 无法精准区分 username vs email 的唯一约束违规，先抛 username（注册时 email 可选）
         throw new DuplicateUsernameError();
       }
       throw error;

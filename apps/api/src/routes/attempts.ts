@@ -18,6 +18,15 @@ function parseDbTime(value: string): number {
   return new Date(normalized).getTime();
 }
 
+/** 空作答归一：前端会把未作答的结构化题发成空字符串/空数组，这里统一看成“没答” */
+function isBlankAnswer(value: unknown): boolean {
+  if (value === undefined || value === null) return true;
+  if (typeof value === 'string') return value.trim() === '';
+  if (Array.isArray(value)) return value.length === 0;
+  if (typeof value === 'object') return Object.keys(value as Record<string, unknown>).length === 0;
+  return false;
+}
+
 function answerView(question: QuestionRow) {
   return {
     question_id: question.id,
@@ -117,6 +126,7 @@ attemptRoutes.post('/attempts/:id/submit', async (c) => {
     if (!question) continue;
     maxScore += question.marks_max;
     const rawAnswer = answerMap.get(questionId);
+    const blank = isBlankAnswer(rawAnswer);
     const objective = isObjectiveQuestion(question);
 
     let marksGained: number | null = null;
@@ -137,12 +147,12 @@ attemptRoutes.post('/attempts/:id/submit', async (c) => {
       id: `aa_${randomHex(8)}`,
       attemptId: attempt.id,
       questionId,
-      answerJson: rawAnswer === undefined ? null : JSON.stringify(rawAnswer),
+      answerJson: blank ? null : JSON.stringify(rawAnswer),
       marksGained,
       marksMax: question.marks_max,
     });
 
-    if (!objective && rawAnswer === undefined) {
+    if (!objective && blank) {
       // 未作答的结构化题同样进入错题本，等待人工评分
       await recordWrongAnswer(ports.repositories.errors, user.id, questionId, {
         loCodes: question.source_ref ? [question.source_ref] : [],

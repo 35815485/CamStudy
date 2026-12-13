@@ -194,7 +194,7 @@ importRoutes.patch('/admin/import-drafts/:id', async (c) => {
     });
   }
 
-  await ports.repositories.imports.approveDraft(draft.id, user.id, input.review_note ?? null);
+  await ports.repositories.imports.approveDraft(draft.id, user.id, input.review_note ?? null, createdId);
 
   return ok({ id: draft.id, status: 'approved', created_id: createdId });
 });
@@ -205,13 +205,14 @@ importRoutes.get('/admin/import-drafts/:id', async (c) => {
   await requireRole(c, ['admin', 'tutor']);
   const draft = await ports.repositories.imports.findDraft(c.req.param('id'));
   if (!draft) throw new ApiError('NOT_FOUND', '草稿不存在');
-  const question = draft.status === 'approved' ? await ports.repositories.questions.findLatestImported() : null;
+  // 用审核时记下的 created_id，不能取“全库最新导入题”，否则会指到别的草稿
+  const relatedQuestionId = draft.draft_type === 'question' ? (draft.created_id ?? null) : null;
   return ok({
     draft: {
       ...draft,
       payload: JSON.parse(draft.payload_json) as Record<string, unknown>,
       payload_json: undefined,
     },
-    related_question_id: question?.id ?? null,
+    related_question_id: relatedQuestionId,
   });
 });

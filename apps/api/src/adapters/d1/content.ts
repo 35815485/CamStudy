@@ -91,11 +91,11 @@ export class D1ImportRepository implements ImportRepository {
     );
   }
 
-  async approveDraft(id: string, reviewerId: string, note: string | null): Promise<void> {
+  async approveDraft(id: string, reviewerId: string, note: string | null, createdId: string | null = null): Promise<void> {
     await runSql(
       this.db,
-      `UPDATE import_drafts SET status = 'approved', reviewed_by = ?, review_note = ?, updated_at = datetime('now') WHERE id = ?`,
-      [reviewerId, note, id],
+      `UPDATE import_drafts SET status = 'approved', reviewed_by = ?, review_note = ?, created_id = ?, updated_at = datetime('now') WHERE id = ?`,
+      [reviewerId, note, createdId, id],
     );
   }
 

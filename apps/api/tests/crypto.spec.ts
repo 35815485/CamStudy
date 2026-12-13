@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aesGcmDecrypt, aesGcmEncrypt, maskKey, pbkdf2Hash, randomHex } from '../src/lib/crypto';
+import { aesGcmDecrypt, aesGcmEncrypt, maskKey, pbkdf2Hash, randomHex, toBase64 } from '../src/lib/crypto';
 
 describe('密码与密钥处理', () => {
   it('PBKDF2 同盐同密码结果稳定，不同盐不同', async () => {
@@ -13,7 +13,7 @@ describe('密码与密钥处理', () => {
   });
 
   it('API Key AES-GCM 加解密可逆且每次密文不同', async () => {
-    const secret = Buffer.from(new Uint8Array(32).fill(7)).toString('base64');
+    const secret = toBase64(new Uint8Array(32).fill(7));
     const cipher1 = await aesGcmEncrypt(secret, 'sk-live-1234567890');
     const cipher2 = await aesGcmEncrypt(secret, 'sk-live-1234567890');
     expect(cipher1).not.toBe(cipher2);
@@ -22,8 +22,8 @@ describe('密码与密钥处理', () => {
   });
 
   it('错误密钥无法解密', async () => {
-    const secret = Buffer.from(new Uint8Array(32).fill(7)).toString('base64');
-    const other = Buffer.from(new Uint8Array(32).fill(9)).toString('base64');
+    const secret = toBase64(new Uint8Array(32).fill(7));
+    const other = toBase64(new Uint8Array(32).fill(9));
     const cipher = await aesGcmEncrypt(secret, 'sk-live-1234567890');
     await expect(aesGcmDecrypt(other, cipher)).rejects.toBeTruthy();
   });

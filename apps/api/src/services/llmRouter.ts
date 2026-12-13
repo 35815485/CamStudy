@@ -250,7 +250,7 @@ export async function callLlm(options: CallLlmOptions): Promise<CallLlmSuccess |
           error_code: `HTTP_${response.status}`,
           latency_ms: latency,
         });
-        if (isRetryableStatus(response.status)) continue;
+        // 无论状态码是否可重试，都换下一个 provider；4xx 通常是单个 key/模型的问题
         continue;
       }
       logs.push({ provider_id: provider.id, provider_name: provider.name, status: 'ok', latency_ms: latency });
@@ -384,7 +384,7 @@ export async function callTts(options: CallTtsOptions): Promise<CallTtsSuccess |
           error_code: `HTTP_${response.status}`,
           latency_ms: latency,
         });
-        if (isRetryableStatus(response.status)) continue;
+        // 无论状态码是否可重试，都换下一个 provider；4xx 通常是单个 key/模型的问题
         continue;
       }
       const audio = await response.arrayBuffer();

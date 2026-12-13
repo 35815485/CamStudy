@@ -18,6 +18,8 @@ export interface ImportDraftRow {
   source_url: string | null;
   status: string;
   review_note: string | null;
+  /** 审核通过时真正写入库的 id（题/LO/词条），供审核界面回查 */
+  created_id?: string | null;
   created_at: string;
 }
 
@@ -42,7 +44,7 @@ export interface ImportRepository {
   }): Promise<void>;
   findDraft(id: string): Promise<ImportDraftRow | null>;
   rejectDraft(id: string, reviewerId: string, note: string | null): Promise<void>;
-  approveDraft(id: string, reviewerId: string, note: string | null): Promise<void>;
+  approveDraft(id: string, reviewerId: string, note: string | null, createdId?: string | null): Promise<void>;
   findUnit(id: string): Promise<{ id: string } | null>;
   insertApprovedVocab(input: {
     id: string;

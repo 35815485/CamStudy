@@ -18,7 +18,8 @@ tutorRoutes.get('/tutor/students', async (c) => {
   const user = await requireRole(c, ['tutor', 'admin']);
 
   const raw = c.req.query();
-  const limit = Number(raw.limit ?? 50);
+  const parsedLimit = Number(raw.limit ?? '');
+  const limit = Number.isFinite(parsedLimit) ? Math.max(1, Math.min(Math.trunc(parsedLimit), 200)) : 50;
   const tutorId = user.role === 'admin' && typeof raw.tutor_id === 'string' ? raw.tutor_id : user.id;
 
   const items = await ctx.tutorPanel.listStudents(tutorId, { limit });

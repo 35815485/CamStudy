@@ -1,5 +1,5 @@
 import type { VocabRepository } from '../ports';
-import { firstWrongSnapshot, nextReviewSnapshot } from './fsrs';
+import { firstReviewSnapshot, nextReviewSnapshot } from './fsrs';
 
 export type VocabRating = 'again' | 'hard' | 'good' | 'easy';
 
@@ -14,7 +14,7 @@ export async function reviewVocabTerm(
 
   const snapshot =
     row.fsrs_stability === null && row.fsrs_reps === 0
-      ? firstWrongSnapshot() // 首次复习
+      ? firstReviewSnapshot(new Date(), rating) // 首次复习也按学生给的分评级
       : nextReviewSnapshot(
           {
             stability: row.fsrs_stability,

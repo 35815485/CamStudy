@@ -10,10 +10,15 @@ export interface FsrsSnapshot {
   due_at: string;
 }
 
-export function firstWrongSnapshot(now: Date = new Date()): FsrsSnapshot {
+/** 首次复习快照：rating 决定第一次的到期时间（默认 again = 答错） */
+export function firstReviewSnapshot(
+  now: Date = new Date(),
+  rating: 'again' | 'hard' | 'good' | 'easy' = 'again',
+): FsrsSnapshot {
   const scheduler = fsrs();
   const empty = createEmptyCard(now);
-  const next = scheduler.next(empty, now, Rating.Again);
+  const ratingMap = { again: Rating.Again, hard: Rating.Hard, good: Rating.Good, easy: Rating.Easy };
+  const next = scheduler.next(empty, now, ratingMap[rating]);
   return {
     stability: next.card.stability ?? null,
     difficulty: next.card.difficulty ?? null,
@@ -21,6 +26,11 @@ export function firstWrongSnapshot(now: Date = new Date()): FsrsSnapshot {
     lapses: next.card.lapses,
     due_at: new Date(next.card.due).toISOString(),
   };
+}
+
+/** 答错入错题本用：固定按 again 排期 */
+export function firstWrongSnapshot(now: Date = new Date()): FsrsSnapshot {
+  return firstReviewSnapshot(now, 'again');
 }
 
 export function nextReviewSnapshot(
