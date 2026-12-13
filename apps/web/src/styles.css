@@ -302,6 +302,15 @@ label.block {
   gap: 2px;
   animation: dropdownIn 0.12s ease-out;
 }
+/* 填补按钮与下拉之间的 4px 空隙：鼠标移过时菜单不再被 mouseleave 提前收起 */
+.dropdown::before {
+  content: '';
+  position: absolute;
+  top: -4px;
+  left: 0;
+  right: 0;
+  height: 4px;
+}
 @keyframes dropdownIn {
   from { opacity: 0; transform: translateY(-4px); }
   to   { opacity: 1; transform: translateY(0); }

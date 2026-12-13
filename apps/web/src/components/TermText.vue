@@ -92,6 +92,14 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') closeCard();
 }
 
+/** 中文行是否渲染：中文/双语模式都显示；英文模式仅当没有英文释义时回退显示中文，
+ *  否则划词条目（只有 term_zh，无 definition_en）在英文模式下词卡会一片空白。 */
+function showZhLine(term: VocabTerm): boolean {
+  if (!term.term_zh && !term.definition_zh) return false;
+  if (showZh()) return true;
+  return !term.definition_en;
+}
+
 async function bookmark(): Promise<void> {
   if (!active.value) return;
   try {
@@ -122,8 +130,8 @@ async function bookmark(): Promise<void> {
           <button class="term-close" type="button" aria-label="关闭" @click="closeCard">×</button>
         </div>
         <div v-if="active.term.pos" class="muted small">{{ active.term.pos }}</div>
-        <p v-if="showEn(langMode)" class="term-def">{{ active.term.definition_en }}</p>
-        <p v-if="showZh(langMode)" class="term-def zh">
+        <p v-if="showEn(langMode) && active.term.definition_en" class="term-def">{{ active.term.definition_en }}</p>
+        <p v-if="showZhLine(active.term)" class="term-def zh">
           {{ active.term.term_zh }}<span v-if="active.term.definition_zh"> · {{ active.term.definition_zh }}</span>
         </p>
         <div class="btn-row">

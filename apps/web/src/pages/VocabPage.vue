@@ -101,6 +101,14 @@ function sourcesFor(id: string): VocabSource[] {
   return sourcesCache.value[id] ?? [];
 }
 
+/** 中文行是否渲染：中文/双语模式都显示；英文模式仅当词条没有英文释义时回退显示中文，
+ *  否则划词自动生成的词条（只有 term_zh，无 definition_en）在英文模式下卡片会一片空白。 */
+function showZhLine(term: VocabTerm): boolean {
+  if (!term.term_zh && !term.definition_zh) return false;
+  if (showZh()) return true;
+  return !term.definition_en;
+}
+
 function bookmark(term: VocabTerm): Promise<void> {
   return api(`/vocab/${term.id}/bookmark`, { method: 'POST' })
     .then(() => { message.value = `已加入生词本：${term.term_en}`; })
@@ -201,8 +209,8 @@ onMounted(() => {
           <span v-if="term.subject_code" class="chip small">{{ term.subject_code }}</span>
           <span v-if="term.translation_status === 'machine'" class="badge warn">参考译文</span>
         </div>
-        <p v-if="showEn(langMode)" class="small">{{ term.definition_en }}</p>
-        <p v-if="showZh(langMode)" class="small muted">
+        <p v-if="showEn(langMode) && term.definition_en" class="small">{{ term.definition_en }}</p>
+        <p v-if="showZhLine(term)" class="small muted">
           {{ term.term_zh }}<span v-if="term.definition_zh"> · {{ term.definition_zh }}</span>
         </p>
         <div class="btn-row">
