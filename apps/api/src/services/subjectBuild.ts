@@ -86,7 +86,7 @@ function assertFetchableUrl(value: string, label: string): URL {
 
 /** 从主页 HTML 里找 syllabus PDF 链接（数量多时按关键词打分取最高分） */
 export function extractSyllabusPdfUrl(html: string, baseUrl: string, code: string): string | null {
-  const hrefs = [...html.matchAll(/href\s*=\s*["']([^"']+)["']/gi)].map((m) => m[1].replace(/&amp;/g, '&'));
+  const hrefs = [...html.matchAll(/href\s*=\s*[\"']([^\"']+)[\"']/gi)].map((m) => m[1].replace(/&amp;/g, '&'));
   const scored: Array<{ url: string; score: number }> = [];
   for (const href of hrefs) {
     if (!/\.pdf(\?|#|$)/i.test(href)) continue;
@@ -260,13 +260,15 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
     CAM_LO_RE.test(value) || GEN_LO_RE.test(value) || LO_CODE_ONLY_RE.test(value);
 
   /** 下一个知识点/单元/试卷标题的行号（从 from 开始，含该行本身） */
-  /** 下一个知识点/单元/试卷标题的行号（从 from 开始，含该行本身） */
   const nextLoIndex = (from: number): number | undefined => {
     for (let i = from; i < lines.length; i += 1) {
       const line = lines[i] ?? '';
       if (!line) continue;
       if (isLoHeading(line)) return i;
-      if (/^\d{1,2}\.?\s+(?:Candidates are|Questions may)/i.test(line)) return i;
+      if (/^Cambridge IGCSE Mathematics 0580 syllabus/i.test(line)) return i;
+      if (/^Back to contents page\b/i.test(line)) return i;
+      if (/^\d{1,2} Number \(continued\)$/i.test(line)) return i;
+      if (/^Back to contents page www\.cambridgeinternational\.org\b/i.test(line)) return i;
       if (/^Unit\s+\d{1,2}\b/i.test(line)) return i;
       if (/^Paper\s+\d{1,2}\b/i.test(line)) return i;
       if (/^(?:Core|Extended) subject content$/i.test(line)) return i;
@@ -295,7 +297,7 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
       if (!line) continue;
       if (isChrome(line)) continue;
       if (isLoHeading(line) && i > start) break;
-      if (/^\d{1,2}\.?\s+(?:Candidates are|Questions may)/i.test(line)) break;
+      if (/^\d{1,2}\.?\\s+(?:Candidates are|Questions may)/i.test(line)) break;
       if (/^Unit\s+\d{1,2}\b/i.test(line)) break;
       if (/^Paper\s+\d{1,2}\b/i.test(line)) break;
       if (/^(?:Core|Extended) subject content$/i.test(line)) break;
@@ -303,7 +305,6 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
     }
     return parts.join(' ').replace(/\s{2,}/g, ' ').trim();
   };
-
 
   const ensureUnit = (key: string, title: string): BuildDraftUnit => {
     const existing = units.get(key);
@@ -333,7 +334,7 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
     const minutes = /(\d{1,2})\s*min(?:ute)?s?\b/i.exec(value);
     const duration = hours || minutes ? (hours ? Number(hours[1]) * 60 : 0) + (minutes ? Number(minutes[1]) : 0) : null;
     const marks = /(\d{1,4})\s*marks?\b/i.exec(value);
-    const percent = /(\d{1,3})\s*%/.exec(value);
+    const percent = /(\d{1,3})\s*%/i.exec(value);
     const weight = percent ? Number(percent[1]) / 100 : null;
     return { duration, marks: marks ? Number(marks[1]) : null, weight };
   };
@@ -425,11 +426,11 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
     }
 
     // 试卷参数行：1 hour 30 minutes / 2 hours / 80 marks 50%
-    // 双栏 PDF 可能把两栏合并为一行（如 "1 hour 30 minutes 1 hour 30 minutes"），按顺序分配给未填的试卷
+    // 双栏 PDF 可能把两栏合并为一行（如 \"1 hour 30 minutes 1 hour 30 minutes\"），按顺序分配给未填的试卷
     const isStatsLine = /^\d{1,2}\s*(?:hours?|minutes?)\b/i.test(line) || /^\d{1,4}\s*marks?\b/i.test(line);
     if (isStatsLine && paperQueue.length > 0) {
       const durations = [
-        ...line.matchAll(/(\d{1,2})\s*hours?\b(?:\s*(\d{1,2})\s*min(?:ute)?s?\b)?|(\d{1,2})\s*min(?:ute)?s?\b/gi),
+        ...line.matchAll(/(\d{1,2})\s*hours?\b(?:\\s*(\d{1,2})\s*min(?:ute)?s?\b)?|(\d{1,2})\s*min(?:ute)?s?\b/gi),
       ]
         .map((match) =>
           match[1] !== undefined
@@ -438,7 +439,7 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
         )
         .filter((duration) => duration > 0);
       const marksList = [
-        ...line.matchAll(/(\d{1,4})\s*marks?\b(?:\s*(\d{1,3})\s*%)?/gi),
+        ...line.matchAll(/(\d{1,4})\s*marks?\b(?:\\s*(\d{1,3})\s*%)?/gi),
       ].map((match) => ({ marks: Number(match[1]), weight: match[2] ? Number(match[2]) / 100 : null }));
 
       let consumed = false;
@@ -526,7 +527,8 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
             code: `${code}.${major}.${minor}`,
             title_en: title,
             tier_scope: currentTier,
-            content_stage: null,
+            content_stage: 'content',
+            content_en: collectBody(i + 1, nextLoIndex(i + 1) ?? lines.length),
           });
           i += 1;
         }
@@ -548,6 +550,25 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
         ensureUnit(unitMatch[1], title);
       }
     }
+  }
+
+  // 单元标题：剑桥新版每科目只写一次（1 Number / 2 Algebra and graphs…），
+  // 旧版（Unit 1 · Number）也能走同一条。PDF 里每个页脚有“1 Number (continued)”，
+  // 标题行不带 (continued)，所以这里只在页眉出现时刷新一次。
+  const unitTitles = new Map<string, string>();
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const camUnit = /^(\d{1,2})\s+([A-Z][A-Za-z&(),'’\-/ ]{1,80})$/.exec(line);
+    if (!camUnit) continue;
+    const title = cleanTitle(camUnit[2]);
+    if (!title || /(continued|notes and examples)/i.test(title)) continue;
+    const next = lines[i + 1] ?? '';
+    if (!isLoHeading(next)) continue;
+    unitTitles.set(camUnit[1], title);
+  }
+  for (const [key, title] of unitTitles) {
+    const unit = ensureUnit(key, title);
+    unit.title_en = `Unit ${key} · ${title}`;
   }
 
   const draftUnits = [...units.values()]
@@ -573,7 +594,12 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
             exam_years: uniqueYears,
           }
         : undefined,
-    units: draftUnits,
+    units: draftUnits.map((unit) => ({
+      key: unit.key,
+      title_en: unit.title_en,
+      order_index: unit.order_index,
+      los: unit.los.map((lo) => ({ ...lo, content_stage: 'content' })),
+    })),
     papers: [...papers.values()].sort((a, b) => a.paper_type.localeCompare(b.paper_type)),
     paper_combos: [],
   };
@@ -718,6 +744,8 @@ export async function publishBuild(ports: AppPorts, job: BuildJobRow, staffId: s
   if (loCount > MAX_LOS) throw new ApiError('VALIDATION_FAIL', `知识点数超过上限 ${MAX_LOS}`);
 
   const { index, subject } = await resolveBuildSubject(ports.repositories.subjects, job.subject_code);
+
+  // 只引用草稿里真正存在的试卷；别的旧试卷保留在试卷表，不会挂到新卷组上
   const qualifications = parseJson<string[]>(index.qualifications_json, []);
   const subjectId = subject?.id ?? `s_${job.subject_code}`;
 
@@ -783,6 +811,8 @@ export async function publishBuild(ports: AppPorts, job: BuildJobRow, staffId: s
       validTo: versionRow.valid_to,
       r2Key: job.syllabus_r2_key,
     },
+    // 试卷只按草稿里出现过的写：P1–P4 覆盖旧骨架，新增的也会写表；
+    // 草稿里没有的旧试卷（如 0580 之外多出的 Paper 5）不会被打断卷组引用
     papers: [...draftPapers.values()].map((paper) => ({
       id: `p_${job.subject_code}_${paper.paper_type}`,
       paperType: paper.paper_type,
