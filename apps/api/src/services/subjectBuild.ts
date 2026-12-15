@@ -260,6 +260,7 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
     CAM_LO_RE.test(value) || GEN_LO_RE.test(value) || LO_CODE_ONLY_RE.test(value);
 
   /** 下一个知识点/单元/试卷标题的行号（从 from 开始，含该行本身） */
+  /** 下一个知识点/单元/试卷标题的行号（从 from 开始，含该行本身） */
   const nextLoIndex = (from: number): number | undefined => {
     for (let i = from; i < lines.length; i += 1) {
       const line = lines[i] ?? '';
