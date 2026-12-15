@@ -238,21 +238,29 @@ export async function startBuild(
 
 /**
  * 从 syllabus 文本抽取结构化字段（编号 / 标题 / 试卷参数）。
+ * 支持剑桥新版格式：C1.1 / E1.1、Unit 标题、Paper 1: ... 双栏表格。
  * 只做保守匹配，宁缺毋滥；解析不出的部分留给管理员在预览页手工补充。
  */
 export function parseSyllabusText(text: string, code: string): BuildDraft {
+  const isNoise = (value: string): boolean =>
+    /^=+\s*PAGE\s+\d+\s*=+$/i.test(value) ||
+    /^Cambridge\b.*\bsyllabus\b/i.test(value) ||
+    /^\d+\s+www\.cambridgeinternational\.org/i.test(value) ||
+    /^Back to contents page\b/i.test(value);
+
   const lines = text
     .split(/\r?\n/)
-    .map((line) => line.replace(/\s+/g, ' ').trim())
-    .filter(Boolean);
+    .map((line) => line.replace(/[\u00a0\u2000-\u200b]/g, ' ').replace(/\s+/g, ' ').trim())
+    .filter((line) => Boolean(line) && !isNoise(line));
 
   const units = new Map<string, BuildDraftUnit>();
   const papers = new Map<string, BuildDraftPaper>();
+  const paperQueue: BuildDraftPaper[] = [];
 
   const ensureUnit = (key: string, title: string): BuildDraftUnit => {
     const existing = units.get(key);
     if (existing) {
-      if (title && existing.title_en.startsWith('Unit ')) existing.title_en = title;
+      if (title) existing.title_en = title;
       return existing;
     }
     const unit: BuildDraftUnit = {
@@ -265,85 +273,232 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
     return unit;
   };
 
+  const cleanTitle = (value: string): string =>
+    value
+      .replace(/\.{2,}\s*\d+\s*$/, '')
+      .replace(/\s+Notes and examples\s*$/i, '')
+      .replace(/\s*\(continued\)\s*$/i, '')
+      .trim();
+
+  const parsePaperStats = (value: string): { duration: number | null; marks: number | null; weight: number | null } => {
+    const hours = /(\d{1,2})\s*hours?\b/i.exec(value);
+    const minutes = /(\d{1,2})\s*min(?:ute)?s?\b/i.exec(value);
+    const duration = hours || minutes ? (hours ? Number(hours[1]) * 60 : 0) + (minutes ? Number(minutes[1]) : 0) : null;
+    const marks = /(\d{1,4})\s*marks?\b/i.exec(value);
+    const percent = /(\d{1,3})\s*%/.exec(value);
+    const weight = percent ? Number(percent[1]) / 100 : null;
+    return { duration, marks: marks ? Number(marks[1]) : null, weight };
+  };
+
+  const makePaper = (paperNumber: string, rest: string, tierHint: 'CORE' | 'EXTENDED' | null): BuildDraftPaper => {
+    const stats = parsePaperStats(rest);
+    const tierMatch = /\((Core|Extended)\)/i.exec(rest);
+    const tier = tierMatch ? tierMatch[1].toUpperCase() : tierHint;
+    const qtype = /multiple\s*choice|MCQ/i.test(rest)
+      ? 'multiple_choice'
+      : /practical|experimental/i.test(rest)
+        ? 'practical'
+        : /speaking/i.test(rest)
+          ? 'speaking'
+          : 'structured';
+    return {
+      paper_type: `P${paperNumber}`,
+      tier,
+      duration_min: stats.duration,
+      marks: stats.marks,
+      weight: stats.weight,
+      qtype,
+      is_practical: qtype === 'practical',
+      grading_mode: qtype === 'speaking' ? 'rubric' : 'mark_points',
+    };
+  };
+
+  const CAM_LO_RE = /^([CE])(\d{1,2})\.(\d{1,2})\b\s*(.*)$/i;
+  const GEN_LO_RE = /^(?:\d{4}\.)?(\d{1,2})\.(\d{1,2})\s+(.{2,180})$/;
+  const LO_CODE_ONLY_RE = /^(?:\d{4}\.)?(\d{1,2})\.(\d{1,2})$/;
+  const isLoHeading = (value: string): boolean =>
+    CAM_LO_RE.test(value) || GEN_LO_RE.test(value) || LO_CODE_ONLY_RE.test(value);
+
+  const addLo = (unit: BuildDraftUnit, lo: BuildDraftLo): void => {
+    if (!unit.los.some((item) => item.code === lo.code)) unit.los.push(lo);
+  };
+
+  let currentTier: 'CORE' | 'EXTENDED' | null = null;
+  let paperTier: 'CORE' | 'EXTENDED' | null = null;
+
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
 
-    // 试卷行：Paper 1 1 hour 30 minutes 80 marks / Paper 2 45 minutes 40 marks
-    const paperMatch = /^Paper\s+(\d{1,2})\b(.*)$/i.exec(line);
-    if (paperMatch) {
-      const rest = paperMatch[2] ?? '';
-      if (/(marks?|minutes?|hours?)/i.test(rest)) {
-        const paperType = `P${paperMatch[1]}`;
-        const hours = /(\d{1,2})\s*hours?/i.exec(rest);
-        const minutes = /(\d{1,2})\s*min/i.exec(rest);
-        const marks = /(\d{1,4})\s*marks?/i.exec(rest);
-        const duration = hours || minutes ? (hours ? Number(hours[1]) * 60 : 0) + (minutes ? Number(minutes[1]) : 0) : null;
-        const qtype = /multiple\s*choice|MCQ/i.test(rest)
-          ? 'multiple_choice'
-          : /practical|experimental/i.test(rest)
-            ? 'practical'
-            : /speaking/i.test(rest)
-              ? 'speaking'
-              : 'structured';
-        papers.set(paperType, {
-          paper_type: paperType,
-          tier: null,
-          duration_min: duration,
-          marks: marks ? Number(marks[1]) : null,
-          weight: null,
-          qtype,
-          is_practical: qtype === 'practical',
-          grading_mode: qtype === 'speaking' ? 'rubric' : 'mark_points',
-        });
-      }
+    // 学科内容分区：Core subject content / Extended subject content
+    if (/^Core subject content$/i.test(line)) {
+      currentTier = 'CORE';
       continue;
+    }
+    if (/^Extended subject content$/i.test(line)) {
+      currentTier = 'EXTENDED';
+      continue;
+    }
+    if (/^Core assessment$/i.test(line)) {
+      paperTier = 'CORE';
+      continue;
+    }
+    if (/^Extended assessment$/i.test(line)) {
+      paperTier = 'EXTENDED';
+      continue;
+    }
+
+    // 试卷标题：Paper 1: Non-calculator (Core)   Paper 3: Calculator (Core)
+    // 兼容旧格式：Paper 1 1 hour 30 minutes 80 marks
+    if (/^Paper\s+\d{1,2}\b/i.test(line)) {
+      const matches = [...line.matchAll(/\bPaper\s+(\d{1,2})\b/gi)];
+      let created = false;
+      for (let k = 0; k < matches.length; k += 1) {
+        const match = matches[k];
+        const start = (match.index ?? 0) + match[0].length;
+        const end = k + 1 < matches.length ? (matches[k + 1].index ?? line.length) : line.length;
+        const rawRest = line.slice(start, end);
+        const looksHeading = /^\s*:/.test(rawRest) || /(marks?|minutes?|hours?)/i.test(rawRest);
+        if (!looksHeading) continue;
+        const rest = rawRest.replace(/^\s*[:.\-–—]\s*/, '').trim();
+        const paperType = `P${match[1]}`;
+        const existing = papers.get(paperType);
+        if (existing) {
+          const stats = parsePaperStats(rest);
+          if (existing.duration_min === null) existing.duration_min = stats.duration;
+          if (existing.marks === null) existing.marks = stats.marks;
+          if (existing.weight === null) existing.weight = stats.weight;
+          if (!existing.tier) existing.tier = paperTier;
+        } else {
+          const paper = makePaper(match[1], rest, paperTier);
+          papers.set(paperType, paper);
+          paperQueue.push(paper);
+        }
+        created = true;
+      }
+      if (created) continue;
+    }
+
+    // 试卷参数行：1 hour 30 minutes / 2 hours / 80 marks 50%
+    // 双栏 PDF 可能把两栏合并为一行（如 "1 hour 30 minutes 1 hour 30 minutes"），按顺序分配给未填的试卷
+    const isStatsLine = /^\d{1,2}\s*(?:hours?|minutes?)\b/i.test(line) || /^\d{1,4}\s*marks?\b/i.test(line);
+    if (isStatsLine && paperQueue.length > 0) {
+      const durations = [
+        ...line.matchAll(/(\d{1,2})\s*hours?\b(?:\s*(\d{1,2})\s*min(?:ute)?s?\b)?|(\d{1,2})\s*min(?:ute)?s?\b/gi),
+      ]
+        .map((match) =>
+          match[1] !== undefined
+            ? Number(match[1]) * 60 + (match[2] ? Number(match[2]) : 0)
+            : Number(match[3]),
+        )
+        .filter((duration) => duration > 0);
+      const marksList = [
+        ...line.matchAll(/(\d{1,4})\s*marks?\b(?:\s*(\d{1,3})\s*%)?/gi),
+      ].map((match) => ({ marks: Number(match[1]), weight: match[2] ? Number(match[2]) / 100 : null }));
+
+      let consumed = false;
+      for (const duration of durations) {
+        const target = paperQueue.find((paper) => paper.duration_min === null);
+        if (!target) break;
+        target.duration_min = duration;
+        consumed = true;
+      }
+      for (const entry of marksList) {
+        const target = paperQueue.find((paper) => paper.marks === null);
+        if (!target) break;
+        target.marks = entry.marks;
+        if (entry.weight !== null) target.weight = entry.weight;
+        consumed = true;
+      }
+      if (consumed) continue;
     }
 
     // 单元标题：Unit 1 · Number and algebra / Unit 1 Number
     const unitHeading = /^Unit\s+(\d{1,2})\b[\s·:.\-–—]*(.*)$/i.exec(line);
     if (unitHeading) {
-      const rest = unitHeading[2].trim();
+      const rest = cleanTitle(unitHeading[2] ?? '');
       ensureUnit(unitHeading[1], rest ? `Unit ${unitHeading[1]} · ${rest}` : '');
       continue;
     }
 
-    // LO 编号：1.1 Functions and straight-line graphs（兼容 0580.1.1 前缀）
-    const loMatch = /^(?:\d{4}\.)?(\d{1,2})\.(\d{1,2})\s+(.{2,180})$/.exec(line);
+    // 剑桥 LO 编号：C1.1 Types of number / E1.1 Types of number（C=Core，E=Extended）
+    const camLo = CAM_LO_RE.exec(line);
+    if (camLo) {
+      const prefix = camLo[1].toUpperCase() as 'C' | 'E';
+      const major = camLo[2];
+      const minor = camLo[3];
+      let title = cleanTitle(camLo[4] ?? '');
+      if (!title) {
+        const next = lines[i + 1] ?? '';
+        if (next && next.length >= 2 && next.length <= 180 && !isLoHeading(next)) {
+          title = cleanTitle(next);
+          i += 1;
+        }
+      }
+      if (title && !/^(?:extended|core) content only\.?$/i.test(title)) {
+        const unit = ensureUnit(major, '');
+        addLo(unit, {
+          code: `${code}.${prefix}${major}.${minor}`,
+          title_en: title,
+          tier_scope: prefix === 'C' ? 'CORE' : 'EXTENDED',
+          content_stage: null,
+        });
+      }
+      continue;
+    }
+
+    // 通用 LO 编号：1.1 Functions and straight-line graphs（兼容 0580.1.1 前缀）
+    const loMatch = GEN_LO_RE.exec(line);
     if (loMatch) {
       const major = loMatch[1];
       const minor = loMatch[2];
-      const title = loMatch[3].replace(/\.{2,}\s*\d+\s*$/, '').trim();
-      if (!/\bpaper\b/i.test(title) && !/^\d+$/.test(title)) {
+      const title = cleanTitle(loMatch[3]);
+      if (title && !/\bpaper\b/i.test(title) && !/^\d+$/.test(title)) {
         const unit = ensureUnit(major, '');
-        const loCode = `${code}.${major}.${minor}`;
-        if (!unit.los.some((lo) => lo.code === loCode)) {
-          unit.los.push({ code: loCode, title_en: title });
-        }
+        addLo(unit, {
+          code: `${code}.${major}.${minor}`,
+          title_en: title,
+          tier_scope: currentTier,
+          content_stage: null,
+        });
       }
       continue;
     }
 
     // 单独一行的 LO 编号，标题在下一行
-    const loCodeOnly = /^(?:\d{4}\.)?(\d{1,2})\.(\d{1,2})$/.exec(line);
+    const loCodeOnly = LO_CODE_ONLY_RE.exec(line);
     if (loCodeOnly) {
       const next = lines[i + 1];
-      if (next && next.length >= 2 && next.length <= 180 && !/^(?:\d{4}\.)?\d{1,2}\.\d{1,2}/.test(next)) {
+      if (next && next.length >= 2 && next.length <= 180 && !isLoHeading(next)) {
         const major = loCodeOnly[1];
         const minor = loCodeOnly[2];
-        const unit = ensureUnit(major, '');
-        const loCode = `${code}.${major}.${minor}`;
-        if (!unit.los.some((lo) => lo.code === loCode)) {
-          unit.los.push({ code: loCode, title_en: next.replace(/\.{2,}\s*\d+\s*$/, '').trim() });
+        const title = cleanTitle(next);
+        if (title) {
+          const unit = ensureUnit(major, '');
+          addLo(unit, {
+            code: `${code}.${major}.${minor}`,
+            title_en: title,
+            tier_scope: currentTier,
+            content_stage: null,
+          });
+          i += 1;
         }
-        i += 1;
       }
       continue;
     }
 
-    // 单元标题：1 Functions / 2 Algebra and graphs
-    const unitMatch = /^(\d{1,2})\s+([A-Z][A-Za-z&(),'\-/ ].{2,90})$/.exec(line);
+    // 单元标题：1 Number / 2 Algebra and graphs（下一行必须是 LO 标题，避开正文编号列表）
+    const unitMatch = /^(\d{1,2})\s+([A-Z][A-Za-z&(),'’\-/ ].{1,90})$/.exec(line);
     if (unitMatch && !/^paper\b/i.test(line)) {
-      ensureUnit(unitMatch[1], unitMatch[2].trim());
+      const title = cleanTitle(unitMatch[2]);
+      const next = lines[i + 1] ?? '';
+      const looksLikeHeading =
+        title.length <= 60 &&
+        !/[.,;:]$/.test(title) &&
+        !/\b(?:e\.g\.|i\.e\.)\b/i.test(title) &&
+        !/\d/.test(title);
+      if (title && looksLikeHeading && isLoHeading(next)) {
+        ensureUnit(unitMatch[1], title);
+      }
     }
   }
 
@@ -351,11 +506,27 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
     .map((unit) => ({ ...unit, los: unit.los.sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true })) }))
     .sort((a, b) => a.order_index - b.order_index);
 
-  const years = /(\d{4})\s*[–—-]\s*(\d{4})/.exec(text);
+  // 版本年份：syllabus for 2025, 2026 and 2027 / 2025–2027
+  let examYears: string[] = [];
+  const versionLine = /syllabus\s+for\s+([^\n]+)/i.exec(text);
+  if (versionLine) {
+    examYears = [...versionLine[1].matchAll(/\b(?:19|20)\d{2}\b/g)].map((m) => m[0]);
+  }
+  if (examYears.length === 0) {
+    const range = /\b((?:19|20)\d{2})\s*[–—\-]\s*((?:19|20)\d{2})\b/.exec(text);
+    if (range) examYears = [range[1], range[2]];
+  }
+  const uniqueYears = [...new Set(examYears)];
   return {
-    syllabus_version: years ? { version: `${years[1]}-${years[2]}`, exam_years: [] } : undefined,
+    syllabus_version:
+      uniqueYears.length > 0
+        ? {
+            version: `${uniqueYears[0]}-${uniqueYears[uniqueYears.length - 1]}`,
+            exam_years: uniqueYears,
+          }
+        : undefined,
     units: draftUnits,
-    papers: [...papers.values()],
+    papers: [...papers.values()].sort((a, b) => a.paper_type.localeCompare(b.paper_type)),
     paper_combos: [],
   };
 }

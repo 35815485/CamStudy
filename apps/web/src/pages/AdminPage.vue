@@ -1165,8 +1165,8 @@ onMounted(() => {
       <div class="card">
         <h2>M13 科目建档</h2>
         <p class="small muted">
-          输入代码 → 索引命中 → 抓主页 → 取 syllabus PDF（只存 R2，不搬运正文）→ 浏览器 pdf.js 解析 → 生成草稿 →
-          人工确认卷组 → 发布。新知识点默认 pending，审核后才对学生可见。
+          输入代码 → 索引命中 → 抓主页 → 取 syllabus PDF（只存 R2，不搬运正文）→ 浏览器 pdf.js 按版面坐标解析 → 生成草稿 →
+          人工确认卷组 → 发布。支持剑桥新版 C1.1 / E1.1 编号与 Paper 表格；新知识点默认 pending，审核后才对学生可见。
         </p>
         <div class="form-grid">
           <label>科目代码<input v-model="buildCode" class="input" placeholder="9709" /></label>
