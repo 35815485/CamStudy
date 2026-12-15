@@ -17,6 +17,8 @@ export interface BuildDraftLo {
   title_zh?: string;
   tier_scope?: string | null;
   content_stage?: string | null;
+  /** 标题下的正文整段（解析到下一个知识点为止，保留原文顺序） */
+  content_en?: string | null;
 }
 
 export interface BuildDraftUnit {
@@ -254,8 +256,53 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
     .filter((line) => Boolean(line) && !isNoise(line));
 
   const units = new Map<string, BuildDraftUnit>();
+  const isLoHeading = (value: string): boolean =>
+    CAM_LO_RE.test(value) || GEN_LO_RE.test(value) || LO_CODE_ONLY_RE.test(value);
+
+  /** 下一个知识点/单元/试卷标题的行号（从 from 开始，含该行本身） */
+  const nextLoIndex = (from: number): number | undefined => {
+    for (let i = from; i < lines.length; i += 1) {
+      const line = lines[i] ?? '';
+      if (!line) continue;
+      if (isLoHeading(line)) return i;
+      if (/^\d{1,2}\.?\s+(?:Candidates are|Questions may)/i.test(line)) return i;
+      if (/^Unit\s+\d{1,2}\b/i.test(line)) return i;
+      if (/^Paper\s+\d{1,2}\b/i.test(line)) return i;
+      if (/^(?:Core|Extended) subject content$/i.test(line)) return i;
+    }
+    return undefined;
+  };
+
   const papers = new Map<string, BuildDraftPaper>();
   const paperQueue: BuildDraftPaper[] = [];
+
+  // 页眉/页脚：不是学科内容，放进正文会把整页说明一起带进知识点
+  const isChrome = (value: string): boolean =>
+    /^Back to contents page\b/i.test(value) ||
+    /^Cambridge IGCSE Mathematics 0580 syllabus for 2025, 2026 and 2027\. Subject content$/i.test(value) ||
+    /^\d{1,2} Number \(continued\)$/i.test(value) ||
+    /^Cambridge International General Certificate of Secondary Education/i.test(value) ||
+    /^Cambridge Assessment International Education, The Triangle Building/i.test(value) ||
+    /^We are always looking to improve the accessibility/i.test(value) ||
+    /^If you need this document in a different format/i.test(value);
+
+  /** 收集某个知识点标题下的正文整段：标题下一行到下一个知识点/单元/试卷标题（不截断） */
+  const collectBody = (start: number, end: number): string => {
+    const parts: string[] = [];
+    for (let i = start; i < end; i += 1) {
+      const line = lines[i] ?? '';
+      if (!line) continue;
+      if (isChrome(line)) continue;
+      if (isLoHeading(line) && i > start) break;
+      if (/^\d{1,2}\.?\s+(?:Candidates are|Questions may)/i.test(line)) break;
+      if (/^Unit\s+\d{1,2}\b/i.test(line)) break;
+      if (/^Paper\s+\d{1,2}\b/i.test(line)) break;
+      if (/^(?:Core|Extended) subject content$/i.test(line)) break;
+      parts.push(line);
+    }
+    return parts.join(' ').replace(/\s{2,}/g, ' ').trim();
+  };
+
 
   const ensureUnit = (key: string, title: string): BuildDraftUnit => {
     const existing = units.get(key);
@@ -316,8 +363,6 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
   const CAM_LO_RE = /^([CE])(\d{1,2})\.(\d{1,2})\b\s*(.*)$/i;
   const GEN_LO_RE = /^(?:\d{4}\.)?(\d{1,2})\.(\d{1,2})\s+(.{2,180})$/;
   const LO_CODE_ONLY_RE = /^(?:\d{4}\.)?(\d{1,2})\.(\d{1,2})$/;
-  const isLoHeading = (value: string): boolean =>
-    CAM_LO_RE.test(value) || GEN_LO_RE.test(value) || LO_CODE_ONLY_RE.test(value);
 
   const addLo = (unit: BuildDraftUnit, lo: BuildDraftLo): void => {
     if (!unit.los.some((item) => item.code === lo.code)) unit.los.push(lo);
@@ -440,7 +485,8 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
           code: `${code}.${prefix}${major}.${minor}`,
           title_en: title,
           tier_scope: prefix === 'C' ? 'CORE' : 'EXTENDED',
-          content_stage: null,
+          content_stage: 'content',
+          content_en: collectBody(i + 1, nextLoIndex(i + 1) ?? lines.length),
         });
       }
       continue;
@@ -458,7 +504,8 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
           code: `${code}.${major}.${minor}`,
           title_en: title,
           tier_scope: currentTier,
-          content_stage: null,
+          content_stage: 'content',
+          content_en: collectBody(i + 1, nextLoIndex(i + 1) ?? lines.length),
         });
       }
       continue;
@@ -529,6 +576,46 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
     papers: [...papers.values()].sort((a, b) => a.paper_type.localeCompare(b.paper_type)),
     paper_combos: [],
   };
+}
+
+/** 发布后：该科目每个单元的顺序、标题和知识点（含 status）。按 order_index 排。 */
+export async function getPublishedOutline(ports: AppPorts, subjectId: string) {
+  const { syllabus } = ports.repositories;
+  const unitRows = await syllabus.listUnits(subjectId);
+  const units: Array<{
+    id: string;
+    order_index: number;
+    title_en: string;
+    title_zh: string | null;
+    los: Array<{
+      id: string;
+      code: string;
+      title_en: string;
+      title_zh: string | null;
+      tier_scope: string | null;
+      content_stage: string | null;
+      status: string;
+    }>;
+  }> = [];
+  for (const unit of unitRows) {
+    const loRows = await syllabus.listLearningOutcomes(unit.id);
+    units.push({
+      id: unit.id,
+      order_index: unit.order_index,
+      title_en: unit.title_en,
+      title_zh: unit.title_zh,
+      los: loRows.map((lo) => ({
+        id: lo.id,
+        code: lo.code,
+        title_en: lo.title_en,
+        title_zh: lo.title_zh,
+        tier_scope: lo.tier_scope,
+        content_stage: lo.content_stage,
+        status: lo.status,
+      })),
+    });
+  }
+  return units;
 }
 
 export async function getBuildJob(repo: BuildRepository, jobId: string): Promise<BuildJobRow> {

@@ -80,11 +80,22 @@ interface EditableUnit {
   los: Array<{ code: string; title_en: string; title_zh: string; tier_scope: string | null; content_stage: string | null }>;
 }
 
+interface OutlineLo {
+  id: string;
+  code: string;
+  title_en: string;
+  title_zh: string | null;
+  tier_scope: string | null;
+  content_stage: string | null;
+  status: string;
+}
+
 interface OutlineUnit {
   id: string;
   title_en: string;
   title_zh: string | null;
-  los: Array<{ id: string; code: string; title_en: string; title_zh: string | null; status: string }>;
+  order_index: number;
+  los: OutlineLo[];
 }
 
 interface BuildJob {
@@ -177,6 +188,11 @@ const outlineCode = ref('0580');
 const outlineUnits = ref<OutlineUnit[]>([]);
 const importUnits = ref<Array<{ id: string; title_en: string }>>([]);
 const loReview = ref<Record<string, { unit_id: string; code: string }>>({});
+
+/** 页面打开时，先加载 0580 已发布大纲的顺序和状态 */
+onMounted(() => {
+  void loadOutline();
+});
 
 const paperSubject = ref('9709');
 const paperUrl = ref('');
@@ -635,7 +651,8 @@ function removeBuildLo(unitIndex: number, loIndex: number): void {
 }
 
 async function reloadOutline(): Promise<void> {
-  const data = await api<{ units: OutlineUnit[] }>(`/subjects/${encodeURIComponent(outlineCode.value.trim())}/syllabus`);
+  // 管理员用新接口：返回已发布的 unit.order_index，并包含 status
+  const data = await api<{ units: OutlineUnit[] }>(`/admin/subjects/${encodeURIComponent(outlineCode.value.trim())}/syllabus`);
   outlineUnits.value = data.units ?? [];
 }
 

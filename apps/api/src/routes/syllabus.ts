@@ -3,6 +3,7 @@ import { loStatusSchema } from '@camstudy/shared';
 import type { AppEnv } from '../env';
 import { ApiError, ok, parseJson } from '../lib/http';
 import { getSessionUser, requireRole } from '../lib/auth';
+import { getPublishedOutline } from '../services/subjectBuild';
 import { mapQuestion, type QuestionRow } from '../services/questions';
 
 export const syllabusRoutes = new Hono<AppEnv>();
@@ -57,6 +58,19 @@ syllabusRoutes.get('/subjects/:id/syllabus', async (c) => {
       valid_from: v.valid_from,
       valid_to: v.valid_to,
     })),
+    units,
+  });
+});
+
+/** 管理员：当前已发布大纲（按 order_index 排列，含每个知识点的 status） */
+syllabusRoutes.get('/admin/subjects/:code/syllabus', async (c) => {
+  await requireRole(c, ['admin']);
+  const { subjects } = c.get('ports').repositories;
+  const subject = await subjects.findDetailByIdOrCode(c.req.param('code'));
+  if (!subject) throw new ApiError('NOT_FOUND', '科目不存在');
+  const units = await getPublishedOutline(c.get('ports'), subject.id);
+  return ok({
+    subject: { id: subject.id, code: subject.code, name_en: subject.name_en, name_zh: subject.name_zh },
     units,
   });
 });
