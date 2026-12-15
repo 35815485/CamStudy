@@ -26,7 +26,7 @@ function leaveMenu(key: string) {
 
 /** 二级菜单当前是否激活（决定一级菜单高亮） */
 const menuActive = {
-  exam: computed(() => ['/command-words', '/grade-boundaries'].includes(route.path)),
+  exam: computed(() => ['/subjects', '/command-words', '/grade-boundaries'].includes(route.path)),
   study: computed(() => ['/vocab', '/practice', '/errors'].includes(route.path)),
   interact: computed(() => ['/experiments', '/h5p'].includes(route.path)),
 };
@@ -50,22 +50,20 @@ onMounted(() => {
           <nav class="app-nav">
             <RouterLink class="brand" to="/">CamStudy</RouterLink>
 
-            <!-- ===== 一级：科目大纲（无二级）===== -->
-            <RouterLink to="/subjects">📚 科目大纲</RouterLink>
-
-            <!-- ===== 一级：考试说明（二级：指令词 / 等级预估）===== -->
+            <!-- ===== 一级：考试大纲（二级：科目大纲 / 指令词 / 等级预估）===== -->
             <div
               class="nav-item has-dropdown"
               @mouseenter="enterMenu('exam')"
               @mouseleave="leaveMenu('exam')"
             >
               <RouterLink
-                to="/command-words"
+                to="/subjects"
                 :class="{ 'router-link-active': menuActive.exam }"
               >
-                📋 考试说明 <span class="caret">▾</span>
+                📋 考试大纲 <span class="caret">▾</span>
               </RouterLink>
               <div v-if="openMenu.exam" class="dropdown">
+                <RouterLink to="/subjects" @click="leaveMenu('exam')">📚 科目大纲</RouterLink>
                 <RouterLink to="/command-words" @click="leaveMenu('exam')">📝 考题指令</RouterLink>
                 <RouterLink to="/grade-boundaries" @click="leaveMenu('exam')">📊 等级预估</RouterLink>
               </div>
