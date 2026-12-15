@@ -309,20 +309,44 @@ export class D1BuildRepository implements BuildRepository {
       );
     }
 
+    // 复用已存在的单元与知识点 id，避免骨架单元（如 u_0580_01）被重复写入成两个 Unit 1
+    const existingUnits = await allRows<{ id: string; order_index: number }>(
+      this.db,
+      'SELECT id, order_index FROM units WHERE subject_id = ? ORDER BY order_index, id',
+      [bundle.subjectId],
+    );
+    const unitIdByOrder = new Map<number, string>();
+    for (const row of existingUnits) {
+      if (!unitIdByOrder.has(row.order_index)) unitIdByOrder.set(row.order_index, row.id);
+    }
+    const existingLos = await allRows<{ id: string; code: string }>(
+      this.db,
+      `SELECT lo.id, lo.code FROM learning_outcomes lo JOIN units u ON u.id = lo.unit_id
+       WHERE u.subject_id = ? ORDER BY lo.id`,
+      [bundle.subjectId],
+    );
+    const loIdByCode = new Map<string, string>();
+    for (const row of existingLos) {
+      if (!loIdByCode.has(row.code)) loIdByCode.set(row.code, row.id);
+    }
+
     for (const unit of bundle.units) {
+      const unitId = unitIdByOrder.get(unit.orderIndex) ?? unit.id;
       statements.push(
         this.db
           .prepare(
             `INSERT INTO units (id, subject_id, syllabus_version_id, parent_id, order_index, title_en, title_zh)
              VALUES (?,?,?,NULL,?,?,?)
              ON CONFLICT(id) DO UPDATE SET syllabus_version_id = excluded.syllabus_version_id,
-               order_index = excluded.order_index, title_en = excluded.title_en, title_zh = excluded.title_zh,
+               order_index = excluded.order_index, title_en = excluded.title_en,
+               title_zh = COALESCE(excluded.title_zh, units.title_zh),
                updated_at = datetime('now')`,
           )
-          .bind(unit.id, bundle.subjectId, bundle.version.id, unit.orderIndex, unit.titleEn, unit.titleZh),
+          .bind(unitId, bundle.subjectId, bundle.version.id, unit.orderIndex, unit.titleEn, unit.titleZh),
       );
 
       for (const lo of unit.los) {
+        const loId = loIdByCode.get(lo.code) ?? lo.id;
         statements.push(
           this.db
             .prepare(
@@ -334,7 +358,7 @@ export class D1BuildRepository implements BuildRepository {
                  content_stage = COALESCE(excluded.content_stage, learning_outcomes.content_stage),
                  updated_at = datetime('now')`,
             )
-            .bind(lo.id, unit.id, lo.code, lo.titleEn, lo.titleZh, lo.tierScope, lo.contentStage),
+            .bind(loId, unitId, lo.code, lo.titleEn, lo.titleZh, lo.tierScope, lo.contentStage),
         );
       }
     }

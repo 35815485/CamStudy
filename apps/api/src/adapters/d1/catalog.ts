@@ -328,6 +328,25 @@ export class D1SyllabusRepository implements SyllabusRepository {
       [input.id, input.unitId, input.code, input.titleEn, input.titleZh, input.contentEn, input.contentZh],
     );
   }
+
+  async updateLearningOutcomeStatus(id: string, status: string): Promise<boolean> {
+    const result = await this.db
+      .prepare("UPDATE learning_outcomes SET status = ?, updated_at = datetime('now') WHERE id = ?")
+      .bind(status, id)
+      .run();
+    return (result.meta?.changes ?? 0) > 0;
+  }
+
+  async approvePendingLearningOutcomes(subjectId: string): Promise<number> {
+    const result = await this.db
+      .prepare(
+        `UPDATE learning_outcomes SET status = 'approved', updated_at = datetime('now')
+         WHERE status != 'approved' AND unit_id IN (SELECT id FROM units WHERE subject_id = ?)`,
+      )
+      .bind(subjectId)
+      .run();
+    return result.meta?.changes ?? 0;
+  }
 }
 
 export class D1QuestionRepository implements QuestionRepository {

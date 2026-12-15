@@ -299,8 +299,16 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
       continue;
     }
 
-    // LO 编号：1.1 Functions and straight-line graphs
-    const loMatch = /^(\d{1,2})\.(\d{1,2})\s+(.{2,180})$/.exec(line);
+    // 单元标题：Unit 1 · Number and algebra / Unit 1 Number
+    const unitHeading = /^Unit\s+(\d{1,2})\b[\s·:.\-–—]*(.*)$/i.exec(line);
+    if (unitHeading) {
+      const rest = unitHeading[2].trim();
+      ensureUnit(unitHeading[1], rest ? `Unit ${unitHeading[1]} · ${rest}` : '');
+      continue;
+    }
+
+    // LO 编号：1.1 Functions and straight-line graphs（兼容 0580.1.1 前缀）
+    const loMatch = /^(?:\d{4}\.)?(\d{1,2})\.(\d{1,2})\s+(.{2,180})$/.exec(line);
     if (loMatch) {
       const major = loMatch[1];
       const minor = loMatch[2];
@@ -316,10 +324,12 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
     }
 
     // 单独一行的 LO 编号，标题在下一行
-    if (/^\d{1,2}\.\d{1,2}$/.test(line)) {
+    const loCodeOnly = /^(?:\d{4}\.)?(\d{1,2})\.(\d{1,2})$/.exec(line);
+    if (loCodeOnly) {
       const next = lines[i + 1];
-      if (next && next.length >= 2 && next.length <= 180 && !/^\d{1,2}\.\d{1,2}/.test(next)) {
-        const [major, minor] = line.split('.');
+      if (next && next.length >= 2 && next.length <= 180 && !/^(?:\d{4}\.)?\d{1,2}\.\d{1,2}/.test(next)) {
+        const major = loCodeOnly[1];
+        const minor = loCodeOnly[2];
         const unit = ensureUnit(major, '');
         const loCode = `${code}.${major}.${minor}`;
         if (!unit.los.some((lo) => lo.code === loCode)) {

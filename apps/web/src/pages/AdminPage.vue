@@ -61,9 +61,30 @@ interface ProviderItem {
 
 interface BuildDraft {
   syllabus_version?: { version: string; exam_years: string[] } | null;
-  units: Array<{ key: string; title_en: string; order_index: number; los: Array<{ code: string; title_en: string }> }>;
+  units: Array<{
+    key: string;
+    title_en: string;
+    title_zh?: string;
+    order_index: number;
+    los: Array<{ code: string; title_en: string; title_zh?: string; tier_scope?: string | null; content_stage?: string | null }>;
+  }>;
   papers: Array<{ paper_type: string; duration_min: number | null; marks: number | null; qtype: string | null }>;
   paper_combos: Array<{ qualification: string; papers: string[]; weights?: Record<string, number> | null }>;
+}
+
+interface EditableUnit {
+  key: string;
+  title_en: string;
+  title_zh: string;
+  order_index: number;
+  los: Array<{ code: string; title_en: string; title_zh: string; tier_scope: string | null; content_stage: string | null }>;
+}
+
+interface OutlineUnit {
+  id: string;
+  title_en: string;
+  title_zh: string | null;
+  los: Array<{ id: string; code: string; title_en: string; title_zh: string | null; status: string }>;
 }
 
 interface BuildJob {
@@ -151,6 +172,11 @@ const buildExamYears = ref('2026,2027,2028');
 const buildCombos = ref<Array<{ qualification: string; papers: string }>>([]);
 const buildText = ref('');
 const buildBusy = ref('');
+const buildUnits = ref<EditableUnit[]>([]);
+const outlineCode = ref('0580');
+const outlineUnits = ref<OutlineUnit[]>([]);
+const importUnits = ref<Array<{ id: string; title_en: string }>>([]);
+const loReview = ref<Record<string, { unit_id: string; code: string }>>({});
 
 const paperSubject = ref('9709');
 const paperUrl = ref('');
@@ -221,7 +247,15 @@ async function loadAll(): Promise<void> {
     if (subjects.value.length > 0 && !importSubject.value) importSubject.value = subjects.value[0].code;
     if (subjects.value.length > 0 && !newQuestion.value.subject_id) newQuestion.value.subject_id = subjects.value[0].id;
   });
-  await Promise.all([loadQuestions(), loadDrafts(), loadVocab(), loadProviders()]);
+  await Promise.all([loadQuestions(), loadDrafts(), loadVocab(), loadProviders(), loadImportUnits()]);
+}
+
+async function loadImportUnits(): Promise<void> {
+  if (!importSubject.value) return;
+  await guard(async () => {
+    const data = await api<{ units: OutlineUnit[] }>(`/subjects/${encodeURIComponent(importSubject.value)}/syllabus`);
+    importUnits.value = (data.units ?? []).map((unit) => ({ id: unit.id, title_en: unit.title_en }));
+  });
 }
 
 async function loadQuestions(): Promise<void> {
@@ -335,12 +369,25 @@ async function loadDrafts(): Promise<void> {
   await guard(async () => {
     const data = await api<{ drafts: DraftItem[] }>('/import/drafts?status=pending');
     drafts.value = data.drafts ?? [];
+    for (const draft of drafts.value) {
+      if (draft.draft_type === 'lo' && !loReview.value[draft.id]) {
+        loReview.value[draft.id] = { unit_id: '', code: '' };
+      }
+    }
   });
 }
 
 async function reviewDraft(draft: DraftItem, action: 'approve' | 'reject'): Promise<void> {
   await guard(async () => {
-    await api(`/admin/import-drafts/${draft.id}`, { method: 'PATCH', json: { action } });
+    const body: Record<string, unknown> = { action };
+    if (draft.draft_type === 'lo' && action === 'approve') {
+      const review = loReview.value[draft.id];
+      if (!review?.unit_id) throw new Error('请选择知识点所属单元');
+      if (!review.code.trim()) throw new Error('请填写知识点编号，例如 0580.1.4');
+      body.unit_id = review.unit_id;
+      body.code = review.code.trim();
+    }
+    await api(`/admin/import-drafts/${draft.id}`, { method: 'PATCH', json: body });
     message.value = `草稿 ${draft.id} 已${action === 'approve' ? '通过入库' : '驳回'}`;
     await loadDrafts();
   });
@@ -547,6 +594,77 @@ function syncBuildForm(job: BuildJob): void {
     qualification: combo.qualification,
     papers: combo.papers.join(','),
   }));
+  buildUnits.value = (draft?.units ?? []).map((unit) => ({
+    key: unit.key,
+    title_en: unit.title_en,
+    title_zh: unit.title_zh ?? '',
+    order_index: unit.order_index,
+    los: (unit.los ?? []).map((lo) => ({
+      code: lo.code,
+      title_en: lo.title_en,
+      title_zh: lo.title_zh ?? '',
+      tier_scope: lo.tier_scope ?? null,
+      content_stage: lo.content_stage ?? null,
+    })),
+  }));
+}
+
+function addBuildUnit(): void {
+  const nextOrder = buildUnits.value.reduce((max, unit) => Math.max(max, unit.order_index ?? 0), 0) + 1;
+  buildUnits.value.push({
+    key: String(nextOrder),
+    title_en: `Unit ${nextOrder}`,
+    title_zh: '',
+    order_index: nextOrder,
+    los: [],
+  });
+}
+
+function removeBuildUnit(index: number): void {
+  buildUnits.value.splice(index, 1);
+}
+
+function addBuildLo(unitIndex: number): void {
+  const unit = buildUnits.value[unitIndex];
+  if (!unit) return;
+  unit.los.push({ code: '', title_en: '', title_zh: '', tier_scope: null, content_stage: null });
+}
+
+function removeBuildLo(unitIndex: number, loIndex: number): void {
+  buildUnits.value[unitIndex]?.los.splice(loIndex, 1);
+}
+
+async function reloadOutline(): Promise<void> {
+  const data = await api<{ units: OutlineUnit[] }>(`/subjects/${encodeURIComponent(outlineCode.value.trim())}/syllabus`);
+  outlineUnits.value = data.units ?? [];
+}
+
+async function loadOutline(): Promise<void> {
+  if (!outlineCode.value.trim()) return;
+  await guard(async () => {
+    await reloadOutline();
+    const pending = outlineUnits.value.reduce((sum, unit) => sum + unit.los.filter((lo) => lo.status !== 'approved').length, 0);
+    message.value = `已加载 ${outlineCode.value.trim()} 大纲：${outlineUnits.value.length} 个单元，待审核知识点 ${pending} 个。`;
+  });
+}
+
+async function approveLo(id: string): Promise<void> {
+  await guard(async () => {
+    await api(`/admin/los/${id}/status`, { method: 'PATCH', json: { status: 'approved' } });
+    await reloadOutline();
+    message.value = '知识点已通过，学生现在可以看到。';
+  });
+}
+
+async function approveAllLos(): Promise<void> {
+  if (!outlineCode.value.trim()) return;
+  await guard(async () => {
+    const data = await api<{ approved: number }>(`/admin/subjects/${encodeURIComponent(outlineCode.value.trim())}/approve-los`, {
+      method: 'POST',
+    });
+    await reloadOutline();
+    message.value = `已通过 ${data.approved} 个待审核知识点。`;
+  });
 }
 
 /** M13 第一步：代码命中索引 → 抓主页 → 取 syllabus PDF → 存 R2 */
@@ -620,6 +738,23 @@ async function saveBuildDraft(): Promise<void> {
           .filter(Boolean),
       }))
       .filter((combo) => combo.papers.length > 0);
+    const units = buildUnits.value
+      .map((unit, index) => ({
+        key: unit.key.trim() || String(index + 1),
+        title_en: unit.title_en.trim(),
+        title_zh: unit.title_zh.trim() || undefined,
+        order_index: Number(unit.order_index ?? index + 1),
+        los: unit.los
+          .filter((lo) => lo.code.trim() && lo.title_en.trim())
+          .map((lo) => ({
+            code: lo.code.trim(),
+            title_en: lo.title_en.trim(),
+            title_zh: lo.title_zh.trim() || undefined,
+            ...(lo.tier_scope ? { tier_scope: lo.tier_scope } : {}),
+            ...(lo.content_stage ? { content_stage: lo.content_stage } : {}),
+          })),
+      }))
+      .filter((unit) => unit.title_en);
     const data = await api<{ draft: BuildDraft }>(`/admin/subjects/build/${job.id}`, {
       method: 'PATCH',
       json: {
@@ -632,10 +767,24 @@ async function saveBuildDraft(): Promise<void> {
                 .filter(Boolean),
             }
           : undefined,
+        units,
         paper_combos: paperCombos,
       },
     });
     buildJob.value = { ...job, confirmed: data.draft, status: 'previewed' };
+    buildUnits.value = (data.draft.units ?? []).map((unit) => ({
+      key: unit.key,
+      title_en: unit.title_en,
+      title_zh: unit.title_zh ?? '',
+      order_index: unit.order_index,
+      los: (unit.los ?? []).map((lo) => ({
+        code: lo.code,
+        title_en: lo.title_en,
+        title_zh: lo.title_zh ?? '',
+        tier_scope: lo.tier_scope ?? null,
+        content_stage: lo.content_stage ?? null,
+      })),
+    }));
     message.value = '草稿已保存（pending 状态），确认无误后可发布。';
   });
 }
@@ -650,6 +799,9 @@ async function publishBuild(): Promise<void> {
     message.value = `已发布：${JSON.stringify(data)}`;
     const detail = await api<{ job: BuildJob }>(`/admin/subjects/build/${buildJob.value?.id}`);
     syncBuildForm(detail.job);
+    outlineCode.value = detail.job.subject_code;
+    await reloadOutline();
+    message.value = `${message.value} 可在下方「大纲发布与知识点审核」中把新知识点设为通过。`;
   });
 }
 
@@ -932,7 +1084,7 @@ onMounted(() => {
         <div class="form-grid">
           <label>
             科目
-            <select v-model="importSubject" class="input">
+            <select v-model="importSubject" class="input" @change="loadImportUnits">
               <option v-for="subject in subjects" :key="subject.code" :value="subject.code">{{ subject.code }}</option>
             </select>
           </label>
@@ -988,6 +1140,19 @@ onMounted(() => {
         <div v-for="draft in drafts" :key="draft.id" class="draft-item">
           <div class="small muted">{{ draft.id }} · {{ draft.draft_type }} · job {{ draft.job_id }}</div>
           <pre class="payload">{{ JSON.stringify(draft.payload, null, 2) }}</pre>
+          <div v-if="draft.draft_type === 'lo' && loReview[draft.id]" class="form-grid">
+            <label>
+              所属单元
+              <select v-model="loReview[draft.id].unit_id" class="input">
+                <option value="">请选择单元</option>
+                <option v-for="unit in importUnits" :key="unit.id" :value="unit.id">{{ unit.title_en }}</option>
+              </select>
+            </label>
+            <label>
+              知识点编号
+              <input v-model="loReview[draft.id].code" class="input" :placeholder="`${importSubject}.1.4`" />
+            </label>
+          </div>
           <div class="btn-row">
             <button class="btn primary" type="button" @click="reviewDraft(draft, 'approve')">通过入库</button>
             <button class="btn ghost" type="button" @click="reviewDraft(draft, 'reject')">驳回</button>
@@ -1037,6 +1202,28 @@ onMounted(() => {
             <label>版本号<input v-model="buildVersion" class="input" /></label>
             <label>考试年份（逗号分隔）<input v-model="buildExamYears" class="input" /></label>
           </div>
+          <h3>人工确认单元与知识点</h3>
+          <p class="small muted">解析结果可以直接增删改；标题留空的单元或知识点会在保存时忽略。已存在的同顺序单元和同编号知识点会更新，不会重复创建。</p>
+          <div v-for="(unit, unitIndex) in buildUnits" :key="unitIndex" class="draft-item">
+            <div class="form-grid">
+              <label>单元顺序<input v-model.number="unit.order_index" class="input" type="number" min="0" /></label>
+              <label>单元标题（英文）<input v-model="unit.title_en" class="input" /></label>
+              <label>单元标题（中文，可空）<input v-model="unit.title_zh" class="input" /></label>
+            </div>
+            <div v-for="(lo, loIndex) in unit.los" :key="loIndex" class="form-grid">
+              <label>知识点编号<input v-model="lo.code" class="input" :placeholder="`${buildJob.subject_code}.1.1`" /></label>
+              <label>标题（英文）<input v-model="lo.title_en" class="input" /></label>
+              <label>标题（中文，可空）<input v-model="lo.title_zh" class="input" /></label>
+              <button class="btn ghost" type="button" @click="removeBuildLo(unitIndex, loIndex)">删除该知识点</button>
+            </div>
+            <div class="btn-row">
+              <button class="btn ghost" type="button" @click="addBuildLo(unitIndex)">新增知识点</button>
+              <button class="btn ghost" type="button" @click="removeBuildUnit(unitIndex)">删除该单元</button>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button class="btn ghost" type="button" @click="addBuildUnit">新增单元</button>
+          </div>
           <h3>人工确认卷组</h3>
           <p class="small muted">A2 不是独立资格，不能出现在卷组里；卷组引用的试卷必须先在试卷表存在。</p>
           <div v-for="(combo, index) in buildCombos" :key="index" class="draft-item">
@@ -1068,8 +1255,34 @@ onMounted(() => {
               发布
             </button>
           </div>
-          <pre class="payload">{{ JSON.stringify({ papers: (buildJob.confirmed ?? buildJob.draft)?.papers, combos: buildCombos }, null, 2) }}</pre>
+          <pre class="payload">{{ JSON.stringify({ units: buildUnits, papers: (buildJob.confirmed ?? buildJob.draft)?.papers, combos: buildCombos }, null, 2) }}</pre>
         </template>
+      </div>
+
+      <div class="card">
+        <h2>大纲发布与知识点审核</h2>
+        <p class="small muted">
+          发布后的新知识点默认 pending，学生看不到。在这里查看科目大纲，逐个点「通过」，或一键通过全部待审核知识点。
+        </p>
+        <div class="form-grid">
+          <label>科目代码<input v-model="outlineCode" class="input" placeholder="0580" /></label>
+        </div>
+        <div class="btn-row">
+          <button class="btn" type="button" @click="loadOutline">刷新大纲</button>
+          <button class="btn primary" type="button" :disabled="!outlineCode.trim()" @click="approveAllLos">全部通过待审核</button>
+        </div>
+        <p v-if="outlineUnits.length === 0" class="muted small">输入科目代码并点「刷新大纲」。</p>
+        <div v-for="unit in outlineUnits" :key="unit.id" class="draft-item">
+          <div class="small muted">{{ unit.title_en }}<span v-if="unit.title_zh"> · {{ unit.title_zh }}</span></div>
+          <p v-if="unit.los.length === 0" class="small muted">该单元暂无知识点。</p>
+          <div v-for="lo in unit.los" :key="lo.id" class="btn-row">
+            <span class="small">
+              {{ lo.code }} · {{ lo.title_en }}
+              <span v-if="lo.status !== 'approved'" class="badge warn">{{ lo.status }}</span>
+            </span>
+            <button v-if="lo.status !== 'approved'" class="btn primary" type="button" @click="approveLo(lo.id)">通过</button>
+          </div>
+        </div>
       </div>
     </template>
 

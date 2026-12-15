@@ -262,6 +262,10 @@ export const importTextSchema = z.object({
   job_id: z.string().trim().optional(),
 });
 
+export const loStatusSchema = z.object({
+  status: z.enum(['pending', 'approved', 'rejected']),
+});
+
 export const importReviewSchema = z.object({
   action: z.enum(['approve', 'reject']),
   review_note: z.string().max(1000).optional(),

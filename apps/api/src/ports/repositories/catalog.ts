@@ -298,6 +298,8 @@ export interface SyllabusRepository {
     contentEn: string;
     contentZh: string;
   }): Promise<void>;
+  updateLearningOutcomeStatus(id: string, status: string): Promise<boolean>;
+  approvePendingLearningOutcomes(subjectId: string): Promise<number>;
 }
 
 export interface QuestionRepository {

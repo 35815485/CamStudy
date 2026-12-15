@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
+import { loStatusSchema } from '@camstudy/shared';
 import type { AppEnv } from '../env';
-import { ApiError, ok } from '../lib/http';
-import { getSessionUser } from '../lib/auth';
+import { ApiError, ok, parseJson } from '../lib/http';
+import { getSessionUser, requireRole } from '../lib/auth';
 import { mapQuestion, type QuestionRow } from '../services/questions';
 
 export const syllabusRoutes = new Hono<AppEnv>();
@@ -58,6 +59,27 @@ syllabusRoutes.get('/subjects/:id/syllabus', async (c) => {
     })),
     units,
   });
+});
+
+/** 管理员：单个知识点审核（approved / pending / rejected） */
+syllabusRoutes.patch('/admin/los/:id/status', async (c) => {
+  await requireRole(c, ['admin']);
+  const input = await parseJson(c.req.raw, loStatusSchema);
+  const { syllabus } = c.get('ports').repositories;
+  const lo = await syllabus.findLearningOutcome(c.req.param('id'));
+  if (!lo) throw new ApiError('NOT_FOUND', '知识点不存在');
+  await syllabus.updateLearningOutcomeStatus(lo.id, input.status);
+  return ok({ id: lo.id, status: input.status });
+});
+
+/** 管理员：批量通过某科目全部待审核知识点 */
+syllabusRoutes.post('/admin/subjects/:code/approve-los', async (c) => {
+  await requireRole(c, ['admin']);
+  const { subjects, syllabus } = c.get('ports').repositories;
+  const subject = await subjects.findDetailByIdOrCode(c.req.param('code'));
+  if (!subject) throw new ApiError('NOT_FOUND', '科目不存在');
+  const approved = await syllabus.approvePendingLearningOutcomes(subject.id);
+  return ok({ subject_code: subject.code, approved });
 });
 
 syllabusRoutes.get('/los/:id', async (c) => {
