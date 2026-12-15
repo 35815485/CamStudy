@@ -328,6 +328,7 @@ export interface VocabRepository {
     vocab_id: string | null;
     term_zh: string | null;
     definition_zh: string | null;
+    definition_en: string | null;
     subject_code: string | null;
     audio_r2_key: string | null;
     audio_status: string;

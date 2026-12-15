@@ -4,6 +4,7 @@ import { ensureVocab, vocabTerms, type VocabTerm } from '../lib/vocabStore';
 import { langMode, showEn, showZh } from '../lib/i18n';
 import { api } from '../api';
 import PlayButton from './PlayButton.vue';
+import SayTextButton from './SayTextButton.vue';
 
 // Vue 会把缺省的 boolean 类型 prop 转成 false，必须显式给默认值，否则 hot 永远为 false
 const props = withDefaults(
@@ -135,6 +136,8 @@ async function bookmark(): Promise<void> {
           {{ active.term.term_zh }}<span v-if="active.term.definition_zh"> · {{ active.term.definition_zh }}</span>
         </p>
         <div class="btn-row">
+          <SayTextButton v-if="active.term.definition_en" :text="active.term.definition_en" label="读释义" />
+          <SayTextButton :text="active.term.term_en" label="读单词" />
           <PlayButton :text="active.term.term_en" :audio-url="active.term.audio_url" />
           <button class="btn ghost" type="button" @click="bookmark">加入生词本</button>
           <span v-if="bookmarkMsg" class="muted small">{{ bookmarkMsg }}</span>

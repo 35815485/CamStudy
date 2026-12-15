@@ -4,6 +4,7 @@ import { api } from '../api';
 import { langMode, showEn, showZh } from '../lib/i18n';
 import RichText from '../components/RichText.vue';
 import BilingualText from '../components/BilingualText.vue';
+import SayTextButton from '../components/SayTextButton.vue';
 
 interface SubjectDto {
   id: string;
@@ -258,13 +259,17 @@ onMounted(() => {
             {{ activeLo.code }}
             <span v-if="showEn(langMode)">{{ activeLo.title_en }}</span>
           </h2>
+          <div v-if="showEn(langMode)" class="say-row">
+            <SayTextButton v-if="activeLo.content_en" :text="activeLo.content_en" label="朗读整句" />
+            <SayTextButton v-if="activeLo.content_en" :text="activeLo.content_en" label="慢速朗读" :rate="0.8" />
+          </div>
           <div v-if="showEn(langMode)" class="content-block highlight-zone">
             <RichText :text="activeLo.content_en" />
           </div>
           <div v-if="showZh(langMode)" class="content-block zh highlight-zone">
             {{ activeLo.content_zh }}
           </div>
-          <p class="small muted">点英文里的高亮术语可看释义并发音（mp3 优先，缺失时用 en-GB 朗读）。</p>
+          <p class="small muted">点英文里的高亮术语可看释义并发音（mp3 优先，缺失时用 en-GB 朗读）。点「朗读整句」读整段英文。</p>
 
           <h3>关联题目（{{ loQuestions.length }}）</h3>
           <p v-if="loQuestions.length === 0" class="muted small">该知识点暂无已审核题目。</p>

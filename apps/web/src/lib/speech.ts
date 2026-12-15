@@ -4,6 +4,8 @@
  *   ② 无 mp3 / 加载超时 / 播放失败 → Web Speech API（voice 优先 en-GB）
  *   ③ 都不可用 → 静默，不报错
  * 全局单实例：每次发音前先 stop 掉上一条（Audio 与 Speech 都停），禁止叠音。
+ *
+ * 整句朗读同样走 speak(): 传 text + audioUrl=null 就只走 Web Speech。
  */
 
 export type SpeakResult = 'mp3' | 'speech' | 'silent';
@@ -80,6 +82,22 @@ function pickEnGbVoice(): SpeechSynthesisVoice | null {
   );
 }
 
+/** Chrome 等浏览器会在第一次调用前异步加载语音列表；没有就等一小段时间再取 */
+export function ensureVoicesLoaded(): Promise<void> {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return Promise.resolve();
+  const synth = window.speechSynthesis;
+  if (synth.getVoices().length > 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    let tries = 0;
+    const tick = () => {
+      if (synth.getVoices().length > 0 || tries >= 20) resolve();
+      else if (++tries <= 20) window.setTimeout(tick, 50);
+    };
+    synth.addEventListener('voiceschanged', tick, { once: true });
+    window.setTimeout(tick, 50);
+  });
+}
+
 function speakWithWebSpeech(text: string, rate: number): SpeakResult {
   if (!('speechSynthesis' in window) || !('SpeechSynthesisUtterance' in window)) return 'silent';
   const utterance = new SpeechSynthesisUtterance(text);
@@ -92,8 +110,8 @@ function speakWithWebSpeech(text: string, rate: number): SpeakResult {
 }
 
 /**
- * @param text 要朗读的英文文本（整句朗读只走 Web Speech）
- * @param audioUrl 词条 mp3 代理地址，没有就传 null
+ * @param text 要朗读的文本。整句朗读传完整句子，词条朗读只传单词。
+ * @param audioUrl 词条 mp3 代理地址；整句朗读传 null（不预生成整句 mp3）。
  */
 export async function speak(text: string, audioUrl?: string | null, rate = 1): Promise<SpeakResult> {
   stopSpeaking();

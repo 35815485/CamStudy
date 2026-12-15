@@ -556,6 +556,7 @@ export class D1VocabRepository implements VocabRepository {
     vocab_id: string | null;
     term_zh: string | null;
     definition_zh: string | null;
+    definition_en: string | null;
     subject_code: string | null;
     audio_r2_key: string | null;
     audio_status: string;
@@ -567,7 +568,7 @@ export class D1VocabRepository implements VocabRepository {
     // 构建 (?, ?, ...) 占位符，IN 批量查询
     const placeholders = trimmed.map(() => '?').join(',');
     const sql = `
-      SELECT v.id, v.term_en, v.term_zh, v.definition_zh, v.subject_code,
+      SELECT v.id, v.term_en, v.term_zh, v.definition_zh, v.definition_en, v.subject_code,
              v.audio_r2_key, v.audio_status
       FROM vocabulary v
       WHERE v.status = 'approved'
@@ -575,7 +576,8 @@ export class D1VocabRepository implements VocabRepository {
     `;
     const rows = await allRows<{
       id: string; term_en: string; term_zh: string | null;
-      definition_zh: string | null; subject_code: string | null;
+      definition_zh: string | null; definition_en: string | null;
+      subject_code: string | null;
       audio_r2_key: string | null; audio_status: string;
     }>(this.db, sql, trimmed);
 
@@ -593,7 +595,8 @@ export class D1VocabRepository implements VocabRepository {
     // 按输入顺序返回，未匹配的 word 也包含（vocab_id=null）
     const result: Array<{
       word: string; vocab_id: string | null; term_zh: string | null;
-      definition_zh: string | null; subject_code: string | null;
+      definition_zh: string | null; definition_en: string | null;
+      subject_code: string | null;
       audio_r2_key: string | null; audio_status: string; is_bookmarked: boolean;
     }> = [];
     const matched = new Set<string>();
@@ -604,6 +607,7 @@ export class D1VocabRepository implements VocabRepository {
         vocab_id: row.id,
         term_zh: row.term_zh,
         definition_zh: row.definition_zh,
+        definition_en: row.definition_en,
         subject_code: row.subject_code,
         audio_r2_key: row.audio_r2_key,
         audio_status: row.audio_status,
@@ -618,6 +622,7 @@ export class D1VocabRepository implements VocabRepository {
           vocab_id: null,
           term_zh: null,
           definition_zh: null,
+          definition_en: null,
           subject_code: null,
           audio_r2_key: null,
           audio_status: 'none',

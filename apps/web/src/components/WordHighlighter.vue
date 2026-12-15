@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { api } from '../api';
 import PlayButton from './PlayButton.vue';
+import SayTextButton from './SayTextButton.vue';
 
 interface LookupMatch {
   word: string;
@@ -12,6 +13,7 @@ interface LookupMatch {
   audio_r2_key: string | null;
   audio_status: string;
   is_bookmarked: boolean;
+  definition_en?: string | null;
 }
 
 /** 把选区文本拆成单词 + 相邻多词短语（最长 4 词），用于 lookup */
@@ -173,6 +175,7 @@ const audioUrl = computed(() => {
             :text="match.word"
             :audio-url="audioUrl"
           />
+          <SayTextButton v-if="match.definition_en" :text="match.definition_en" label="读释义" />
           <span v-if="match.subject_code" class="chip small">{{ match.subject_code }}</span>
         </div>
         <div v-if="match.term_zh" class="popover-zh">{{ match.term_zh }}</div>

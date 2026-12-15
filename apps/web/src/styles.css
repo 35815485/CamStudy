@@ -596,10 +596,12 @@ label.block {
 }
 .popover-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.4rem 0.5rem;
   margin-bottom: 0.3rem;
 }
+
 .popover-head strong {
   font-size: 1.05rem;
   color: var(--brand);
@@ -1018,6 +1020,28 @@ label.block {
 
 .play-icon {
   font-size: 0.72rem;
+}
+
+/* 朗读整句 / 朗读释义：用说话图标，与 ▶ 发音按钮区分 */
+.say-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.say-btn .say-icon {
+  font-size: 0.9rem;
+}
+
+.say-btn.silent-btn {
+  color: #8a5a00;
+}
+
+.say-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
 }
 
 .play-hint {
