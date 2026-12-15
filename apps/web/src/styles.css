@@ -620,6 +620,14 @@ label.block {
   display: flex;
   align-items: center;
 }
+.popover-sel {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+  vertical-align: bottom;
+}
 .popover-close {
   position: absolute;
   top: 4px;
@@ -1116,4 +1124,112 @@ label.block {
   padding-top: 0.5rem;
   margin-top: 0.5rem;
   font-size: 0.9rem;
+}
+
+
+/* ---------- 我的教材 / 文档 ---------- */
+.doc-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+.doc-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.doc-open {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  text-align: left;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  padding: 0.5rem 0.7rem;
+  cursor: pointer;
+  font: inherit;
+}
+.doc-open.active {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 1px var(--brand);
+}
+.doc-reader-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.doc-para {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.45rem 0;
+  border-top: 1px solid var(--border);
+}
+.doc-para-text {
+  flex: 1;
+  margin: 0;
+  line-height: 1.65;
+}
+
+/* ---------- 词汇卡片讲解弹窗 ---------- */
+.vocab-card-modal {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(560px, 92vw);
+  max-height: 88vh;
+  overflow-y: auto;
+  background: #fff;
+  border-radius: 12px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+  padding: 1rem 1.1rem;
+  z-index: 3000;
+}
+.flash-face {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+.flash-front {
+  align-items: center;
+  text-align: center;
+  padding: 1.2rem 0.4rem;
+}
+.flash-word {
+  font-size: 2rem;
+  font-weight: 700;
+  color: var(--brand);
+}
+.flash-zh {
+  font-size: 1.1rem;
+  margin: 0.2rem 0 0.6rem;
+}
+.flash-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.flash-img {
+  max-width: 100%;
+  border-radius: 8px;
+}
+.flash-section h4 {
+  margin: 0.4rem 0 0.25rem;
+}
+.flash-ex {
+  padding: 0.35rem 0;
+  border-top: 1px dashed var(--border);
+}
+.flash-ex p {
+  margin: 0.1rem 0;
 }

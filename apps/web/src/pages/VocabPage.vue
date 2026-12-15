@@ -6,6 +6,7 @@ import { currentUser } from '../lib/session';
 import { downloadCsv } from '../lib/csv';
 import PlayButton from '../components/PlayButton.vue';
 import VocabReviewMode from '../components/VocabReviewMode.vue';
+import VocabCardModal from '../components/VocabCardModal.vue';
 
 interface VocabSource {
   id: string;
@@ -42,6 +43,9 @@ const message = ref('');
 const dueCount = ref<number | null>(null); // null = 还没查
 const reviewOpen = ref(false);
 const reviewMode = ref<'listen' | 'spell' | 'flashcard'>('flashcard');
+
+/** 卡片讲解弹窗当前词条 */
+const cardTerm = ref<VocabTerm | null>(null);
 
 /** 词条展开 sources */
 const expandedId = ref<string | null>(null);
@@ -247,6 +251,7 @@ onMounted(() => {
         </p>
         <div class="btn-row">
           <PlayButton :text="term.term_en" :audio-url="term.audio_url" />
+          <button class="btn small-btn" type="button" @click="cardTerm = term">🃏 卡片讲解</button>
           <button class="btn ghost small-btn" type="button" @click="bookmark(term)">加入生词本</button>
           <button
             class="btn ghost small-btn"
@@ -282,6 +287,9 @@ onMounted(() => {
         </div>
       </div>
     </div>
+
+    <!-- ============ 卡片讲解弹窗 ============ -->
+    <VocabCardModal v-if="cardTerm" :term="cardTerm" @close="cardTerm = null" />
 
     <!-- ============ Review Mode 弹窗 ============ -->
     <VocabReviewMode

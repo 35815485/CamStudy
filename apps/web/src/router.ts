@@ -24,6 +24,7 @@ export const router = createRouter({
     { path: '/reports/:id', name: 'report', component: () => import('./pages/ReportPage.vue'), meta: { title: '报告导出', requiresAuth: true } },
     { path: '/errors', name: 'errors', component: () => import('./pages/ErrorsPage.vue'), meta: { title: '错题本', requiresAuth: true } },
     { path: '/vocab', name: 'vocab', component: () => import('./pages/VocabPage.vue'), meta: { title: '词汇表', requiresAuth: true } },
+    { path: '/docs', name: 'docs', component: () => import('./pages/DocsPage.vue'), meta: { title: '我的教材', requiresAuth: true } },
     { path: '/experiments', name: 'experiments', component: () => import('./pages/ExperimentsPage.vue'), meta: { title: '实验技能专项', requiresAuth: true } },
     { path: '/h5p', name: 'h5p', component: () => import('./pages/H5pPage.vue'), meta: { title: 'H5P 互动课堂', requiresAuth: true } },
 

@@ -57,6 +57,113 @@ vocabRoutes.get('/vocab/:id', async (c) => {
 });
 
 /** 音频代理：取对象存储流，不暴露桶直链；不存在即 404，前端据此降级到 Web Speech */
+// ========== 词汇卡片讲解（例句 / 搭配 / 词族 / 记忆提示）==========
+
+interface VocabCard {
+  examples: Array<{ en: string; zh: string }>;
+  collocations: Array<{ en: string; zh: string }>;
+  family: Array<{ word: string; zh: string }>;
+  tip: string;
+  image_url: string | null;
+}
+
+function cleanCardText(value: unknown, max: number): string {
+  if (typeof value !== 'string') return '';
+  return value.trim().replace(/\s+/g, ' ').slice(0, max);
+}
+
+function parseVocabCard(raw: string | null): VocabCard | null {
+  if (!raw) return null;
+  try {
+    const obj = JSON.parse(raw) as Record<string, unknown>;
+    const pairs = (v: unknown, limit: number): Array<{ en: string; zh: string }> => {
+      if (!Array.isArray(v)) return [];
+      return v
+        .map((item) => {
+          const x = (item ?? {}) as Record<string, unknown>;
+          return { en: cleanCardText(x.en, 300), zh: cleanCardText(x.zh, 300) };
+        })
+        .filter((item) => item.en)
+        .slice(0, limit);
+    };
+    const family = Array.isArray(obj.family)
+      ? obj.family
+          .map((item) => {
+            const x = (item ?? {}) as Record<string, unknown>;
+            return { word: cleanCardText(x.word, 80), zh: cleanCardText(x.zh, 120) };
+          })
+          .filter((item) => item.word)
+          .slice(0, 6)
+      : [];
+    const examples = pairs(obj.examples, 4);
+    const collocations = pairs(obj.collocations, 6);
+    const tip = cleanCardText(obj.tip, 400);
+    if (examples.length === 0 && collocations.length === 0 && family.length === 0 && !tip) return null;
+    return {
+      examples,
+      collocations,
+      family,
+      tip,
+      image_url: typeof obj.image_url === 'string' && obj.image_url.trim() ? obj.image_url.trim().slice(0, 500) : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+vocabRoutes.get('/vocab/:id/card', async (c) => {
+  await requireUser(c);
+  const row = await firstRow<{ id: string; status: string; card_json: string | null }>(
+    c.env.DB,
+    'SELECT id, status, card_json FROM vocabulary WHERE id = ?',
+    [c.req.param('id')],
+  );
+  if (!row || row.status !== 'approved') throw new ApiError('NOT_FOUND', '词条不存在');
+  return ok({ card: parseVocabCard(row.card_json) });
+});
+
+vocabRoutes.post('/vocab/:id/card', async (c) => {
+  const ports = c.get('ports');
+  await requireUser(c);
+  const body = await c.req.json<{ refresh?: boolean }>().catch(() => ({ refresh: false }));
+  const row = await firstRow<{
+    id: string; term_en: string; term_zh: string | null; definition_en: string | null; status: string; card_json: string | null;
+  }>(
+    c.env.DB,
+    'SELECT id, term_en, term_zh, definition_en, status, card_json FROM vocabulary WHERE id = ?',
+    [c.req.param('id')],
+  );
+  if (!row || row.status !== 'approved') throw new ApiError('NOT_FOUND', '词条不存在');
+  if (!body.refresh && row.card_json) {
+    const cached = parseVocabCard(row.card_json);
+    if (cached) return ok({ card: cached });
+  }
+  const messages = [
+    {
+      role: 'system' as const,
+      content: '你是英语词汇卡片编辑。针对给定单词或术语，只输出一个 JSON 对象，不要输出其他任何文字：' +
+        '{"examples":[{"en":"英文例句","zh":"中文翻译"}],"collocations":[{"en":"常用搭配","zh":"中文"}],' +
+        '"family":[{"word":"派生词 (词性)","zh":"中文"}],"tip":"一句中文记忆提示或易混词辨析"}。' +
+        'examples 给 2-3 条，collocations 给 3-4 条，family 给 2-4 条，内容适合学科英语学习。',
+    },
+    {
+      role: 'user' as const,
+      content: `单词：${row.term_en}\n中文：${row.term_zh ?? ''}\n英文释义：${row.definition_en ?? ''}\n\n输出 JSON 对象：`,
+    },
+  ];
+  const result = await ports.llm.completeScore({ purpose: 'score', messages, stream: false });
+  if (!result.ok) throw new ApiError('LLM_UNAVAILABLE', result.message, 503);
+  const start = result.content.indexOf('{');
+  const end = result.content.lastIndexOf('}');
+  if (start === -1 || end <= start) throw new ApiError('LLM_BAD_OUTPUT', '生成卡片失败，请稍后重试', 502);
+  const card = parseVocabCard(result.content.slice(start, end + 1));
+  if (!card) throw new ApiError('LLM_BAD_OUTPUT', '生成卡片失败，请稍后重试', 502);
+  await c.env.DB.prepare(
+    "UPDATE vocabulary SET card_json = ?, updated_at = datetime('now') WHERE id = ?",
+  ).bind(JSON.stringify(card), row.id).run();
+  return ok({ card });
+});
+
 vocabRoutes.get('/vocab/:id/audio', async (c) => {
   const ports = c.get('ports');
   const user = await getSessionUser(c);
@@ -102,6 +209,86 @@ vocabRoutes.post('/vocab/lookup', async (c) => {
   if (rawWords.length > 30) throw new ApiError('VALIDATION_FAIL', '单次最多查 30 个词');
   const results = await repo.lookupWords(rawWords, user.id);
   return ok({ matches: results });
+});
+
+/** 划词翻译：任意英文单词/短语/句子。先查词表；未收录则用 LLM 生成释义或翻译 */
+vocabRoutes.post('/vocab/translate', async (c) => {
+  const ports = c.get('ports');
+  const repo = ports.repositories.vocab;
+  const user = await requireUser(c);
+  const body = await c.req.json<{ text?: string; subject_code?: string }>();
+  const raw = (body.text ?? '').trim().replace(/\s+/g, ' ');
+  if (!raw || raw.length > 400) throw new ApiError('VALIDATION_FAIL', 'text 长度 1-400');
+  // 英文检查：至少两个拉丁字母
+  if (!/[A-Za-z]{2,}/.test(raw)) throw new ApiError('VALIDATION_FAIL', '只能翻译英文内容');
+  const tokens = raw.split(' ').filter(Boolean);
+  const isWord = raw.length <= 60 && tokens.length <= 5;
+
+  // 单词/短语先查词表，有就直接返回
+  if (isWord) {
+    const found = await repo.lookupWords([raw.toLowerCase()], user.id);
+    const hit = found.find((m) => m.vocab_id);
+    if (hit) {
+      return ok({
+        text: raw,
+        is_word: true,
+        from_vocab: true,
+        vocab_id: hit.vocab_id,
+        term_zh: hit.term_zh,
+        definition_en: hit.definition_en,
+        definition_zh: hit.definition_zh,
+        translation_zh: hit.term_zh,
+      });
+    }
+  }
+
+  try {
+    if (isWord) {
+      const messages = [
+        {
+          role: 'system' as const,
+          content: '你是学科术语词典编辑。针对给定的英文单词或短语，只输出一个 JSON 对象，不要输出其他任何文字：' +
+            '{"term_zh":"中文译名（简短）","definition_en":"一句英文释义","definition_zh":"对应的中文释义"}',
+        },
+        { role: 'user' as const, content: `内容："${raw}"\n\n输出 JSON 对象：` },
+      ];
+      const result = await ports.llm.completeScore({ purpose: 'score', messages, stream: false });
+      if (!result.ok) return ok({ text: raw, is_word: true, translation_zh: null, error: result.message });
+      const parsed = parseVocabDefinition(result.content);
+      return ok({
+        text: raw,
+        is_word: true,
+        from_vocab: false,
+        term_zh: parsed.zh,
+        definition_en: parsed.definitionEn,
+        definition_zh: parsed.definitionZh,
+        translation_zh: parsed.zh,
+      });
+    }
+    const messages = [
+      {
+        role: 'system' as const,
+        content: '你是英汉翻译助手。把用户给的英文句子翻译成自然、准确的简体中文。只输出一个 JSON 对象，不要输出其他任何文字：{"translation_zh":"中文译文"}',
+      },
+      { role: 'user' as const, content: `英文：${raw}\n\n输出 JSON 对象：` },
+    ];
+    const result = await ports.llm.completeScore({ purpose: 'score', messages, stream: false });
+    if (!result.ok) return ok({ text: raw, is_word: false, translation_zh: null, error: result.message });
+    const start = result.content.indexOf('{');
+    const end = result.content.lastIndexOf('}');
+    let translation: string | null = null;
+    if (start !== -1 && end > start) {
+      try {
+        const obj = JSON.parse(result.content.slice(start, end + 1)) as { translation_zh?: unknown };
+        if (typeof obj.translation_zh === 'string' && obj.translation_zh.trim()) {
+          translation = obj.translation_zh.trim().slice(0, 600);
+        }
+      } catch { /* 解析失败按空处理 */ }
+    }
+    return ok({ text: raw, is_word: false, translation_zh: translation });
+  } catch (error) {
+    return ok({ text: raw, is_word: isWord, translation_zh: null, error: error instanceof Error ? error.message : '翻译失败' });
+  }
 });
 
 vocabRoutes.patch('/admin/vocab/:id/status', async (c) => {
