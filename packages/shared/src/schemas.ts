@@ -260,6 +260,8 @@ export const importTextSchema = z.object({
   subject_id: z.string().trim().optional(),
   target: z.enum(['question', 'lo']).default('question'),
   job_id: z.string().trim().optional(),
+  /** 题目分类：练习题（practice）或真题（past_paper），写入 question.source_type */
+  question_kind: z.enum(['practice', 'past_paper']).default('practice'),
 });
 
 export const importUrlSchema = z.object({
@@ -267,6 +269,8 @@ export const importUrlSchema = z.object({
   subject_code: z.string().trim().optional(),
   subject_id: z.string().trim().optional(),
   target: z.enum(['question', 'lo']).default('question'),
+  /** 题目分类：练习题（practice）或真题（past_paper），写入 question.source_type */
+  question_kind: z.enum(['practice', 'past_paper']).default('practice'),
 });
 
 export const loStatusSchema = z.object({

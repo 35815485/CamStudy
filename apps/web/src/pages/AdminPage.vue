@@ -25,6 +25,7 @@ interface AdminQuestion {
   marks_max: number;
   grading_mode: string;
   status: string;
+  source_type: string | null;
 }
 
 interface DraftItem {
@@ -152,6 +153,8 @@ const logs = ref<Array<Record<string, unknown>>>([]);
 const importText = ref('');
 const importUrl = ref('');
 const importSubject = ref('');
+/** 导入题目分类：练习题 / 真题 */
+const importKind = ref<'practice' | 'past_paper'>('practice');
 /** 待审核题目多选 */
 const questionSelected = ref<Record<string, boolean>>({});
 const uploadJobId = ref('');
@@ -163,6 +166,7 @@ const newQuestion = ref({
   subject_id: '',
   qualification: '',
   tier: '' as '' | 'CORE' | 'EXTENDED',
+  question_kind: 'practice' as 'practice' | 'past_paper',
   paper_type: 'P1',
   question_type: 'single_choice',
   stem_en: '',
@@ -335,6 +339,23 @@ function toggleQuestionSelectAll(): void {
   questionSelected.value = next;
 }
 
+/** 待审核题目按科目分组（默认折叠） */
+const pendingSubjectExpanded = ref<Record<string, boolean>>({});
+function togglePendingSubject(subjectId: string): void {
+  pendingSubjectExpanded.value = { ...pendingSubjectExpanded.value, [subjectId]: !pendingSubjectExpanded.value[subjectId] };
+}
+
+const pendingQuestionsBySubject = computed(() => {
+  const map = new Map<string, { subjectId: string; code: string; questions: AdminQuestion[] }>();
+  for (const q of pendingQuestions.value) {
+    const subject = subjects.value.find((s) => s.id === q.subject_id);
+    const key = q.subject_id;
+    if (!map.has(key)) map.set(key, { subjectId: key, code: subject?.code ?? key, questions: [] });
+    map.get(key)!.questions.push(q);
+  }
+  return [...map.values()].sort((a, b) => a.code.localeCompare(b.code));
+});
+
 /** 批量通过/驳回：逐个调状态接口，结果用 toast 提示 */
 async function reviewSelectedQuestions(status: 'approved' | 'rejected'): Promise<void> {
   const ids = questionSelectedIds.value;
@@ -382,7 +403,7 @@ async function createQuestion(): Promise<void> {
       stem_zh: newQuestion.value.stem_zh || newQuestion.value.stem_en,
       marks_max: Number(newQuestion.value.marks_max),
       grading_mode: newQuestion.value.grading_mode,
-      source_type: 'original',
+      source_type: newQuestion.value.question_kind === 'past_paper' ? 'past_paper' : 'original',
     };
     if (newQuestion.value.grading_mode === 'rubric') {
       payload.rubric_key = newQuestion.value.rubric_key;
@@ -411,6 +432,7 @@ async function submitText(target: 'question' | 'lo' = 'question'): Promise<void>
         subject_code: importSubject.value,
         source_type: 'text',
         job_id: uploadJobId.value || undefined,
+        question_kind: importKind.value,
       },
     });
     message.value = `解析出 ${data.drafts.length} 条草稿（job ${data.job_id}）`;
@@ -423,7 +445,7 @@ async function submitUrl(target: 'question' | 'lo' = 'question'): Promise<void> 
   await guard(async () => {
     const data = await api<{ job_id: string; drafts: DraftItem[] }>('/import/url', {
       method: 'POST',
-      json: { url: importUrl.value.trim(), subject_code: importSubject.value, target },
+      json: { url: importUrl.value.trim(), subject_code: importSubject.value, target, question_kind: importKind.value },
     });
     importUrl.value = '';
     message.value = `从网页解析出 ${data.drafts.length} 条草稿（job ${data.job_id}）`;
@@ -1222,22 +1244,30 @@ onMounted(() => {
               驳回所选（{{ questionSelectedIds.length }}）
             </button>
           </div>
-          <div v-for="question in pendingQuestions" :key="question.id" class="draft-item">
-            <div class="small muted">
-              <input
-                type="checkbox"
-                :checked="!!questionSelected[question.id]"
-                :aria-label="`选择题目 ${question.id}`"
-                @change="toggleQuestionSelect(question.id)"
-              />
-              {{ question.id }} · {{ question.question_type }} · {{ question.marks_max }} 分 · {{ question.paper_type }}
-            </div>
-            <p class="small">{{ question.stem_en }}</p>
-            <p class="small muted">{{ question.stem_zh }}</p>
-            <div class="btn-row">
-              <button class="btn primary" type="button" @click="reviewQuestion(question.id, 'approved')">通过</button>
-              <button class="btn ghost" type="button" @click="reviewQuestion(question.id, 'rejected')">驳回</button>
-            </div>
+          <div v-for="group in pendingQuestionsBySubject" :key="group.subjectId" class="card" style="margin-top: 0.5rem;">
+            <button class="card-toggle" type="button" @click="togglePendingSubject(group.subjectId)">
+              <span>{{ pendingSubjectExpanded[group.subjectId] ? '▾' : '▸' }}</span>
+              <span class="card-toggle-title">{{ group.code }}（{{ group.questions.length }}）</span>
+            </button>
+            <template v-if="pendingSubjectExpanded[group.subjectId]">
+              <div v-for="question in group.questions" :key="question.id" class="draft-item">
+                <div class="small muted">
+                  <input
+                    type="checkbox"
+                    :checked="!!questionSelected[question.id]"
+                    :aria-label="`选择题目 ${question.id}`"
+                    @change="toggleQuestionSelect(question.id)"
+                  />
+                  {{ question.id }} · {{ question.source_type === 'past_paper' ? '真题' : '练习题' }} · {{ question.question_type }} · {{ question.marks_max }} 分 · {{ question.paper_type }}
+                </div>
+                <p class="small">{{ question.stem_en }}</p>
+                <p class="small muted">{{ question.stem_zh }}</p>
+                <div class="btn-row">
+                  <button class="btn primary" type="button" @click="reviewQuestion(question.id, 'approved')">通过</button>
+                  <button class="btn ghost" type="button" @click="reviewQuestion(question.id, 'rejected')">驳回</button>
+                </div>
+              </div>
+            </template>
           </div>
         </template>
       </div>
@@ -1268,6 +1298,13 @@ onMounted(() => {
               <option value="">无 / 默认</option>
               <option value="CORE">Core</option>
               <option value="EXTENDED">Extended</option>
+            </select>
+          </label>
+          <label>
+            题目分类
+            <select v-model="newQuestion.question_kind" class="input">
+              <option value="practice">练习题</option>
+              <option value="past_paper">真题</option>
             </select>
           </label>
           <label>
@@ -1343,6 +1380,13 @@ onMounted(() => {
               </select>
             </label>
             <label>
+              题目分类
+              <select v-model="importKind" class="input">
+                <option value="practice">练习题</option>
+                <option value="past_paper">真题</option>
+              </select>
+            </label>
+            <label>
               PDF（≤5MB，浏览器解析后填入下方文本框）
               <input class="input" type="file" accept="application/pdf" @change="uploadFile" />
             </label>
@@ -1385,7 +1429,7 @@ onMounted(() => {
           <h3>待审核题目草稿（{{ questionDrafts.length }}）</h3>
           <p v-if="questionDrafts.length === 0" class="muted small">暂无待审核草稿。</p>
           <div v-for="draft in questionDrafts" :key="draft.id" class="draft-item">
-            <div class="small muted">{{ draft.id }} · {{ draft.draft_type }} · job {{ draft.job_id }}</div>
+            <div class="small muted">{{ draft.id }} · {{ draft.draft_type }} · {{ draft.payload?.source_type === 'past_paper' ? '真题' : '练习题' }} · job {{ draft.job_id }}</div>
             <pre class="payload">{{ JSON.stringify(draft.payload, null, 2) }}</pre>
             <div class="btn-row">
               <button class="btn primary" type="button" @click="reviewDraft(draft, 'approve')">通过入库</button>
@@ -1534,7 +1578,7 @@ onMounted(() => {
           <h3>待审核知识点草稿（{{ loDrafts.length }}）</h3>
           <p v-if="loDrafts.length === 0" class="muted small">暂无待审核草稿。</p>
           <div v-for="draft in loDrafts" :key="draft.id" class="draft-item">
-            <div class="small muted">{{ draft.id }} · {{ draft.draft_type }} · job {{ draft.job_id }}</div>
+            <div class="small muted">{{ draft.id }} · {{ draft.draft_type }} · {{ draft.payload?.source_type === 'past_paper' ? '真题' : '练习题' }} · job {{ draft.job_id }}</div>
             <pre class="payload">{{ JSON.stringify(draft.payload, null, 2) }}</pre>
             <div v-if="draft.draft_type === 'lo' && loReview[draft.id]" class="form-grid">
               <label>

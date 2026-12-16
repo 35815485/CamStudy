@@ -83,7 +83,7 @@ function parseQuestionBlock(block: string, defaults: Record<string, unknown>): P
       ? points.map((point) => ({ point_en: point, point_zh: '', marks: 1 }))
       : null,
     mark_scheme_zh_json: null,
-    source_type: 'import',
+    source_type: (defaults.source_type as string | undefined) ?? 'import',
     source_ref: null,
   };
   if (!payload.mark_scheme_en_json) parseErrors.push('缺少得分点，审核前需补齐');

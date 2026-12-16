@@ -65,6 +65,7 @@ importRoutes.post('/import/text', async (c) => {
     subject_id: subject.id,
     qualification: subject.primaryQualification,
     tier: null,
+    source_type: input.question_kind === 'past_paper' ? 'past_paper' : 'import',
   };
   const parsed = parseImportText(input.text, input.target, defaults);
   if (parsed.length === 0) throw new ApiError('IMPORT_PARSE_FAILED', '没有解析出任何可用内容', 422);
@@ -125,7 +126,7 @@ importRoutes.post('/import/url', async (c) => {
   }
 
   const text = htmlToText(html);
-  const defaults = { subject_id: subject.id, qualification: subject.primaryQualification, tier: null };
+  const defaults = { subject_id: subject.id, qualification: subject.primaryQualification, tier: null, source_type: input.question_kind === 'past_paper' ? 'past_paper' : 'import' };
   const parsed = parseImportText(text, input.target, defaults);
   if (parsed.length === 0) throw new ApiError('IMPORT_PARSE_FAILED', '网页里没有解析出任何可用内容', 422);
 
