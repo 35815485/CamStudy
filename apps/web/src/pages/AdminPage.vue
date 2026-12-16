@@ -117,6 +117,15 @@ const error = ref('');
 
 const message = ref('');
 
+/** 轻量 toast：底部浮出提示，不弹 confirm/msgbox */
+const toast = ref<{ text: string; kind: 'ok' | 'error' } | null>(null);
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+function showToast(text: string, kind: 'ok' | 'error' = 'ok'): void {
+  toast.value = { text, kind };
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toast.value = null; }, 3200);
+}
+
 const subjects = ref<SubjectDto[]>([]);
 const pendingQuestions = ref<AdminQuestion[]>([]);
 const drafts = ref<DraftItem[]>([]);
@@ -193,6 +202,8 @@ const outlineOpenLo = ref<Record<string, boolean>>({});
 /** 正在编辑的 LO id；null 表示没有 */
 const outlineEditingId = ref<string | null>(null);
 const outlineEdit = ref({ code: '', title_en: '', title_zh: '', content_en: '', content_zh: '' });
+/** 多选删除：已勾选的知识点 id */
+const outlineSelected = ref<Record<string, boolean>>({});
 const importUnits = ref<Array<{ id: string; title_en: string }>>([]);
 const loReview = ref<Record<string, { unit_id: string; code: string }>>({});
 
@@ -662,6 +673,12 @@ async function reloadOutline(): Promise<void> {
   // 管理员用新接口：返回已发布的 unit.order_index，并包含 status
   const data = await api<{ units: OutlineUnit[] }>(`/admin/subjects/${encodeURIComponent(outlineCode.value.trim())}/syllabus`);
   outlineUnits.value = data.units ?? [];
+  // 只保留仍存在的勾选，避免切换科目后残留
+  const alive: Record<string, boolean> = {};
+  for (const unit of outlineUnits.value) {
+    for (const lo of unit.los) if (outlineSelected.value[lo.id]) alive[lo.id] = true;
+  }
+  outlineSelected.value = alive;
 }
 
 async function loadOutline(): Promise<void> {
@@ -732,14 +749,67 @@ async function saveEditLo(id: string): Promise<void> {
   });
 }
 
+function toggleOutlineSelect(id: string): void {
+  outlineSelected.value = { ...outlineSelected.value, [id]: !outlineSelected.value[id] };
+}
+
+const outlineSelectedIds = computed(() =>
+  Object.entries(outlineSelected.value)
+    .filter(([, checked]) => checked)
+    .map(([id]) => id),
+);
+
+const outlineAllSelected = computed(() => {
+  const ids = outlineUnits.value.flatMap((unit) => unit.los.map((lo) => lo.id));
+  return ids.length > 0 && ids.every((id) => outlineSelected.value[id]);
+});
+
+function toggleOutlineSelectAll(): void {
+  if (outlineAllSelected.value) {
+    outlineSelected.value = {};
+    return;
+  }
+  const next: Record<string, boolean> = {};
+  for (const unit of outlineUnits.value) for (const lo of unit.los) next[lo.id] = true;
+  outlineSelected.value = next;
+}
+
+/** 删除一个知识点：不弹 msgbox，结果用 toast 提示 */
 async function deleteLo(lo: OutlineLo): Promise<void> {
-  if (!window.confirm(`确定删除知识点 ${lo.code} ${lo.title_en}？题目关联会一并移除，且不能恢复。`)) return;
-  await guard(async () => {
+  error.value = '';
+  try {
     await api(`/admin/los/${lo.id}`, { method: 'DELETE' });
     if (outlineEditingId.value === lo.id) outlineEditingId.value = null;
+    const next = { ...outlineSelected.value };
+    delete next[lo.id];
+    outlineSelected.value = next;
     await reloadOutline();
-    message.value = `已删除知识点 ${lo.code}。`;
-  });
+    showToast(`已删除知识点 ${lo.code}。`);
+  } catch (e) {
+    showToast(e instanceof Error ? e.message : '删除失败', 'error');
+  }
+}
+
+/** 多选删除：逐个调用删除接口，结果用 toast 提示 */
+async function deleteSelectedLos(): Promise<void> {
+  const ids = outlineSelectedIds.value;
+  if (ids.length === 0) return;
+  error.value = '';
+  let done = 0;
+  let failed = 0;
+  for (const id of ids) {
+    try {
+      await api(`/admin/los/${id}`, { method: 'DELETE' });
+      done += 1;
+      if (outlineEditingId.value === id) outlineEditingId.value = null;
+    } catch {
+      failed += 1;
+    }
+  }
+  outlineSelected.value = {};
+  await reloadOutline();
+  if (failed > 0) showToast(`已删除 ${done} 个，${failed} 个删除失败。`, 'error');
+  else showToast(`已删除 ${done} 个知识点。`);
 }
 
 /** M13 第一步：代码命中索引 → 抓主页 → 取 syllabus PDF → 存 R2 */
@@ -1347,6 +1417,12 @@ onMounted(() => {
         <div class="btn-row">
           <button class="btn" type="button" @click="loadOutline">刷新大纲</button>
           <button class="btn primary" type="button" :disabled="!outlineCode.trim()" @click="approveAllLos">全部通过待审核</button>
+          <button class="btn" type="button" :disabled="outlineUnits.length === 0" @click="toggleOutlineSelectAll">
+            {{ outlineAllSelected ? '取消全选' : '全选' }}
+          </button>
+          <button class="btn ghost danger" type="button" :disabled="outlineSelectedIds.length === 0" @click="deleteSelectedLos">
+            删除所选（{{ outlineSelectedIds.length }}）
+          </button>
         </div>
         <p v-if="outlineUnits.length === 0" class="muted small">输入科目代码并点「刷新大纲」。</p>
         <div v-for="unit in outlineUnits" :key="unit.id" class="draft-item">
@@ -1354,6 +1430,12 @@ onMounted(() => {
           <p v-if="unit.los.length === 0" class="small muted">该单元暂无知识点。</p>
           <div v-for="lo in unit.los" :key="lo.id" class="draft-item">
             <div class="btn-row">
+              <input
+                type="checkbox"
+                :checked="!!outlineSelected[lo.id]"
+                :aria-label="`选择知识点 ${lo.code}`"
+                @change="toggleOutlineSelect(lo.id)"
+              />
               <button class="btn ghost" type="button" :title="outlineOpenLo[lo.id] ? '收起正文' : '展开正文'" @click="toggleOutlineLo(lo.id)">
                 {{ outlineOpenLo[lo.id] ? '▾' : '▸' }}
               </button>
@@ -1600,5 +1682,7 @@ onMounted(() => {
         </div>
       </div>
     </template>
+    <!-- ============ toast ============ -->
+    <div v-if="toast" class="toast" :class="{ error: toast.kind === 'error' }" role="status">{{ toast.text }}</div>
   </section>
 </template>

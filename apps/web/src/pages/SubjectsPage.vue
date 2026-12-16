@@ -83,7 +83,7 @@ const activeLo = ref<{ id: string; code: string; title_en: string; title_zh: str
 const loQuestions = ref<QuestionItem[]>([]);
 const loading = ref(false);
 const error = ref('');
-/** 树型结构：哪些单元展开；默认全部展开 */
+/** 树型结构：哪些单元展开；默认全部折叠 */
 const expandedUnits = ref<Record<string, boolean>>({});
 /** 正在加载内容的知识点 id */
 const loadingLoId = ref<string | null>(null);
@@ -116,8 +116,8 @@ async function selectSubject(code: string): Promise<void> {
     ]);
     detail.value = subjectDetail;
     syllabus.value = syllabusData;
-    // 默认全部单元展开，方便直接点标题看内容
-    expandedUnits.value = Object.fromEntries((syllabusData.units ?? []).map((unit) => [unit.id, true]));
+    // 默认全部单元折叠，点单元标题再展开
+    expandedUnits.value = {};
   } catch (e) {
     error.value = e instanceof Error ? e.message : '加载失败';
   } finally {
@@ -126,7 +126,7 @@ async function selectSubject(code: string): Promise<void> {
 }
 
 function toggleUnit(unitId: string): void {
-  expandedUnits.value = { ...expandedUnits.value, [unitId]: !(expandedUnits.value[unitId] ?? true) };
+  expandedUnits.value = { ...expandedUnits.value, [unitId]: !(expandedUnits.value[unitId] ?? false) };
 }
 
 /** 点击标题：已打开就收起，未打开就展开并加载内容（显示在标题下方） */
@@ -252,13 +252,13 @@ onMounted(() => {
           <h2>大纲</h2>
           <div class="unit-list">
             <div v-for="unit in syllabus.units" :key="unit.id" class="unit tree-unit">
-              <button type="button" class="tree-unit-head" :aria-expanded="expandedUnits[unit.id] ?? true" @click="toggleUnit(unit.id)">
-                <span class="caret">{{ (expandedUnits[unit.id] ?? true) ? '▾' : '▸' }}</span>
+              <button type="button" class="tree-unit-head" :aria-expanded="expandedUnits[unit.id] ?? false" @click="toggleUnit(unit.id)">
+                <span class="caret">{{ (expandedUnits[unit.id] ?? false) ? '▾' : '▸' }}</span>
                 <span v-if="showEn(langMode)">{{ unit.title_en }}</span>
                 <span v-if="showZh(langMode)" class="muted"> · {{ unit.title_zh }}</span>
                 <span class="muted small">（{{ unit.los.length }}）</span>
               </button>
-              <div v-if="expandedUnits[unit.id] ?? true" class="tree-children">
+              <div v-if="expandedUnits[unit.id] ?? false" class="tree-children">
                 <div v-for="lo in unit.los" :key="lo.id" class="tree-lo">
                   <button type="button" class="lo-item tree-lo-head" :class="{ active: activeLo?.id === lo.id }" :aria-expanded="activeLo?.id === lo.id" @click="openLo(lo)">
                     <span class="caret">{{ loadingLoId === lo.id ? '…' : activeLo?.id === lo.id ? '▾' : '▸' }}</span>
