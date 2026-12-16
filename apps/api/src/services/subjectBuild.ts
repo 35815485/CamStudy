@@ -267,7 +267,8 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
       if (isLoHeading(line)) return i;
       if (/^Cambridge IGCSE Mathematics 0580 syllabus/i.test(line)) return i;
       if (/^Back to contents page\b/i.test(line)) return i;
-      if (/^\d{1,2} Number \(continued\)$/i.test(line)) return i;
+      if (/^\d{1,2}\s+.+ \(continued\)$/i.test(line)) return i;
+      if (/^continued$/i.test(line)) return i;
       if (/^Back to contents page www\.cambridgeinternational\.org\b/i.test(line)) return i;
       if (/^Unit\s+\d{1,2}\b/i.test(line)) return i;
       if (/^Paper\s+\d{1,2}\b/i.test(line)) return i;
@@ -283,7 +284,8 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
   const isChrome = (value: string): boolean =>
     /^Back to contents page\b/i.test(value) ||
     /^Cambridge IGCSE Mathematics 0580 syllabus for 2025, 2026 and 2027\. Subject content$/i.test(value) ||
-    /^\d{1,2} Number \(continued\)$/i.test(value) ||
+    /^\d{1,2}\s+.+ \(continued\)$/i.test(value) ||
+    /^continued$/i.test(value) ||
     /^Cambridge International General Certificate of Secondary Education/i.test(value) ||
     /^Cambridge Assessment International Education, The Triangle Building/i.test(value) ||
     /^We are always looking to improve the accessibility/i.test(value) ||
@@ -367,7 +369,17 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
   const LO_CODE_ONLY_RE = /^(?:\d{4}\.)?(\d{1,2})\.(\d{1,2})$/;
 
   const addLo = (unit: BuildDraftUnit, lo: BuildDraftLo): void => {
-    if (!unit.los.some((item) => item.code === lo.code)) unit.los.push(lo);
+    const existing = unit.los.find((item) => item.code === lo.code);
+    if (!existing) {
+      unit.los.push(lo);
+      return;
+    }
+    // 同一知识点跨页时 PDF 会在下一页重复标题（带 (continued)），把后续正文拼回原知识点
+    const extra = (lo.content_en ?? '').trim();
+    if (!extra) return;
+    const previous = (existing.content_en ?? '').trim();
+    if (!previous) existing.content_en = extra;
+    else if (!previous.includes(extra)) existing.content_en = `${previous} ${extra}`.replace(/\s{2,}/g, ' ').trim();
   };
 
   let currentTier: 'CORE' | 'EXTENDED' | null = null;
@@ -621,6 +633,8 @@ export async function getPublishedOutline(ports: AppPorts, subjectId: string) {
       title_zh: string | null;
       tier_scope: string | null;
       content_stage: string | null;
+      content_en: string | null;
+      content_zh: string | null;
       status: string;
     }>;
   }> = [];
@@ -638,6 +652,8 @@ export async function getPublishedOutline(ports: AppPorts, subjectId: string) {
         title_zh: lo.title_zh,
         tier_scope: lo.tier_scope,
         content_stage: lo.content_stage,
+        content_en: lo.content_en,
+        content_zh: lo.content_zh,
         status: lo.status,
       })),
     });
@@ -717,9 +733,21 @@ export async function submitBuildDraft(ports: AppPorts, job: BuildJobRow, text: 
 export async function updateBuildDraft(build: BuildRepository, job: BuildJobRow, patch: Partial<BuildDraft>): Promise<BuildDraft> {
   const current = parseJson<BuildDraft | null>(job.confirmed_json, null) ?? parseJson<BuildDraft | null>(job.draft_json, null);
   if (!current) throw new ApiError('CONFLICT', '还没有解析草稿，请先提交 PDF 文本');
+  const currentLosByCode = new Map<string, BuildDraftLo>();
+  for (const unit of current.units) {
+    for (const lo of unit.los) currentLosByCode.set(lo.code, lo);
+  }
+  const mergedUnits = (patch.units ?? current.units).map((unit) => ({
+    ...unit,
+    los: unit.los.map((lo) => {
+      if (lo.content_en !== undefined) return lo;
+      const previous = currentLosByCode.get(lo.code);
+      return previous?.content_en ? { ...lo, content_en: previous.content_en } : lo;
+    }),
+  }));
   const merged: BuildDraft = {
     syllabus_version: patch.syllabus_version ?? current.syllabus_version,
-    units: patch.units ?? current.units,
+    units: mergedUnits,
     papers: patch.papers ?? current.papers,
     paper_combos: patch.paper_combos ?? current.paper_combos,
   };
@@ -836,6 +864,7 @@ export async function publishBuild(ports: AppPorts, job: BuildJobRow, staffId: s
         titleZh: lo.title_zh ?? null,
         tierScope: lo.tier_scope ?? null,
         contentStage: lo.content_stage ?? null,
+        contentEn: lo.content_en ?? null,
       })),
     })),
     combos: draft.paper_combos.map((combo, indexInList) => ({

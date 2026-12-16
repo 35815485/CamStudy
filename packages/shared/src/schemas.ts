@@ -266,6 +266,17 @@ export const loStatusSchema = z.object({
   status: z.enum(['pending', 'approved', 'rejected']),
 });
 
+/** 管理员审核后编辑知识点（标题与正文）；只传要改的字段，或传 null 清空 */
+export const loUpdateSchema = z.object({
+  code: z.string().trim().min(1).max(40).optional(),
+  title_en: z.string().trim().min(1).max(300).optional(),
+  title_zh: z.string().trim().max(300).nullish(),
+  tier_scope: tierSchema.nullish(),
+  content_stage: z.string().trim().max(20).nullish(),
+  content_en: z.string().trim().max(60000).nullish(),
+  content_zh: z.string().trim().max(60000).nullish(),
+});
+
 export const importReviewSchema = z.object({
   action: z.enum(['approve', 'reject']),
   review_note: z.string().max(1000).optional(),
@@ -323,6 +334,7 @@ const buildLoInputSchema = z.object({
   title_zh: z.string().trim().optional(),
   tier_scope: tierSchema.nullish(),
   content_stage: z.string().trim().max(20).nullish(),
+  content_en: z.string().trim().max(60000).nullish(),
 });
 
 const buildUnitInputSchema = z.object({

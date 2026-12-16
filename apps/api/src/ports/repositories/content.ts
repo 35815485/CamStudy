@@ -178,6 +178,7 @@ export interface PublishBundle {
       titleZh: string | null;
       tierScope: string | null;
       contentStage: string | null;
+      contentEn: string | null;
     }>;
   }>;
   combos: Array<{ id: string; qualification: string; papersJson: string; weightsJson: string | null }>;

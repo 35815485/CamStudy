@@ -66,7 +66,7 @@ interface BuildDraft {
     title_en: string;
     title_zh?: string;
     order_index: number;
-    los: Array<{ code: string; title_en: string; title_zh?: string; tier_scope?: string | null; content_stage?: string | null }>;
+    los: Array<{ code: string; title_en: string; title_zh?: string; tier_scope?: string | null; content_stage?: string | null; content_en?: string | null }>;
   }>;
   papers: Array<{ paper_type: string; duration_min: number | null; marks: number | null; qtype: string | null }>;
   paper_combos: Array<{ qualification: string; papers: string[]; weights?: Record<string, number> | null }>;
@@ -77,7 +77,7 @@ interface EditableUnit {
   title_en: string;
   title_zh: string;
   order_index: number;
-  los: Array<{ code: string; title_en: string; title_zh: string; tier_scope: string | null; content_stage: string | null }>;
+  los: Array<{ code: string; title_en: string; title_zh: string; tier_scope: string | null; content_stage: string | null; content_en: string | null }>;
 }
 
 interface OutlineLo {
@@ -87,6 +87,8 @@ interface OutlineLo {
   title_zh: string | null;
   tier_scope: string | null;
   content_stage: string | null;
+  content_en: string | null;
+  content_zh: string | null;
   status: string;
 }
 
@@ -186,6 +188,11 @@ const buildBusy = ref('');
 const buildUnits = ref<EditableUnit[]>([]);
 const outlineCode = ref('0580');
 const outlineUnits = ref<OutlineUnit[]>([]);
+/** 已展开正文的 LO id */
+const outlineOpenLo = ref<Record<string, boolean>>({});
+/** 正在编辑的 LO id；null 表示没有 */
+const outlineEditingId = ref<string | null>(null);
+const outlineEdit = ref({ code: '', title_en: '', title_zh: '', content_en: '', content_zh: '' });
 const importUnits = ref<Array<{ id: string; title_en: string }>>([]);
 const loReview = ref<Record<string, { unit_id: string; code: string }>>({});
 
@@ -621,6 +628,7 @@ function syncBuildForm(job: BuildJob): void {
       title_zh: lo.title_zh ?? '',
       tier_scope: lo.tier_scope ?? null,
       content_stage: lo.content_stage ?? null,
+      content_en: lo.content_en ?? null,
     })),
   }));
 }
@@ -643,7 +651,7 @@ function removeBuildUnit(index: number): void {
 function addBuildLo(unitIndex: number): void {
   const unit = buildUnits.value[unitIndex];
   if (!unit) return;
-  unit.los.push({ code: '', title_en: '', title_zh: '', tier_scope: null, content_stage: null });
+  unit.los.push({ code: '', title_en: '', title_zh: '', tier_scope: null, content_stage: null, content_en: null });
 }
 
 function removeBuildLo(unitIndex: number, loIndex: number): void {
@@ -681,6 +689,56 @@ async function approveAllLos(): Promise<void> {
     });
     await reloadOutline();
     message.value = `已通过 ${data.approved} 个待审核知识点。`;
+  });
+}
+
+function toggleOutlineLo(id: string): void {
+  outlineOpenLo.value = { ...outlineOpenLo.value, [id]: !outlineOpenLo.value[id] };
+}
+
+function startEditLo(lo: OutlineLo): void {
+  outlineEditingId.value = lo.id;
+  outlineEdit.value = {
+    code: lo.code,
+    title_en: lo.title_en,
+    title_zh: lo.title_zh ?? '',
+    content_en: lo.content_en ?? '',
+    content_zh: lo.content_zh ?? '',
+  };
+}
+
+function cancelEditLo(): void {
+  outlineEditingId.value = null;
+}
+
+/** 审核后保存：标题与正文直接写回，状态不变 */
+async function saveEditLo(id: string): Promise<void> {
+  await guard(async () => {
+    if (!outlineEdit.value.code.trim()) throw new Error('知识点编号不能为空');
+    if (!outlineEdit.value.title_en.trim()) throw new Error('英文标题不能为空');
+    await api(`/admin/los/${id}`, {
+      method: 'PATCH',
+      json: {
+        code: outlineEdit.value.code.trim(),
+        title_en: outlineEdit.value.title_en.trim(),
+        title_zh: outlineEdit.value.title_zh.trim() || null,
+        content_en: outlineEdit.value.content_en.trim() || null,
+        content_zh: outlineEdit.value.content_zh.trim() || null,
+      },
+    });
+    outlineEditingId.value = null;
+    await reloadOutline();
+    message.value = '知识点已保存。';
+  });
+}
+
+async function deleteLo(lo: OutlineLo): Promise<void> {
+  if (!window.confirm(`确定删除知识点 ${lo.code} ${lo.title_en}？题目关联会一并移除，且不能恢复。`)) return;
+  await guard(async () => {
+    await api(`/admin/los/${lo.id}`, { method: 'DELETE' });
+    if (outlineEditingId.value === lo.id) outlineEditingId.value = null;
+    await reloadOutline();
+    message.value = `已删除知识点 ${lo.code}。`;
   });
 }
 
@@ -769,6 +827,7 @@ async function saveBuildDraft(): Promise<void> {
             title_zh: lo.title_zh.trim() || undefined,
             ...(lo.tier_scope ? { tier_scope: lo.tier_scope } : {}),
             ...(lo.content_stage ? { content_stage: lo.content_stage } : {}),
+            ...(lo.content_en ? { content_en: lo.content_en } : {}),
           })),
       }))
       .filter((unit) => unit.title_en);
@@ -800,6 +859,7 @@ async function saveBuildDraft(): Promise<void> {
         title_zh: lo.title_zh ?? '',
         tier_scope: lo.tier_scope ?? null,
         content_stage: lo.content_stage ?? null,
+        content_en: lo.content_en ?? null,
       })),
     }));
     message.value = '草稿已保存（pending 状态），确认无误后可发布。';
@@ -1292,12 +1352,44 @@ onMounted(() => {
         <div v-for="unit in outlineUnits" :key="unit.id" class="draft-item">
           <div class="small muted">{{ unit.title_en }}<span v-if="unit.title_zh"> · {{ unit.title_zh }}</span></div>
           <p v-if="unit.los.length === 0" class="small muted">该单元暂无知识点。</p>
-          <div v-for="lo in unit.los" :key="lo.id" class="btn-row">
-            <span class="small">
-              {{ lo.code }} · {{ lo.title_en }}
-              <span v-if="lo.status !== 'approved'" class="badge warn">{{ lo.status }}</span>
-            </span>
-            <button v-if="lo.status !== 'approved'" class="btn primary" type="button" @click="approveLo(lo.id)">通过</button>
+          <div v-for="lo in unit.los" :key="lo.id" class="draft-item">
+            <div class="btn-row">
+              <button class="btn ghost" type="button" :title="outlineOpenLo[lo.id] ? '收起正文' : '展开正文'" @click="toggleOutlineLo(lo.id)">
+                {{ outlineOpenLo[lo.id] ? '▾' : '▸' }}
+              </button>
+              <span class="small">
+                {{ lo.code }} · {{ lo.title_en }}
+                <span v-if="lo.title_zh" class="muted"> / {{ lo.title_zh }}</span>
+                <span v-if="lo.status !== 'approved'" class="badge warn">{{ lo.status }}</span>
+              </span>
+              <button v-if="lo.status !== 'approved'" class="btn primary" type="button" @click="approveLo(lo.id)">通过</button>
+              <button class="btn ghost" type="button" @click="startEditLo(lo)">编辑</button>
+              <button class="btn ghost danger" type="button" @click="deleteLo(lo)">删除</button>
+            </div>
+            <div v-if="outlineEditingId === lo.id" class="card">
+              <div class="form-grid">
+                <label>知识点编号<input v-model="outlineEdit.code" class="input" /></label>
+                <label>标题（英文）<input v-model="outlineEdit.title_en" class="input" /></label>
+                <label>标题（中文）<input v-model="outlineEdit.title_zh" class="input" /></label>
+              </div>
+              <label class="block">
+                正文（英文）
+                <textarea v-model="outlineEdit.content_en" class="input textarea big" />
+              </label>
+              <label class="block">
+                正文（中文，可空）
+                <textarea v-model="outlineEdit.content_zh" class="input textarea" />
+              </label>
+              <div class="btn-row">
+                <button class="btn primary" type="button" @click="saveEditLo(lo.id)">保存</button>
+                <button class="btn ghost" type="button" @click="cancelEditLo">取消</button>
+              </div>
+            </div>
+            <div v-else-if="outlineOpenLo[lo.id]" class="card">
+              <pre v-if="lo.content_en" class="payload">{{ lo.content_en }}</pre>
+              <p v-else class="small muted">暂无正文。</p>
+              <p v-if="lo.content_zh" class="small">{{ lo.content_zh }}</p>
+            </div>
           </div>
         </div>
       </div>

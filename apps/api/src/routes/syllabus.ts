@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { loStatusSchema } from '@camstudy/shared';
+import { loStatusSchema, loUpdateSchema } from '@camstudy/shared';
 import type { AppEnv } from '../env';
 import { ApiError, ok, parseJson } from '../lib/http';
 import { getSessionUser, requireRole } from '../lib/auth';
@@ -84,6 +84,44 @@ syllabusRoutes.patch('/admin/los/:id/status', async (c) => {
   if (!lo) throw new ApiError('NOT_FOUND', '知识点不存在');
   await syllabus.updateLearningOutcomeStatus(lo.id, input.status);
   return ok({ id: lo.id, status: input.status });
+});
+
+/** 管理员：审核后编辑知识点（编号 / 中英标题 / 中英正文） */
+syllabusRoutes.patch('/admin/los/:id', async (c) => {
+  await requireRole(c, ['admin']);
+  const input = await parseJson(c.req.raw, loUpdateSchema);
+  const { syllabus } = c.get('ports').repositories;
+  const lo = await syllabus.findLearningOutcome(c.req.param('id'));
+  if (!lo) throw new ApiError('NOT_FOUND', '知识点不存在');
+
+  if (input.code && input.code !== lo.code) {
+    const siblings = await syllabus.listLearningOutcomes(lo.unit_id);
+    if (siblings.some((item) => item.id !== lo.id && item.code === input.code)) {
+      throw new ApiError('CONFLICT', `编号 ${input.code} 在该单元已存在`);
+    }
+  }
+
+  const patch: Parameters<typeof syllabus.updateLearningOutcome>[1] = {};
+  if (input.code !== undefined) patch.code = input.code;
+  if (input.title_en !== undefined) patch.title_en = input.title_en;
+  if (input.title_zh !== undefined) patch.title_zh = input.title_zh || null;
+  if (input.tier_scope !== undefined) patch.tier_scope = input.tier_scope;
+  if (input.content_stage !== undefined) patch.content_stage = input.content_stage;
+  if (input.content_en !== undefined) patch.content_en = input.content_en || null;
+  if (input.content_zh !== undefined) patch.content_zh = input.content_zh || null;
+  await syllabus.updateLearningOutcome(lo.id, patch);
+  const updated = await syllabus.findLearningOutcome(lo.id);
+  return ok({ lo: updated });
+});
+
+/** 管理员：审核后删除知识点（同时清掉题目关联与 H5P 挂接） */
+syllabusRoutes.delete('/admin/los/:id', async (c) => {
+  await requireRole(c, ['admin']);
+  const { syllabus } = c.get('ports').repositories;
+  const lo = await syllabus.findLearningOutcome(c.req.param('id'));
+  if (!lo) throw new ApiError('NOT_FOUND', '知识点不存在');
+  await syllabus.deleteLearningOutcome(lo.id);
+  return ok({ id: lo.id, deleted: true });
 });
 
 /** 管理员：批量通过某科目全部待审核知识点 */

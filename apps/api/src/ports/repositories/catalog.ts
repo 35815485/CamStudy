@@ -299,6 +299,21 @@ export interface SyllabusRepository {
     contentZh: string;
   }): Promise<void>;
   updateLearningOutcomeStatus(id: string, status: string): Promise<boolean>;
+  /** 审核后编辑：只更新传入的字段；null 表示清空 */
+  updateLearningOutcome(
+    id: string,
+    patch: {
+      code?: string;
+      title_en?: string;
+      title_zh?: string | null;
+      tier_scope?: string | null;
+      content_stage?: string | null;
+      content_en?: string | null;
+      content_zh?: string | null;
+    },
+  ): Promise<boolean>;
+  /** 审核后删除：同时清掉题目关联与 H5P 挂接 */
+  deleteLearningOutcome(id: string): Promise<boolean>;
   approvePendingLearningOutcomes(subjectId: string): Promise<number>;
 }
 

@@ -337,6 +337,56 @@ export class D1SyllabusRepository implements SyllabusRepository {
     return (result.meta?.changes ?? 0) > 0;
   }
 
+  async updateLearningOutcome(
+    id: string,
+    patch: {
+      code?: string;
+      title_en?: string;
+      title_zh?: string | null;
+      tier_scope?: string | null;
+      content_stage?: string | null;
+      content_en?: string | null;
+      content_zh?: string | null;
+    },
+  ): Promise<boolean> {
+    const columns: Array<keyof typeof patch> = [
+      'code',
+      'title_en',
+      'title_zh',
+      'tier_scope',
+      'content_stage',
+      'content_en',
+      'content_zh',
+    ];
+    const sets: string[] = [];
+    const bindings: unknown[] = [];
+    for (const column of columns) {
+      if (patch[column] !== undefined) {
+        sets.push(`${column} = ?`);
+        bindings.push(patch[column]);
+      }
+    }
+    if (sets.length === 0) return false;
+    sets.push("updated_at = datetime('now')");
+    bindings.push(id);
+    const result = await this.db
+      .prepare(`UPDATE learning_outcomes SET ${sets.join(', ')} WHERE id = ?`)
+      .bind(...bindings)
+      .run();
+    return (result.meta?.changes ?? 0) > 0;
+  }
+
+  async deleteLearningOutcome(id: string): Promise<boolean> {
+    await this.db.prepare('DELETE FROM question_learning_outcomes WHERE lo_id = ?').bind(id).run();
+    await this.db
+      .prepare('UPDATE h5p_content SET lo_id = NULL WHERE lo_id = ?')
+      .bind(id)
+      .run()
+      .catch(() => undefined);
+    const result = await this.db.prepare('DELETE FROM learning_outcomes WHERE id = ?').bind(id).run();
+    return (result.meta?.changes ?? 0) > 0;
+  }
+
   async approvePendingLearningOutcomes(subjectId: string): Promise<number> {
     const result = await this.db
       .prepare(

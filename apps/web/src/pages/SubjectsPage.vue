@@ -83,6 +83,10 @@ const activeLo = ref<{ id: string; code: string; title_en: string; title_zh: str
 const loQuestions = ref<QuestionItem[]>([]);
 const loading = ref(false);
 const error = ref('');
+/** 树型结构：哪些单元展开；默认全部展开 */
+const expandedUnits = ref<Record<string, boolean>>({});
+/** 正在加载内容的知识点 id */
+const loadingLoId = ref<string | null>(null);
 
 const filtered = computed(() => {
   const key = keyword.value.trim().toLowerCase();
@@ -104,6 +108,7 @@ async function selectSubject(code: string): Promise<void> {
   selectedCode.value = code;
   activeLo.value = null;
   loQuestions.value = [];
+  expandedUnits.value = {};
   try {
     const [subjectDetail, syllabusData] = await Promise.all([
       api<SubjectDetail>(`/subjects?code=${encodeURIComponent(code)}`),
@@ -111,6 +116,8 @@ async function selectSubject(code: string): Promise<void> {
     ]);
     detail.value = subjectDetail;
     syllabus.value = syllabusData;
+    // 默认全部单元展开，方便直接点标题看内容
+    expandedUnits.value = Object.fromEntries((syllabusData.units ?? []).map((unit) => [unit.id, true]));
   } catch (e) {
     error.value = e instanceof Error ? e.message : '加载失败';
   } finally {
@@ -118,9 +125,19 @@ async function selectSubject(code: string): Promise<void> {
   }
 }
 
+function toggleUnit(unitId: string): void {
+  expandedUnits.value = { ...expandedUnits.value, [unitId]: !(expandedUnits.value[unitId] ?? true) };
+}
+
+/** 点击标题：已打开就收起，未打开就展开并加载内容（显示在标题下方） */
 async function openLo(lo: LoItem): Promise<void> {
-  activeLo.value = null;
-  loQuestions.value = [];
+  if (activeLo.value?.id === lo.id) {
+    activeLo.value = null;
+    loQuestions.value = [];
+    return;
+  }
+  loadingLoId.value = lo.id;
+  error.value = '';
   try {
     const [loData, questionData] = await Promise.all([
       api<{ lo: typeof activeLo.value }>(`/los/${lo.id}`),
@@ -130,6 +147,8 @@ async function openLo(lo: LoItem): Promise<void> {
     loQuestions.value = questionData.questions ?? [];
   } catch (e) {
     error.value = e instanceof Error ? e.message : '知识点加载失败';
+  } finally {
+    loadingLoId.value = null;
   }
 }
 
@@ -232,14 +251,17 @@ onMounted(() => {
         <div class="card">
           <h2>大纲</h2>
           <div class="unit-list">
-            <div v-for="unit in syllabus.units" :key="unit.id" class="unit">
-              <h3>
+            <div v-for="unit in syllabus.units" :key="unit.id" class="unit tree-unit">
+              <button type="button" class="tree-unit-head" :aria-expanded="expandedUnits[unit.id] ?? true" @click="toggleUnit(unit.id)">
+                <span class="caret">{{ (expandedUnits[unit.id] ?? true) ? '▾' : '▸' }}</span>
                 <span v-if="showEn(langMode)">{{ unit.title_en }}</span>
                 <span v-if="showZh(langMode)" class="muted"> · {{ unit.title_zh }}</span>
-              </h3>
-              <ul class="lo-list">
-                <li v-for="lo in unit.los" :key="lo.id">
-                  <button type="button" class="lo-item" :class="{ active: activeLo?.id === lo.id }" @click="openLo(lo)">
+                <span class="muted small">（{{ unit.los.length }}）</span>
+              </button>
+              <div v-if="expandedUnits[unit.id] ?? true" class="tree-children">
+                <div v-for="lo in unit.los" :key="lo.id" class="tree-lo">
+                  <button type="button" class="lo-item tree-lo-head" :class="{ active: activeLo?.id === lo.id }" :aria-expanded="activeLo?.id === lo.id" @click="openLo(lo)">
+                    <span class="caret">{{ loadingLoId === lo.id ? '…' : activeLo?.id === lo.id ? '▾' : '▸' }}</span>
                     <span class="lo-code">{{ lo.code }}</span>
                     <span class="lo-title">
                       <span v-if="showEn(langMode)">{{ lo.title_en }}</span>
@@ -247,39 +269,35 @@ onMounted(() => {
                     </span>
                     <span v-if="lo.status !== 'approved'" class="badge warn">{{ lo.status }}</span>
                   </button>
-                </li>
-              </ul>
-              <p v-if="unit.los.length === 0" class="muted small">该单元暂无知识点（阶段 1 仅骨架）</p>
-            </div>
-          </div>
-        </div>
+                  <div v-if="activeLo?.id === lo.id" class="lo-detail tree-lo-body">
+                    <div v-if="showEn(langMode)" class="say-row">
+                      <SayTextButton v-if="activeLo.content_en" :text="activeLo.content_en" label="朗读整句" />
+                      <SayTextButton v-if="activeLo.content_en" :text="activeLo.content_en" label="慢速朗读" :rate="0.8" />
+                    </div>
+                    <div v-if="showEn(langMode)" class="content-block highlight-zone">
+                      <RichText :text="activeLo.content_en" />
+                    </div>
+                    <div v-if="showZh(langMode)" class="content-block zh highlight-zone">
+                      {{ activeLo.content_zh }}
+                    </div>
+                    <p v-if="!activeLo.content_en && !activeLo.content_zh" class="small muted">该知识点暂无正文。</p>
+                    <p class="small muted">点英文里的高亮术语可看释义并发音（mp3 优先，缺失时用 en-GB 朗读）。点「朗读整句」读整段英文。</p>
 
-        <div v-if="activeLo" class="card lo-detail">
-          <h2>
-            {{ activeLo.code }}
-            <span v-if="showEn(langMode)">{{ activeLo.title_en }}</span>
-          </h2>
-          <div v-if="showEn(langMode)" class="say-row">
-            <SayTextButton v-if="activeLo.content_en" :text="activeLo.content_en" label="朗读整句" />
-            <SayTextButton v-if="activeLo.content_en" :text="activeLo.content_en" label="慢速朗读" :rate="0.8" />
-          </div>
-          <div v-if="showEn(langMode)" class="content-block highlight-zone">
-            <RichText :text="activeLo.content_en" />
-          </div>
-          <div v-if="showZh(langMode)" class="content-block zh highlight-zone">
-            {{ activeLo.content_zh }}
-          </div>
-          <p class="small muted">点英文里的高亮术语可看释义并发音（mp3 优先，缺失时用 en-GB 朗读）。点「朗读整句」读整段英文。</p>
-
-          <h3>关联题目（{{ loQuestions.length }}）</h3>
-          <p v-if="loQuestions.length === 0" class="muted small">该知识点暂无已审核题目。</p>
-          <div v-for="question in loQuestions" :key="question.id" class="question-preview highlight-zone">
-            <div class="small muted">
-              {{ question.question_type }} · 满分 {{ question.marks_max }} · {{ question.paper_type ?? '—' }}
-              <span v-if="question.tier"> · {{ question.tier }}</span>
-              <span v-if="question.status !== 'approved'" class="badge warn">{{ question.status }}</span>
+                    <h3>关联题目（{{ loQuestions.length }}）</h3>
+                    <p v-if="loQuestions.length === 0" class="muted small">该知识点暂无已审核题目。</p>
+                    <div v-for="question in loQuestions" :key="question.id" class="question-preview highlight-zone">
+                      <div class="small muted">
+                        {{ question.question_type }} · 满分 {{ question.marks_max }} · {{ question.paper_type ?? '—' }}
+                        <span v-if="question.tier"> · {{ question.tier }}</span>
+                        <span v-if="question.status !== 'approved'" class="badge warn">{{ question.status }}</span>
+                      </div>
+                      <BilingualText :en="question.stem_en" :zh="question.stem_zh" />
+                    </div>
+                  </div>
+                </div>
+                <p v-if="unit.los.length === 0" class="muted small">该单元暂无知识点（阶段 1 仅骨架）</p>
+              </div>
             </div>
-            <BilingualText :en="question.stem_en" :zh="question.stem_zh" />
           </div>
         </div>
       </template>
@@ -288,6 +306,54 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.tree-unit {
+  margin-bottom: 4px;
+}
+
+.tree-unit-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: none;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  padding: 6px 2px;
+}
+
+.tree-children {
+  margin-left: 14px;
+  padding-left: 10px;
+  border-left: 1px dashed var(--border);
+}
+
+.tree-lo {
+  margin: 2px 0;
+}
+
+.tree-lo-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tree-lo-body {
+  margin: 4px 0 10px 18px;
+}
+
+.caret {
+  width: 1em;
+  flex: none;
+  color: var(--muted, #667);
+}
+
 .prereq {
   display: flex;
   flex-wrap: wrap;
