@@ -83,6 +83,8 @@ const activeLo = ref<{ id: string; code: string; title_en: string; title_zh: str
 const loQuestions = ref<QuestionItem[]>([]);
 const loading = ref(false);
 const error = ref('');
+/** 右侧三个卡片：默认折叠 */
+const expandedSections = ref<Record<string, boolean>>({});
 /** 树型结构：哪些单元展开；默认全部折叠 */
 const expandedUnits = ref<Record<string, boolean>>({});
 /** 正在加载内容的知识点 id */
@@ -108,6 +110,7 @@ async function selectSubject(code: string): Promise<void> {
   selectedCode.value = code;
   activeLo.value = null;
   loQuestions.value = [];
+  expandedSections.value = {};
   expandedUnits.value = {};
   try {
     const [subjectDetail, syllabusData] = await Promise.all([
@@ -123,6 +126,10 @@ async function selectSubject(code: string): Promise<void> {
   } finally {
     loading.value = false;
   }
+}
+
+function toggleSection(key: string): void {
+  expandedSections.value = { ...expandedSections.value, [key]: !expandedSections.value[key] };
 }
 
 function toggleUnit(unitId: string): void {
@@ -183,43 +190,51 @@ onMounted(() => {
 
       <template v-if="detail && syllabus">
         <div class="card">
-          <h2>
-            {{ detail.subject.code }}
-            <span v-if="showEn(langMode)">{{ detail.subject.name_en }}</span>
-            <span v-if="showZh(langMode)" class="muted">· {{ detail.subject.name_zh }}</span>
-          </h2>
-          <p class="small muted">
-            资格：{{ detail.subject.qualifications.join(' / ') }}
-            <span v-if="detail.subject.has_tier">· 分层：Core / Extended</span>
-            <span v-else>· 无分层（不出现 Core / Extended）</span>
-            <span v-if="detail.subject.grading_scale">· 等级标尺：{{ detail.subject.grading_scale }}</span>
-          </p>
-          <div class="tag-row">
-            <span v-for="combo in detail.combos" :key="combo.qualification + combo.papers.join('+')" class="chip">
-              {{ combo.qualification }}：{{ combo.papers.join('+') }}
+          <button type="button" class="card-toggle" :aria-expanded="!!expandedSections.info" @click="toggleSection('info')">
+            <span class="caret">{{ expandedSections.info ? '▾' : '▸' }}</span>
+            <span class="card-toggle-title">
+              {{ detail.subject.code }}
+              <span v-if="showEn(langMode)">{{ detail.subject.name_en }}</span>
+              <span v-if="showZh(langMode)" class="muted">· {{ detail.subject.name_zh }}</span>
             </span>
-          </div>
-          <p v-if="detail.versions.length" class="small muted">
-            版本：{{ detail.versions.map((v) => v.version).join(' / ') }}
-          </p>
-          <div v-if="detail.prerequisites.length" class="prereq">
-            <span class="badge warn">先修建议</span>
-            <span v-for="pre in detail.prerequisites" :key="pre.code" class="prereq-item">
-              建议先修
-              <button type="button" class="prereq-link" @click="selectSubject(pre.code)">
-                {{ pre.code }}
-                <span v-if="showEn(langMode)">{{ pre.name_en }}</span>
-              </button>
-              <span v-if="pre.name_zh" class="muted small">（{{ pre.name_zh }}）</span>
-              <span v-if="pre.note_zh" class="muted small">· {{ pre.note_zh }}</span>
-              <span v-else-if="pre.note_en" class="muted small">· {{ pre.note_en }}</span>
-            </span>
-          </div>
+          </button>
+          <template v-if="expandedSections.info">
+            <p class="small muted">
+              资格：{{ detail.subject.qualifications.join(' / ') }}
+              <span v-if="detail.subject.has_tier">· 分层：Core / Extended</span>
+              <span v-else>· 无分层（不出现 Core / Extended）</span>
+              <span v-if="detail.subject.grading_scale">· 等级标尺：{{ detail.subject.grading_scale }}</span>
+            </p>
+            <div class="tag-row">
+              <span v-for="combo in detail.combos" :key="combo.qualification + combo.papers.join('+')" class="chip">
+                {{ combo.qualification }}：{{ combo.papers.join('+') }}
+              </span>
+            </div>
+            <p v-if="detail.versions.length" class="small muted">
+              版本：{{ detail.versions.map((v) => v.version).join(' / ') }}
+            </p>
+            <div v-if="detail.prerequisites.length" class="prereq">
+              <span class="badge warn">先修建议</span>
+              <span v-for="pre in detail.prerequisites" :key="pre.code" class="prereq-item">
+                建议先修
+                <button type="button" class="prereq-link" @click="selectSubject(pre.code)">
+                  {{ pre.code }}
+                  <span v-if="showEn(langMode)">{{ pre.name_en }}</span>
+                </button>
+                <span v-if="pre.name_zh" class="muted small">（{{ pre.name_zh }}）</span>
+                <span v-if="pre.note_zh" class="muted small">· {{ pre.note_zh }}</span>
+                <span v-else-if="pre.note_en" class="muted small">· {{ pre.note_en }}</span>
+              </span>
+            </div>
+          </template>
         </div>
 
         <div class="card">
-          <h2>试卷结构</h2>
-          <table class="table">
+          <button type="button" class="card-toggle" :aria-expanded="!!expandedSections.papers" @click="toggleSection('papers')">
+            <span class="caret">{{ expandedSections.papers ? '▾' : '▸' }}</span>
+            <span class="card-toggle-title">试卷结构</span>
+          </button>
+          <table v-if="expandedSections.papers" class="table">
             <thead>
               <tr>
                 <th>卷</th>
@@ -249,8 +264,11 @@ onMounted(() => {
         </div>
 
         <div class="card">
-          <h2>大纲</h2>
-          <div class="unit-list">
+          <button type="button" class="card-toggle" :aria-expanded="!!expandedSections.outline" @click="toggleSection('outline')">
+            <span class="caret">{{ expandedSections.outline ? '▾' : '▸' }}</span>
+            <span class="card-toggle-title">大纲</span>
+          </button>
+          <div v-if="expandedSections.outline" class="unit-list">
             <div v-for="unit in syllabus.units" :key="unit.id" class="unit tree-unit">
               <button type="button" class="tree-unit-head" :aria-expanded="expandedUnits[unit.id] ?? false" @click="toggleUnit(unit.id)">
                 <span class="caret">{{ (expandedUnits[unit.id] ?? false) ? '▾' : '▸' }}</span>
@@ -306,6 +324,26 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.card-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 1.05rem;
+  font-weight: 600;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+
+.card-toggle-title {
+  display: inline;
+}
+
 .tree-unit {
   margin-bottom: 4px;
 }

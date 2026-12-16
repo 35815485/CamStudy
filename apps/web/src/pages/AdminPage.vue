@@ -111,11 +111,17 @@ interface BuildJob {
   confirmed: BuildDraft | null;
 }
 
-type Tab = 'questions' | 'import' | 'vocab' | 'llm' | 'build' | 'papers' | 'ai' | 'index';
+type Tab = 'questions' | 'vocab' | 'llm' | 'build' | 'papers' | 'ai';
 const tab = ref<Tab>('questions');
 const error = ref('');
 
 const message = ref('');
+
+/** 卡片折叠：所有区块默认折叠 */
+const expandedSections = ref<Record<string, boolean>>({});
+function toggleSection(key: string): void {
+  expandedSections.value = { ...expandedSections.value, [key]: !expandedSections.value[key] };
+}
 
 /** 轻量 toast：底部浮出提示，不弹 confirm/msgbox */
 const toast = ref<{ text: string; kind: 'ok' | 'error' } | null>(null);
@@ -144,8 +150,10 @@ const providers = ref<ProviderItem[]>([]);
 const logs = ref<Array<Record<string, unknown>>>([]);
 
 const importText = ref('');
-const importTarget = ref<'question' | 'lo'>('question');
+const importUrl = ref('');
 const importSubject = ref('');
+/** 待审核题目多选 */
+const questionSelected = ref<Record<string, boolean>>({});
 const uploadJobId = ref('');
 const ocrBusy = ref(false);
 const ocrStatus = ref('');
@@ -296,7 +304,57 @@ async function loadQuestions(): Promise<void> {
   await guard(async () => {
     const data = await api<{ questions: AdminQuestion[] }>('/questions?status=pending&limit=100');
     pendingQuestions.value = data.questions ?? [];
+    // 只保留仍在列表里的勾选
+    const alive: Record<string, boolean> = {};
+    for (const q of pendingQuestions.value) if (questionSelected.value[q.id]) alive[q.id] = true;
+    questionSelected.value = alive;
   });
+}
+
+function toggleQuestionSelect(id: string): void {
+  questionSelected.value = { ...questionSelected.value, [id]: !questionSelected.value[id] };
+}
+
+const questionSelectedIds = computed(() =>
+  Object.entries(questionSelected.value)
+    .filter(([, checked]) => checked)
+    .map(([id]) => id),
+);
+
+const questionAllSelected = computed(() =>
+  pendingQuestions.value.length > 0 && pendingQuestions.value.every((q) => questionSelected.value[q.id]),
+);
+
+function toggleQuestionSelectAll(): void {
+  if (questionAllSelected.value) {
+    questionSelected.value = {};
+    return;
+  }
+  const next: Record<string, boolean> = {};
+  for (const q of pendingQuestions.value) next[q.id] = true;
+  questionSelected.value = next;
+}
+
+/** 批量通过/驳回：逐个调状态接口，结果用 toast 提示 */
+async function reviewSelectedQuestions(status: 'approved' | 'rejected'): Promise<void> {
+  const ids = questionSelectedIds.value;
+  if (ids.length === 0) return;
+  error.value = '';
+  let done = 0;
+  let failed = 0;
+  for (const id of ids) {
+    try {
+      await api(`/admin/questions/${id}/status`, { method: 'PATCH', json: { status } });
+      done += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  questionSelected.value = {};
+  await loadQuestions();
+  const verb = status === 'approved' ? '通过' : '驳回';
+  if (failed > 0) showToast(`已${verb} ${done} 题，${failed} 题失败。`, 'error');
+  else showToast(`已${verb} ${done} 题。`);
 }
 
 async function reviewQuestion(id: string, status: 'approved' | 'rejected'): Promise<void> {
@@ -343,19 +401,32 @@ async function createQuestion(): Promise<void> {
   });
 }
 
-async function submitText(): Promise<void> {
+async function submitText(target: 'question' | 'lo' = 'question'): Promise<void> {
   await guard(async () => {
     const data = await api<{ job_id: string; drafts: DraftItem[] }>('/import/text', {
       method: 'POST',
       json: {
         text: importText.value,
-        target: importTarget.value,
+        target,
         subject_code: importSubject.value,
         source_type: 'text',
         job_id: uploadJobId.value || undefined,
       },
     });
     message.value = `解析出 ${data.drafts.length} 条草稿（job ${data.job_id}）`;
+    await loadDrafts();
+  });
+}
+
+/** 网页 URL 导入：服务端抓 HTML 转文本后解析为待审核草稿 */
+async function submitUrl(target: 'question' | 'lo' = 'question'): Promise<void> {
+  await guard(async () => {
+    const data = await api<{ job_id: string; drafts: DraftItem[] }>('/import/url', {
+      method: 'POST',
+      json: { url: importUrl.value.trim(), subject_code: importSubject.value, target },
+    });
+    importUrl.value = '';
+    message.value = `从网页解析出 ${data.drafts.length} 条草稿（job ${data.job_id}）`;
     await loadDrafts();
   });
 }
@@ -410,6 +481,9 @@ async function loadDrafts(): Promise<void> {
     }
   });
 }
+
+const questionDrafts = computed(() => drafts.value.filter((draft) => draft.draft_type === 'question'));
+const loDrafts = computed(() => drafts.value.filter((draft) => draft.draft_type === 'lo'));
 
 async function reviewDraft(draft: DraftItem, action: 'approve' | 'reject'): Promise<void> {
   await guard(async () => {
@@ -827,6 +901,7 @@ async function startBuild(): Promise<void> {
     const detail = await api<{ job: BuildJob }>(`/admin/subjects/build/${data.build.job_id}`);
     syncBuildForm(detail.job);
     message.value = `建档任务 ${data.build.job_id} 已创建，PDF 已存 R2。`;
+    expandedSections.value = { ...expandedSections.value, 'build-job': true };
   });
   buildBusy.value = '';
 }
@@ -948,7 +1023,7 @@ async function publishBuild(): Promise<void> {
     syncBuildForm(detail.job);
     outlineCode.value = detail.job.subject_code;
     await reloadOutline();
-    message.value = `${message.value} 可在下方「大纲发布与知识点审核」中把新知识点设为通过。`;
+    message.value = `${message.value} 可在下方「发布审核」中把新知识点设为通过。`;
   });
 }
 
@@ -1117,14 +1192,12 @@ onMounted(() => {
     <p v-else-if="!isAdmin" class="badge bad">当前角色 {{ currentUser.role }} 无管理权限（仅 admin 可操作）。</p>
 
     <div class="tabs">
-      <button class="tab" :class="{ active: tab === 'questions' }" type="button" @click="tab = 'questions'">题库审核</button>
-      <button class="tab" :class="{ active: tab === 'import' }" type="button" @click="tab = 'import'">导入</button>
+      <button class="tab" :class="{ active: tab === 'questions' }" type="button" @click="tab = 'questions'">题库管理</button>
       <button class="tab" :class="{ active: tab === 'build' }" type="button" @click="tab = 'build'">科目建档</button>
       <button class="tab" :class="{ active: tab === 'papers' }" type="button" @click="tab = 'papers'; loadPapers()">真题抓取</button>
       <button class="tab" :class="{ active: tab === 'ai' }" type="button" @click="tab = 'ai'; loadAiDrafts()">AI 建议分</button>
       <button class="tab" :class="{ active: tab === 'vocab' }" type="button" @click="tab = 'vocab'; loadVocab()">词汇校对</button>
       <button class="tab" :class="{ active: tab === 'llm' }" type="button" @click="tab = 'llm'">LLM 配置</button>
-      <button class="tab" :class="{ active: tab === 'index' }" type="button" @click="tab = 'index'">代码索引</button>
     </div>
 
     <p v-if="error" class="badge bad">{{ error }}</p>
@@ -1132,21 +1205,49 @@ onMounted(() => {
 
     <template v-if="tab === 'questions'">
       <div class="card">
-        <h2>待审核题目（{{ pendingQuestions.length }}）</h2>
-        <p v-if="pendingQuestions.length === 0" class="muted small">没有待审核题目。</p>
-        <div v-for="question in pendingQuestions" :key="question.id" class="draft-item">
-          <div class="small muted">{{ question.id }} · {{ question.question_type }} · {{ question.marks_max }} 分 · {{ question.paper_type }}</div>
-          <p class="small">{{ question.stem_en }}</p>
-          <p class="small muted">{{ question.stem_zh }}</p>
-          <div class="btn-row">
-            <button class="btn primary" type="button" @click="reviewQuestion(question.id, 'approved')">通过</button>
-            <button class="btn ghost" type="button" @click="reviewQuestion(question.id, 'rejected')">驳回</button>
+        <button class="card-toggle" type="button" @click="toggleSection('q-pending')">
+          <span>{{ expandedSections['q-pending'] ? '▾' : '▸' }}</span>
+          <span class="card-toggle-title">待审核题目（{{ pendingQuestions.length }}）</span>
+        </button>
+        <template v-if="expandedSections['q-pending']">
+          <p v-if="pendingQuestions.length === 0" class="muted small">没有待审核题目。</p>
+          <div v-else class="btn-row">
+            <button class="btn" type="button" @click="toggleQuestionSelectAll">
+              {{ questionAllSelected ? '取消全选' : '全选' }}
+            </button>
+            <button class="btn primary" type="button" :disabled="questionSelectedIds.length === 0" @click="reviewSelectedQuestions('approved')">
+              通过所选（{{ questionSelectedIds.length }}）
+            </button>
+            <button class="btn ghost" type="button" :disabled="questionSelectedIds.length === 0" @click="reviewSelectedQuestions('rejected')">
+              驳回所选（{{ questionSelectedIds.length }}）
+            </button>
           </div>
-        </div>
+          <div v-for="question in pendingQuestions" :key="question.id" class="draft-item">
+            <div class="small muted">
+              <input
+                type="checkbox"
+                :checked="!!questionSelected[question.id]"
+                :aria-label="`选择题目 ${question.id}`"
+                @change="toggleQuestionSelect(question.id)"
+              />
+              {{ question.id }} · {{ question.question_type }} · {{ question.marks_max }} 分 · {{ question.paper_type }}
+            </div>
+            <p class="small">{{ question.stem_en }}</p>
+            <p class="small muted">{{ question.stem_zh }}</p>
+            <div class="btn-row">
+              <button class="btn primary" type="button" @click="reviewQuestion(question.id, 'approved')">通过</button>
+              <button class="btn ghost" type="button" @click="reviewQuestion(question.id, 'rejected')">驳回</button>
+            </div>
+          </div>
+        </template>
       </div>
 
       <div class="card">
-        <h2>新建题目（入库为 pending）</h2>
+        <button class="card-toggle" type="button" @click="toggleSection('q-new')">
+          <span>{{ expandedSections['q-new'] ? '▾' : '▸' }}</span>
+          <span class="card-toggle-title">新建题目（入库为 pending）</span>
+        </button>
+        <template v-if="expandedSections['q-new']">
         <div class="form-grid">
           <label>
             科目
@@ -1222,95 +1323,86 @@ onMounted(() => {
         <div class="btn-row">
           <button class="btn primary" type="button" @click="createQuestion">创建题目</button>
         </div>
-      </div>
-    </template>
-
-    <template v-if="tab === 'import'">
-      <div class="card">
-        <h2>粘贴文本 / 上传 PDF</h2>
-        <div class="form-grid">
-          <label>
-            科目
-            <select v-model="importSubject" class="input" @change="loadImportUnits">
-              <option v-for="subject in subjects" :key="subject.code" :value="subject.code">{{ subject.code }}</option>
-            </select>
-          </label>
-          <label>
-            目标
-            <select v-model="importTarget" class="input">
-              <option value="question">question</option>
-              <option value="lo">lo</option>
-            </select>
-          </label>
-          <label>
-            PDF（≤5MB，浏览器解析后粘贴）
-            <input class="input" type="file" accept="application/pdf" @change="uploadFile" />
-          </label>
-          <label>
-            图片 OCR（浏览器本地识别英文，需联网加载引擎）
-            <input class="input" type="file" accept="image/*" :disabled="ocrBusy" @change="runOcr" />
-          </label>
-        </div>
-        <p v-if="ocrBusy" class="small muted">识别中：{{ ocrStatus }}</p>
-        <p v-else-if="ocrConfidence !== null" class="small muted">上次 OCR 置信度：{{ ocrConfidence }}%</p>
-        <p v-if="uploadJobId" class="small muted">已上传 job：{{ uploadJobId }}</p>
-        <label class="block">
-          文本内容
-          <textarea v-model="importText" class="input textarea big" placeholder="题干 / 选项 / Answer / Mark scheme / (2 marks)" />
-        </label>
-        <div class="btn-row">
-          <button class="btn primary" type="button" :disabled="!importText.trim()" @click="submitText">解析为草稿</button>
-          <button class="btn ghost" type="button" @click="loadDrafts">刷新草稿</button>
-        </div>
+        </template>
       </div>
 
       <div class="card">
-        <h2>Excel 批量导入（固定列模板）</h2>
+        <button class="card-toggle" type="button" @click="toggleSection('q-import')">
+          <span>{{ expandedSections['q-import'] ? '▾' : '▸' }}</span>
+          <span class="card-toggle-title">导入题库</span>
+        </button>
         <p class="small muted">
-          浏览器 SheetJS 解析后逐题调用 /questions 校验；多选题选项用 <code>|</code> 分隔，得分点用
-          <code>|</code> 分隔、条内用 <code>::分数</code>。任一行失败只记日志，不影响其它行。
+          支持粘贴文本、上传 PDF、图片 OCR、网页 URL、Excel 批量导入。所有入口只产出待审核草稿，审核通过才进题库。
         </p>
-        <p class="small muted">列：{{ EXCEL_HEADERS.join(' / ') }}</p>
-        <div class="btn-row">
-          <button class="btn ghost" type="button" @click="downloadExcelTemplate">下载模板</button>
-          <input class="input" type="file" accept=".xlsx,.xls,.csv" @change="readExcel" />
-          <button class="btn primary" type="button" :disabled="excelBusy || excelRows.length === 0" @click="importExcel">
-            {{ excelBusy ? '导入中…' : `导入 ${excelRows.length} 行` }}
-          </button>
-        </div>
-        <pre v-if="excelLog.length" class="payload">{{ excelLog.join('\n') }}</pre>
-      </div>
-
-      <div class="card">
-        <h2>待审核草稿（{{ drafts.length }}）</h2>
-        <p v-if="drafts.length === 0" class="muted small">暂无待审核草稿。</p>
-        <div v-for="draft in drafts" :key="draft.id" class="draft-item">
-          <div class="small muted">{{ draft.id }} · {{ draft.draft_type }} · job {{ draft.job_id }}</div>
-          <pre class="payload">{{ JSON.stringify(draft.payload, null, 2) }}</pre>
-          <div v-if="draft.draft_type === 'lo' && loReview[draft.id]" class="form-grid">
+        <template v-if="expandedSections['q-import']">
+          <div class="form-grid">
             <label>
-              所属单元
-              <select v-model="loReview[draft.id].unit_id" class="input">
-                <option value="">请选择单元</option>
-                <option v-for="unit in importUnits" :key="unit.id" :value="unit.id">{{ unit.title_en }}</option>
+              科目
+              <select v-model="importSubject" class="input">
+                <option v-for="subject in subjects" :key="subject.code" :value="subject.code">{{ subject.code }}</option>
               </select>
             </label>
             <label>
-              知识点编号
-              <input v-model="loReview[draft.id].code" class="input" :placeholder="`${importSubject}.1.4`" />
+              PDF（≤5MB，浏览器解析后填入下方文本框）
+              <input class="input" type="file" accept="application/pdf" @change="uploadFile" />
+            </label>
+            <label>
+              图片 OCR（浏览器本地识别英文，需联网加载引擎）
+              <input class="input" type="file" accept="image/*" :disabled="ocrBusy" @change="runOcr" />
             </label>
           </div>
+          <p v-if="ocrBusy" class="small muted">识别中：{{ ocrStatus }}</p>
+          <p v-else-if="ocrConfidence !== null" class="small muted">上次 OCR 置信度：{{ ocrConfidence }}%</p>
+          <p v-if="uploadJobId" class="small muted">已上传 job：{{ uploadJobId }}</p>
           <div class="btn-row">
-            <button class="btn primary" type="button" @click="reviewDraft(draft, 'approve')">通过入库</button>
-            <button class="btn ghost" type="button" @click="reviewDraft(draft, 'reject')">驳回</button>
+            <input v-model="importUrl" class="input" placeholder="网页 URL（如校长/题库页面）" />
+            <button class="btn" type="button" :disabled="!importUrl.trim()" @click="submitUrl('question')">从网页解析为草稿</button>
           </div>
-        </div>
+          <label class="block">
+            文本内容
+            <textarea v-model="importText" class="input textarea big" placeholder="题干 / 选项 / Answer / Mark scheme / (2 marks)" />
+          </label>
+          <div class="btn-row">
+            <button class="btn primary" type="button" :disabled="!importText.trim()" @click="submitText('question')">解析为草稿</button>
+            <button class="btn ghost" type="button" @click="loadDrafts">刷新草稿</button>
+          </div>
+
+          <h3>Excel 批量导入（固定列模板）</h3>
+          <p class="small muted">
+            浏览器 SheetJS 解析后逐题调用 /questions 校验；多选题选项用 <code>|</code> 分隔，得分点用
+            <code>|</code> 分隔、条内用 <code>::分数</code>。任一行失败只记日志，不影响其它行。
+          </p>
+          <p class="small muted">列：{{ EXCEL_HEADERS.join(' / ') }}</p>
+          <div class="btn-row">
+            <button class="btn ghost" type="button" @click="downloadExcelTemplate">下载模板</button>
+            <input class="input" type="file" accept=".xlsx,.xls,.csv" @change="readExcel" />
+            <button class="btn primary" type="button" :disabled="excelBusy || excelRows.length === 0" @click="importExcel">
+              {{ excelBusy ? '导入中…' : `导入 ${excelRows.length} 行` }}
+            </button>
+          </div>
+          <pre v-if="excelLog.length" class="payload">{{ excelLog.join('\n') }}</pre>
+
+          <h3>待审核题目草稿（{{ questionDrafts.length }}）</h3>
+          <p v-if="questionDrafts.length === 0" class="muted small">暂无待审核草稿。</p>
+          <div v-for="draft in questionDrafts" :key="draft.id" class="draft-item">
+            <div class="small muted">{{ draft.id }} · {{ draft.draft_type }} · job {{ draft.job_id }}</div>
+            <pre class="payload">{{ JSON.stringify(draft.payload, null, 2) }}</pre>
+            <div class="btn-row">
+              <button class="btn primary" type="button" @click="reviewDraft(draft, 'approve')">通过入库</button>
+              <button class="btn ghost" type="button" @click="reviewDraft(draft, 'reject')">驳回</button>
+            </div>
+          </div>
+        </template>
       </div>
     </template>
 
     <template v-if="tab === 'build'">
       <div class="card">
-        <h2>M13 科目建档</h2>
+        <button class="card-toggle" type="button" @click="toggleSection('build-main')">
+          <span>{{ expandedSections['build-main'] ? '▾' : '▸' }}</span>
+          <span class="card-toggle-title">科目建档</span>
+        </button>
+        <template v-if="expandedSections['build-main']">
         <p class="small muted">
           输入代码 → 索引命中 → 抓主页 → 取 syllabus PDF（只存 R2，不搬运正文）→ 浏览器 pdf.js 按版面坐标解析 → 生成草稿 →
           人工确认卷组 → 发布。支持剑桥新版 C1.1 / E1.1 编号与 Paper 表格；新知识点默认 pending，审核后才对学生可见。
@@ -1325,10 +1417,15 @@ onMounted(() => {
           <button class="btn primary" type="button" :disabled="!!buildBusy" @click="startBuild">开始建档</button>
           <span v-if="buildBusy" class="small muted">{{ buildBusy }}</span>
         </div>
+        </template>
       </div>
 
       <div v-if="buildJob" class="card">
-        <h2>任务 {{ buildJob.id }} · {{ buildJob.subject_code }} · 状态 {{ buildJob.status }}</h2>
+        <button class="card-toggle" type="button" @click="toggleSection('build-job')">
+          <span>{{ expandedSections['build-job'] ? '▾' : '▸' }}</span>
+          <span class="card-toggle-title">任务 {{ buildJob.id }} · {{ buildJob.subject_code }} · 状态 {{ buildJob.status }}</span>
+        </button>
+        <template v-if="expandedSections['build-job']">
         <p class="small muted">{{ buildJob.syllabus_url }}</p>
         <div class="btn-row">
           <button class="btn" type="button" :disabled="!!buildBusy" @click="parseBuildPdf">浏览器解析 PDF 并生成草稿</button>
@@ -1404,10 +1501,81 @@ onMounted(() => {
           </div>
           <pre class="payload">{{ JSON.stringify({ units: buildUnits, papers: (buildJob.confirmed ?? buildJob.draft)?.papers, combos: buildCombos }, null, 2) }}</pre>
         </template>
+        </template>
       </div>
 
       <div class="card">
-        <h2>大纲发布与知识点审核</h2>
+        <button class="card-toggle" type="button" @click="toggleSection('build-import-lo')">
+          <span>{{ expandedSections['build-import-lo'] ? '▾' : '▸' }}</span>
+          <span class="card-toggle-title">知识点导入</span>
+        </button>
+        <p class="small muted">把大纲/教材文本或知识点草稿导入为待审核知识点；审核通过后写入科目大纲。</p>
+        <template v-if="expandedSections['build-import-lo']">
+          <div class="form-grid">
+            <label>
+              科目
+              <select v-model="importSubject" class="input" @change="loadImportUnits">
+                <option v-for="subject in subjects" :key="subject.code" :value="subject.code">{{ subject.code }}</option>
+              </select>
+            </label>
+          </div>
+          <div class="btn-row">
+            <input v-model="importUrl" class="input" placeholder="网页 URL（含知识点/大纲）" />
+            <button class="btn" type="button" :disabled="!importUrl.trim()" @click="submitUrl('lo')">从网页解析为草稿</button>
+          </div>
+          <label class="block">
+            文本内容
+            <textarea v-model="importText" class="input textarea big" placeholder="知识点编号 / 标题 / 正文" />
+          </label>
+          <div class="btn-row">
+            <button class="btn primary" type="button" :disabled="!importText.trim()" @click="submitText('lo')">解析为草稿</button>
+            <button class="btn ghost" type="button" @click="loadDrafts">刷新草稿</button>
+          </div>
+          <h3>待审核知识点草稿（{{ loDrafts.length }}）</h3>
+          <p v-if="loDrafts.length === 0" class="muted small">暂无待审核草稿。</p>
+          <div v-for="draft in loDrafts" :key="draft.id" class="draft-item">
+            <div class="small muted">{{ draft.id }} · {{ draft.draft_type }} · job {{ draft.job_id }}</div>
+            <pre class="payload">{{ JSON.stringify(draft.payload, null, 2) }}</pre>
+            <div v-if="draft.draft_type === 'lo' && loReview[draft.id]" class="form-grid">
+              <label>
+                所属单元
+                <select v-model="loReview[draft.id].unit_id" class="input">
+                  <option value="">请选择单元</option>
+                  <option v-for="unit in importUnits" :key="unit.id" :value="unit.id">{{ unit.title_en }}</option>
+                </select>
+              </label>
+              <label>
+                知识点编号
+                <input v-model="loReview[draft.id].code" class="input" :placeholder="`${importSubject}.1.4`" />
+              </label>
+            </div>
+            <div class="btn-row">
+              <button class="btn primary" type="button" @click="reviewDraft(draft, 'approve')">通过入库</button>
+              <button class="btn ghost" type="button" @click="reviewDraft(draft, 'reject')">驳回</button>
+            </div>
+          </div>
+        </template>
+      </div>
+
+      <div class="card">
+        <button class="card-toggle" type="button" @click="toggleSection('build-index')">
+          <span>{{ expandedSections['build-index'] ? '▾' : '▸' }}</span>
+          <span class="card-toggle-title">代码索引</span>
+        </button>
+        <p class="small muted">抓取 sitemap 建立代码索引（只建索引，不抓内容，不抓真题）。</p>
+        <template v-if="expandedSections['build-index']">
+          <div class="btn-row">
+            <button class="btn primary" type="button" @click="buildIndex">开始建索引</button>
+          </div>
+        </template>
+      </div>
+
+      <div class="card">
+        <button class="card-toggle" type="button" @click="toggleSection('build-outline')">
+          <span>{{ expandedSections['build-outline'] ? '▾' : '▸' }}</span>
+          <span class="card-toggle-title">发布审核</span>
+        </button>
+        <template v-if="expandedSections['build-outline']">
         <p class="small muted">
           发布后的新知识点默认 pending，学生看不到。在这里查看科目大纲，逐个点「通过」，或一键通过全部待审核知识点。
         </p>
@@ -1473,7 +1641,7 @@ onMounted(() => {
               <p v-if="lo.content_zh" class="small">{{ lo.content_zh }}</p>
             </div>
           </div>
-        </div>
+        </template>
       </div>
     </template>
 
@@ -1673,16 +1841,29 @@ onMounted(() => {
       </div>
     </template>
 
-    <template v-if="tab === 'index'">
-      <div class="card">
-        <h2>科目代码索引</h2>
-        <p class="small muted">抓取 sitemap 建立代码索引（只建索引，不抓内容，不抓真题）。</p>
-        <div class="btn-row">
-          <button class="btn primary" type="button" @click="buildIndex">开始建索引</button>
-        </div>
-      </div>
-    </template>
     <!-- ============ toast ============ -->
     <div v-if="toast" class="toast" :class="{ error: toast.kind === 'error' }" role="status">{{ toast.text }}</div>
   </section>
 </template>
+
+<style scoped>
+.card-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 1.05rem;
+  font-weight: 600;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+
+.card-toggle-title {
+  display: inline;
+}
+</style>

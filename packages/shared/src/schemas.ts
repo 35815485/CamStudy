@@ -262,6 +262,13 @@ export const importTextSchema = z.object({
   job_id: z.string().trim().optional(),
 });
 
+export const importUrlSchema = z.object({
+  url: z.string().trim().url('网页 URL 不合法').max(1000),
+  subject_code: z.string().trim().optional(),
+  subject_id: z.string().trim().optional(),
+  target: z.enum(['question', 'lo']).default('question'),
+});
+
 export const loStatusSchema = z.object({
   status: z.enum(['pending', 'approved', 'rejected']),
 });

@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { importReviewSchema, importTextSchema, questionCreateSchema } from '@camstudy/shared';
+import { importReviewSchema, importTextSchema, importUrlSchema, questionCreateSchema } from '@camstudy/shared';
 import type { AppEnv } from '../env';
 import type { SubjectRepository, SubjectRuleRecord } from '../ports';
 import { ApiError, ok, parseJson } from '../lib/http';
@@ -11,6 +11,39 @@ import { validateQuestionPayload } from '../services/questions';
 export const importRoutes = new Hono<AppEnv>();
 
 const MAX_PDF_BYTES = 5 * 1024 * 1024;
+const MAX_PAGE_BYTES = 2 * 1024 * 1024;
+const FETCH_TIMEOUT_MS = 20_000;
+
+/** 网页 HTML → 纯文本：去脚本/样式/标签，保留换行，便于按空行切块解析 */
+function htmlToText(html: string): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<\/?(p|div|br|li|tr|h[1-6]|section|article)[^>]*>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&#(\d+);/g, (_m, code: string) => String.fromCharCode(Number(code)))
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n\s*\n+/g, '\n\n')
+    .trim();
+}
+
+async function fetchHtml(url: string): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  try {
+    return await fetch(url, {
+      signal: controller.signal,
+      headers: { accept: 'text/html,text/plain;q=0.9', 'user-agent': 'CamStudy/1.0 (+admin-import)' },
+      redirect: 'follow',
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 async function resolveSubject(
   subjects: SubjectRepository,
@@ -57,6 +90,60 @@ importRoutes.post('/import/text', async (c) => {
     drafts.push({ id, draft_type: item.draft_type, status: 'pending', payload, parse_errors: item.parse_errors });
   }
 
+  return ok({ job_id: jobId, drafts_created: drafts.length, drafts }, 201);
+});
+
+/** 网页 URL 导入：服务端抓 HTML → 转纯文本 → 与粘贴文本走同一套解析，只产出待审核草稿 */
+importRoutes.post('/import/url', async (c) => {
+  const ports = c.get('ports');
+  const user = await requireRole(c, ['admin', 'tutor']);
+  const input = await parseJson(c.req.raw, importUrlSchema);
+  const subject = await resolveSubject(ports.repositories.subjects, { code: input.subject_code, id: input.subject_id });
+
+  let pageUrl: URL;
+  try {
+    pageUrl = new URL(input.url);
+  } catch {
+    throw new ApiError('VALIDATION_FAIL', '网页 URL 不合法');
+  }
+  if (pageUrl.protocol !== 'http:' && pageUrl.protocol !== 'https:') {
+    throw new ApiError('VALIDATION_FAIL', '网页 URL 只支持 http/https');
+  }
+
+  let html = '';
+  try {
+    const response = await fetchHtml(pageUrl.toString());
+    if (!response.ok) throw new ApiError('FETCH_FAILED', `网页抓取失败：HTTP ${response.status}`, 502);
+    const contentType = response.headers.get('content-type') ?? '';
+    if (!/html|text\/plain/i.test(contentType)) {
+      throw new ApiError('VALIDATION_FAIL', `链接不是网页（content-type=${contentType || '未知'}）；PDF 请用 PDF 上传`);
+    }
+    html = (await response.text()).slice(0, MAX_PAGE_BYTES);
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError('FETCH_FAILED', `网页抓取失败：${error instanceof Error ? error.message : '未知错误'}`, 502);
+  }
+
+  const text = htmlToText(html);
+  const defaults = { subject_id: subject.id, qualification: subject.primaryQualification, tier: null };
+  const parsed = parseImportText(text, input.target, defaults);
+  if (parsed.length === 0) throw new ApiError('IMPORT_PARSE_FAILED', '网页里没有解析出任何可用内容', 422);
+
+  const jobId = `imp_${randomHex(8)}`;
+  await ports.repositories.imports.createJob({ id: jobId, sourceType: 'url', submittedBy: user.id });
+  const drafts = [];
+  for (const item of parsed) {
+    const id = `draft_${randomHex(8)}`;
+    const payload = { ...item.payload, subject_code: subject.code, parse_errors: item.parse_errors };
+    await ports.repositories.imports.createDraft({
+      id,
+      jobId,
+      draftType: item.draft_type,
+      payloadJson: JSON.stringify(payload),
+      sourceUrl: pageUrl.toString(),
+    });
+    drafts.push({ id, draft_type: item.draft_type, status: 'pending', payload, parse_errors: item.parse_errors });
+  }
   return ok({ job_id: jobId, drafts_created: drafts.length, drafts }, 201);
 });
 
