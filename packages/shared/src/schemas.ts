@@ -245,6 +245,7 @@ export const vocabExtractSchema = z.object({
   code: z.string().trim().optional(),
   subject_id: z.string().trim().optional(),
   scope: z.enum(['lo', 'question', 'all']).default('all'),
+  url: z.string().trim().url().optional(),
 });
 
 export const ttsBatchSchema = z.object({

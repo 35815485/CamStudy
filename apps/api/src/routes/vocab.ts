@@ -322,15 +322,37 @@ vocabRoutes.post('/admin/vocab/extract', async (c) => {
     text: string;
   }
   const texts: Source[] = [];
+  const pageUrl = input.url?.trim();
 
-  if (input.scope === 'lo' || input.scope === 'all') {
+  if (pageUrl) {
+    // 提供了链接地址：只抓该网页文本并抽取术语
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20_000);
+    try {
+      const response = await fetch(pageUrl, {
+        signal: controller.signal,
+        headers: { accept: 'text/html,text/plain;q=0.9', 'user-agent': 'CamStudy/1.0 (+admin-vocab)' },
+        redirect: 'follow',
+      });
+      if (!response.ok) throw new ApiError('FETCH_FAIL', `抓取网页失败：HTTP ${response.status}`, 422);
+      const html = await response.text();
+      texts.push({ source_type: 'manual', source_id: pageUrl, text: htmlToText(html).slice(0, 200_000) });
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
+      throw new ApiError('FETCH_FAIL', `抓取网页失败：${e instanceof Error ? e.message : '未知错误'}`, 422);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  if (!pageUrl && (input.scope === 'lo' || input.scope === 'all')) {
     const rows = await ports.repositories.syllabus.listLearningOutcomeTexts(subject.id);
     for (const row of rows) {
       texts.push({ source_type: 'lo', source_id: row.id, text: `${row.content_en ?? ''} ${row.content_zh ?? ''}` });
     }
   }
 
-  if (input.scope === 'question' || input.scope === 'all') {
+  if (!pageUrl && (input.scope === 'question' || input.scope === 'all')) {
     const rows = await ports.repositories.questions.listBySubject(subject.id);
     for (const row of rows) {
       // 扫：题干 + 选项 + 答案 + 评分标准 + 解析
@@ -417,6 +439,23 @@ vocabRoutes.post('/admin/vocab/extract', async (c) => {
     created_terms: [...new Set(createdTerms)],
   });
 });
+
+/** 网页 HTML 转纯文本 */
+function htmlToText(html: string): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<\/?(p|div|br|li|tr|h[1-6]|section|article)[^>]*>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&#(\d+);/g, (_m, code: string) => String.fromCharCode(Number(code)))
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n\s*\n+/g, '\n\n')
+    .trim();
+}
 
 /** 安全解析 JSON，失败返回 null */
 function parseJsonSafe(json: string): unknown | null {

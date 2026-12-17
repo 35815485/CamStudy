@@ -112,7 +112,7 @@ interface BuildJob {
   confirmed: BuildDraft | null;
 }
 
-type Tab = 'questions' | 'vocab' | 'llm' | 'build' | 'papers' | 'ai';
+type Tab = 'questions' | 'vocab' | 'llm' | 'build' | 'ai';
 const tab = ref<Tab>('questions');
 const error = ref('');
 
@@ -345,6 +345,23 @@ function togglePendingSubject(subjectId: string): void {
   pendingSubjectExpanded.value = { ...pendingSubjectExpanded.value, [subjectId]: !pendingSubjectExpanded.value[subjectId] };
 }
 
+/** 单个科目内的多选 */
+function subjectAllSelected(questions: AdminQuestion[]): boolean {
+  return questions.length > 0 && questions.every((q) => questionSelected.value[q.id]);
+}
+function subjectSelectedCount(questions: AdminQuestion[]): number {
+  return questions.filter((q) => questionSelected.value[q.id]).length;
+}
+function toggleSubjectSelectAll(questions: AdminQuestion[]): void {
+  const next = { ...questionSelected.value };
+  const all = subjectAllSelected(questions);
+  for (const q of questions) {
+    if (all) delete next[q.id];
+    else next[q.id] = true;
+  }
+  questionSelected.value = next;
+}
+
 const pendingQuestionsBySubject = computed(() => {
   const map = new Map<string, { subjectId: string; code: string; questions: AdminQuestion[] }>();
   for (const q of pendingQuestions.value) {
@@ -541,10 +558,9 @@ async function approveDeleteRequest(request: DeleteRequest): Promise<void> {
   try {
     await api(`/admin/vocab/${request.vocab_id}`, { method: 'DELETE' });
     await loadVocab();
-    // loadVocab 内部的 guard 会清空提示，所以最后再写
-    message.value = `已删除词条：${request.term_en}`;
+    showToast(`已删除词条：${request.term_en}`);
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '删除失败';
+    showToast(e instanceof Error ? e.message : '删除失败', 'error');
   }
 }
 
@@ -553,10 +569,97 @@ async function rejectDeleteRequest(request: DeleteRequest): Promise<void> {
   try {
     await api(`/admin/vocab/${request.vocab_id}/delete-reject`, { method: 'POST' });
     await loadVocab();
-    message.value = `已驳回删除申请：${request.term_en}`;
+    showToast(`已驳回删除申请：${request.term_en}`);
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '操作失败';
+    showToast(e instanceof Error ? e.message : '操作失败', 'error');
   }
+}
+
+/** 待校对词条多选 */
+const vocabSelected = ref<Record<string, boolean>>({});
+function toggleVocabSelect(id: string): void {
+  vocabSelected.value = { ...vocabSelected.value, [id]: !vocabSelected.value[id] };
+}
+const vocabSelectedIds = computed(() =>
+  Object.keys(vocabSelected.value).filter((id) => vocabSelected.value[id]),
+);
+const vocabAllSelected = computed(
+  () => pendingVocab.value.length > 0 && pendingVocab.value.every((item) => vocabSelected.value[item.id]),
+);
+function toggleVocabSelectAll(): void {
+  if (vocabAllSelected.value) {
+    vocabSelected.value = {};
+    return;
+  }
+  const next: Record<string, boolean> = {};
+  for (const item of pendingVocab.value) next[item.id] = true;
+  vocabSelected.value = next;
+}
+
+/** 批量删除待校对词条：逐个调用删除接口，结果用 toast 提示 */
+async function deleteSelectedVocab(): Promise<void> {
+  const ids = vocabSelectedIds.value;
+  if (ids.length === 0) return;
+  let done = 0;
+  let failed = 0;
+  for (const id of ids) {
+    try {
+      await api(`/admin/vocab/${id}`, { method: 'DELETE' });
+      done += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  vocabSelected.value = {};
+  await loadVocab();
+  if (failed > 0) showToast(`已删除 ${done} 个词条，${failed} 个失败。`, 'error');
+  else showToast(`已删除 ${done} 个词条。`);
+}
+
+/** 待删除词条多选（按 vocab_id） */
+const deleteRequestSelected = ref<Record<string, boolean>>({});
+function toggleDeleteRequestSelect(vocabId: string): void {
+  deleteRequestSelected.value = {
+    ...deleteRequestSelected.value,
+    [vocabId]: !deleteRequestSelected.value[vocabId],
+  };
+}
+const deleteRequestSelectedIds = computed(() =>
+  Object.keys(deleteRequestSelected.value).filter((id) => deleteRequestSelected.value[id]),
+);
+const deleteRequestAllSelected = computed(
+  () =>
+    pendingDeleteRequests.value.length > 0 &&
+    pendingDeleteRequests.value.every((request) => deleteRequestSelected.value[request.vocab_id]),
+);
+function toggleDeleteRequestSelectAll(): void {
+  if (deleteRequestAllSelected.value) {
+    deleteRequestSelected.value = {};
+    return;
+  }
+  const next: Record<string, boolean> = {};
+  for (const request of pendingDeleteRequests.value) next[request.vocab_id] = true;
+  deleteRequestSelected.value = next;
+}
+
+/** 批量删除待删除词条：逐个硬删，结果用 toast 提示 */
+async function deleteSelectedDeleteRequests(): Promise<void> {
+  const ids = deleteRequestSelectedIds.value;
+  if (ids.length === 0) return;
+  let done = 0;
+  let failed = 0;
+  for (const id of ids) {
+    try {
+      await api(`/admin/vocab/${id}`, { method: 'DELETE' });
+      done += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  deleteRequestSelected.value = {};
+  await loadVocab();
+  if (failed > 0) showToast(`已删除 ${done} 个词条，${failed} 个失败。`, 'error');
+  else showToast(`已删除 ${done} 个词条。`);
 }
 
 async function reviewVocab(id: string, status: 'approved' | 'rejected'): Promise<void> {
@@ -567,13 +670,25 @@ async function reviewVocab(id: string, status: 'approved' | 'rejected'): Promise
   });
 }
 
+const vocabExtractCode = ref('');
+const vocabExtractUrl = ref('');
+
 async function extractVocab(): Promise<void> {
+  const code = vocabExtractCode.value.trim() || importSubject.value;
+  if (!code) {
+    showToast('请先输入科目代码。', 'error');
+    return;
+  }
   await guard(async () => {
-    const data = await api<{ created: number; skipped_existing: number }>('/admin/vocab/extract', {
-      method: 'POST',
-      json: { code: importSubject.value, scope: 'all' },
-    });
-    message.value = `抽取完成：新增 ${data.created}，已存在 ${data.skipped_existing}`;
+    const payload: Record<string, unknown> = { code, scope: 'all' };
+    if (vocabExtractUrl.value.trim()) payload.url = vocabExtractUrl.value.trim();
+    const data = await api<{ created: number; skipped_existing: number; sources_added?: number; note?: string }>(
+      '/admin/vocab/extract',
+      { method: 'POST', json: payload },
+    );
+    message.value =
+      data.note ??
+      `抽取完成：新增 ${data.created}，已存在 ${data.skipped_existing}${data.sources_added !== undefined ? `，新增例句 ${data.sources_added}` : ''}`;
     await loadVocab();
   });
 }
@@ -1217,9 +1332,8 @@ onMounted(() => {
     <div class="tabs">
       <button class="tab" :class="{ active: tab === 'questions' }" type="button" @click="tab = 'questions'">题库管理</button>
       <button class="tab" :class="{ active: tab === 'build' }" type="button" @click="tab = 'build'">科目建档</button>
-      <button class="tab" :class="{ active: tab === 'papers' }" type="button" @click="tab = 'papers'; loadPapers()">真题抓取</button>
-      <button class="tab" :class="{ active: tab === 'ai' }" type="button" @click="tab = 'ai'; loadAiDrafts()">AI 建议分</button>
-      <button class="tab" :class="{ active: tab === 'vocab' }" type="button" @click="tab = 'vocab'; loadVocab()">词汇校对</button>
+      <button class="tab" :class="{ active: tab === 'ai' }" type="button" @click="tab = 'ai'; loadAiDrafts()">AI 批改</button>
+      <button class="tab" :class="{ active: tab === 'vocab' }" type="button" @click="tab = 'vocab'; loadVocab()">词汇管理</button>
       <button class="tab" :class="{ active: tab === 'llm' }" type="button" @click="tab = 'llm'">LLM 配置</button>
     </div>
 
@@ -1227,52 +1341,6 @@ onMounted(() => {
     <p v-if="message" class="small muted">{{ message }}</p>
 
     <template v-if="tab === 'questions'">
-      <div class="card">
-        <button class="card-toggle" type="button" @click="toggleSection('q-pending')">
-          <span>{{ expandedSections['q-pending'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">待审核题目（{{ pendingQuestions.length }}）</span>
-        </button>
-        <template v-if="expandedSections['q-pending']">
-          <p v-if="pendingQuestions.length === 0" class="muted small">没有待审核题目。</p>
-          <div v-else class="btn-row">
-            <button class="btn" type="button" @click="toggleQuestionSelectAll">
-              {{ questionAllSelected ? '取消全选' : '全选' }}
-            </button>
-            <button class="btn primary" type="button" :disabled="questionSelectedIds.length === 0" @click="reviewSelectedQuestions('approved')">
-              通过所选（{{ questionSelectedIds.length }}）
-            </button>
-            <button class="btn ghost" type="button" :disabled="questionSelectedIds.length === 0" @click="reviewSelectedQuestions('rejected')">
-              驳回所选（{{ questionSelectedIds.length }}）
-            </button>
-          </div>
-          <div v-for="group in pendingQuestionsBySubject" :key="group.subjectId" class="card" style="margin-top: 0.5rem;">
-            <button class="card-toggle" type="button" @click="togglePendingSubject(group.subjectId)">
-              <span>{{ pendingSubjectExpanded[group.subjectId] ? '▾' : '▸' }}</span>
-              <span class="card-toggle-title">{{ group.code }}（{{ group.questions.length }}）</span>
-            </button>
-            <template v-if="pendingSubjectExpanded[group.subjectId]">
-              <div v-for="question in group.questions" :key="question.id" class="draft-item">
-                <div class="small muted">
-                  <input
-                    type="checkbox"
-                    :checked="!!questionSelected[question.id]"
-                    :aria-label="`选择题目 ${question.id}`"
-                    @change="toggleQuestionSelect(question.id)"
-                  />
-                  {{ question.id }} · {{ question.source_type === 'past_paper' ? '真题' : '练习题' }} · {{ question.question_type }} · {{ question.marks_max }} 分 · {{ question.paper_type }}
-                </div>
-                <p class="small">{{ question.stem_en }}</p>
-                <p class="small muted">{{ question.stem_zh }}</p>
-                <div class="btn-row">
-                  <button class="btn primary" type="button" @click="reviewQuestion(question.id, 'approved')">通过</button>
-                  <button class="btn ghost" type="button" @click="reviewQuestion(question.id, 'rejected')">驳回</button>
-                </div>
-              </div>
-            </template>
-          </div>
-        </template>
-      </div>
-
       <div class="card">
         <button class="card-toggle" type="button" @click="toggleSection('q-new')">
           <span>{{ expandedSections['q-new'] ? '▾' : '▸' }}</span>
@@ -1439,9 +1507,134 @@ onMounted(() => {
           </div>
         </template>
       </div>
+
+      <div class="card">
+        <button class="card-toggle" type="button" @click="toggleSection('p-fetch')">
+          <span>{{ expandedSections['p-fetch'] ? '▾' : '▸' }}</span>
+          <span class="card-toggle-title">真题抓取</span>
+        </button>
+        <template v-if="expandedSections['p-fetch']">
+        <p class="small muted">
+          版权红线：禁止自动批量抓取。这里只支持管理员逐份手动触发；必须勾选合规声明；每次抓取写入
+          paper_fetch_jobs（操作人 / 时间 / URL / R2 key / hash / 声明），原文仅管理员可取，可一键删除。
+        </p>
+        <div class="form-grid">
+          <label>科目代码<input v-model="paperSubject" class="input" placeholder="9709" /></label>
+          <label>考试年份<input v-model.number="paperYear" class="input" type="number" min="1990" max="2100" /></label>
+          <label>考季<input v-model="paperSeries" class="input" placeholder="June / November" /></label>
+          <label>卷号<input v-model="paperPaper" class="input" placeholder="P1" /></label>
+        </div>
+        <label class="block">
+          单条 PDF URL
+          <input v-model="paperUrl" class="input" placeholder="https://.../9709_s25_qp_1.pdf" />
+        </label>
+        <label class="block small">
+          <input v-model="paperCompliant" type="checkbox" />
+          我确认仅抓取单份、用于个人教学研究，并遵守来源网站的版权与使用条款（必须勾选）
+        </label>
+        <div class="btn-row">
+          <button
+            class="btn primary"
+            type="button"
+            :disabled="!paperCompliant || !paperUrl.trim() || !paperSubject.trim()"
+            @click="fetchPaper"
+          >
+            抓取这一份
+          </button>
+          <button class="btn ghost" type="button" @click="loadPapers">刷新留痕</button>
+        </div>
+        </template>
+      </div>
+
+      <div class="card">
+        <button class="card-toggle" type="button" @click="toggleSection('p-jobs')">
+          <span>{{ expandedSections['p-jobs'] ? '▾' : '▸' }}</span>
+          <span class="card-toggle-title">抓取留痕（{{ paperJobs.length }}）</span>
+        </button>
+        <template v-if="expandedSections['p-jobs']">
+        <p v-if="paperJobs.length === 0" class="muted small">暂无抓取记录。</p>
+        <div v-for="job in paperJobs" :key="job.id" class="draft-item">
+          <div class="small muted">
+            {{ job.id }} · {{ job.subject_code }} · {{ job.created_at }} · {{ job.size_bytes ?? 0 }} bytes
+          </div>
+          <p class="small">{{ job.file_name ?? job.source_url }}</p>
+          <div class="btn-row">
+            <a class="btn ghost" :href="`/api/v1/papers/${job.id}/file`" target="_blank" rel="noreferrer">管理员查看</a>
+            <button class="btn ghost" type="button" @click="deletePaper(job.id)">删除快照</button>
+          </div>
+        </div>
+        </template>
+      </div>
+
+      <div class="card">
+        <button class="card-toggle" type="button" @click="toggleSection('q-pending')">
+          <span>{{ expandedSections['q-pending'] ? '▾' : '▸' }}</span>
+          <span class="card-toggle-title">审核题目（{{ pendingQuestions.length }}）</span>
+        </button>
+        <template v-if="expandedSections['q-pending']">
+          <p v-if="pendingQuestions.length === 0" class="muted small">没有待审核题目。</p>
+          <div v-else class="btn-row">
+            <button class="btn" type="button" @click="toggleQuestionSelectAll">
+              {{ questionAllSelected ? '取消全选' : '全选' }}
+            </button>
+            <button class="btn primary" type="button" :disabled="questionSelectedIds.length === 0" @click="reviewSelectedQuestions('approved')">
+              通过所选（{{ questionSelectedIds.length }}）
+            </button>
+            <button class="btn ghost" type="button" :disabled="questionSelectedIds.length === 0" @click="reviewSelectedQuestions('rejected')">
+              驳回所选（{{ questionSelectedIds.length }}）
+            </button>
+          </div>
+          <div v-for="group in pendingQuestionsBySubject" :key="group.subjectId" class="card" style="margin-top: 0.5rem;">
+            <button class="card-toggle" type="button" @click="togglePendingSubject(group.subjectId)">
+              <span>{{ pendingSubjectExpanded[group.subjectId] ? '▾' : '▸' }}</span>
+              <span class="card-toggle-title">{{ group.code }}（{{ group.questions.length }}）</span>
+            </button>
+            <template v-if="pendingSubjectExpanded[group.subjectId]">
+              <label class="small" style="display: inline-flex; align-items: center; gap: 4px; margin: 4px 0;">
+                <input
+                  type="checkbox"
+                  :checked="subjectAllSelected(group.questions)"
+                  @change="toggleSubjectSelectAll(group.questions)"
+                />
+                全选本科目（{{ subjectSelectedCount(group.questions) }}/{{ group.questions.length }}）
+              </label>
+              <div v-for="question in group.questions" :key="question.id" class="draft-item">
+                <div class="small muted">
+                  <input
+                    type="checkbox"
+                    :checked="!!questionSelected[question.id]"
+                    :aria-label="`选择题目 ${question.id}`"
+                    @change="toggleQuestionSelect(question.id)"
+                  />
+                  {{ question.id }} · {{ question.source_type === 'past_paper' ? '真题' : '练习题' }} · {{ question.question_type }} · {{ question.marks_max }} 分 · {{ question.paper_type }}
+                </div>
+                <p class="small">{{ question.stem_en }}</p>
+                <p class="small muted">{{ question.stem_zh }}</p>
+                <div class="btn-row">
+                  <button class="btn primary" type="button" @click="reviewQuestion(question.id, 'approved')">通过</button>
+                  <button class="btn ghost" type="button" @click="reviewQuestion(question.id, 'rejected')">驳回</button>
+                </div>
+              </div>
+            </template>
+          </div>
+        </template>
+      </div>
     </template>
 
     <template v-if="tab === 'build'">
+      <div class="card">
+        <button class="card-toggle" type="button" @click="toggleSection('build-index')">
+          <span>{{ expandedSections['build-index'] ? '▾' : '▸' }}</span>
+          <span class="card-toggle-title">代码索引</span>
+        </button>
+        <p class="small muted">抓取 sitemap 建立代码索引（只建索引，不抓内容，不抓真题）。</p>
+        <template v-if="expandedSections['build-index']">
+          <div class="btn-row">
+            <button class="btn primary" type="button" @click="buildIndex">开始建索引</button>
+          </div>
+        </template>
+      </div>
+
       <div class="card">
         <button class="card-toggle" type="button" @click="toggleSection('build-main')">
           <span>{{ expandedSections['build-main'] ? '▾' : '▸' }}</span>
@@ -1552,7 +1745,7 @@ onMounted(() => {
       <div class="card">
         <button class="card-toggle" type="button" @click="toggleSection('build-import-lo')">
           <span>{{ expandedSections['build-import-lo'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">知识点导入</span>
+          <span class="card-toggle-title">导入知识点</span>
         </button>
         <p class="small muted">把大纲/教材文本或知识点草稿导入为待审核知识点；审核通过后写入科目大纲。</p>
         <template v-if="expandedSections['build-import-lo']">
@@ -1598,19 +1791,6 @@ onMounted(() => {
               <button class="btn primary" type="button" @click="reviewDraft(draft, 'approve')">通过入库</button>
               <button class="btn ghost" type="button" @click="reviewDraft(draft, 'reject')">驳回</button>
             </div>
-          </div>
-        </template>
-      </div>
-
-      <div class="card">
-        <button class="card-toggle" type="button" @click="toggleSection('build-index')">
-          <span>{{ expandedSections['build-index'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">代码索引</span>
-        </button>
-        <p class="small muted">抓取 sitemap 建立代码索引（只建索引，不抓内容，不抓真题）。</p>
-        <template v-if="expandedSections['build-index']">
-          <div class="btn-row">
-            <button class="btn primary" type="button" @click="buildIndex">开始建索引</button>
           </div>
         </template>
       </div>
@@ -1691,76 +1871,14 @@ onMounted(() => {
       </div>
     </template>
 
-    <template v-if="tab === 'papers'">
-      <div class="card">
-        <button class="card-toggle" type="button" @click="toggleSection('p-fetch')">
-          <span>{{ expandedSections['p-fetch'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">M14 真题手动抓取</span>
-        </button>
-        <template v-if="expandedSections['p-fetch']">
-        <h2>M14 真题手动抓取</h2>
-        <p class="small muted">
-          版权红线：禁止自动批量抓取。这里只支持管理员逐份手动触发；必须勾选合规声明；每次抓取写入
-          paper_fetch_jobs（操作人 / 时间 / URL / R2 key / hash / 声明），原文仅管理员可取，可一键删除。
-        </p>
-        <div class="form-grid">
-          <label>科目代码<input v-model="paperSubject" class="input" placeholder="9709" /></label>
-          <label>考试年份<input v-model.number="paperYear" class="input" type="number" min="1990" max="2100" /></label>
-          <label>考季<input v-model="paperSeries" class="input" placeholder="June / November" /></label>
-          <label>卷号<input v-model="paperPaper" class="input" placeholder="P1" /></label>
-        </div>
-        <label class="block">
-          单条 PDF URL
-          <input v-model="paperUrl" class="input" placeholder="https://.../9709_s25_qp_1.pdf" />
-        </label>
-        <label class="block small">
-          <input v-model="paperCompliant" type="checkbox" />
-          我确认仅抓取单份、用于个人教学研究，并遵守来源网站的版权与使用条款（必须勾选）
-        </label>
-        <div class="btn-row">
-          <button
-            class="btn primary"
-            type="button"
-            :disabled="!paperCompliant || !paperUrl.trim() || !paperSubject.trim()"
-            @click="fetchPaper"
-          >
-            抓取这一份
-          </button>
-          <button class="btn ghost" type="button" @click="loadPapers">刷新留痕</button>
-        </div>
-        </template>
-      </div>
-
-      <div class="card">
-        <button class="card-toggle" type="button" @click="toggleSection('p-jobs')">
-          <span>{{ expandedSections['p-jobs'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">抓取留痕（{{ paperJobs.length }}）</span>
-        </button>
-        <template v-if="expandedSections['p-jobs']">
-        <h2>抓取留痕（{{ paperJobs.length }}）</h2>
-        <p v-if="paperJobs.length === 0" class="muted small">暂无抓取记录。</p>
-        <div v-for="job in paperJobs" :key="job.id" class="draft-item">
-          <div class="small muted">
-            {{ job.id }} · {{ job.subject_code }} · {{ job.created_at }} · {{ job.size_bytes ?? 0 }} bytes
-          </div>
-          <p class="small">{{ job.file_name ?? job.source_url }}</p>
-          <div class="btn-row">
-            <a class="btn ghost" :href="`/api/v1/papers/${job.id}/file`" target="_blank" rel="noreferrer">管理员查看</a>
-            <button class="btn ghost" type="button" @click="deletePaper(job.id)">删除快照</button>
-          </div>
-        </div>
-        </template>
-      </div>
-    </template>
-
     <template v-if="tab === 'ai'">
       <div class="card">
         <button class="card-toggle" type="button" @click="toggleSection('a-drafts')">
           <span>{{ expandedSections['a-drafts'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">AI 建议分 · 人工确认（{{ aiDrafts.length }}）</span>
+          <span class="card-toggle-title">AI 批改 · 人工确认（{{ aiDrafts.length }}）</span>
         </button>
         <template v-if="expandedSections['a-drafts']">
-        <h2>AI 建议分 · 人工确认</h2>
+        <h2>AI 批改 · 人工确认</h2>
         <p class="small muted">
           AI 只产出待审核草稿（ai_score_drafts）；只有人工点「确认写入」才会写 attempt_answers.marks_gained。
           弱模型不参与主观评分（AI_SCORE_UNAVAILABLE）。
@@ -1793,8 +1911,12 @@ onMounted(() => {
           <span class="card-toggle-title">抽取术语</span>
         </button>
         <template v-if="expandedSections['v-extract']">
+        <div class="form-grid">
+          <label>科目代码<input v-model="vocabExtractCode" class="input" placeholder="如 0580" /></label>
+          <label>链接地址（可空，填了只抽取该网页）<input v-model="vocabExtractUrl" class="input" placeholder="https://..." /></label>
+        </div>
         <div class="btn-row">
-          <button class="btn" type="button" @click="extractVocab">从 {{ importSubject || '所选科目' }} 抽取术语</button>
+          <button class="btn" type="button" @click="extractVocab">抽取术语</button>
           <button class="btn ghost" type="button" @click="loadVocab">刷新</button>
         </div>
         </template>
@@ -1807,8 +1929,24 @@ onMounted(() => {
         <template v-if="expandedSections['v-pending']">
         <h2>待校对词条（{{ pendingVocab.length }}）</h2>
         <p v-if="pendingVocab.length === 0" class="muted small">没有待校对词条。</p>
+        <div v-else class="btn-row">
+          <button class="btn" type="button" @click="toggleVocabSelectAll">
+            {{ vocabAllSelected ? '取消全选' : '全选' }}
+          </button>
+          <button class="btn ghost danger" type="button" :disabled="vocabSelectedIds.length === 0" @click="deleteSelectedVocab">
+            删除所选（{{ vocabSelectedIds.length }}）
+          </button>
+        </div>
         <div v-for="item in pendingVocab" :key="item.id" class="draft-item">
-          <div class="small muted">{{ item.id }} · {{ item.subject_code ?? '—' }} · {{ item.translation_status }}</div>
+          <div class="small muted">
+            <input
+              type="checkbox"
+              :checked="!!vocabSelected[item.id]"
+              :aria-label="`选择词条 ${item.id}`"
+              @change="toggleVocabSelect(item.id)"
+            />
+            {{ item.id }} · {{ item.subject_code ?? '—' }} · {{ item.translation_status }}
+          </div>
           <p class="small"><strong>{{ item.term_en }}</strong> · {{ item.term_zh }}</p>
           <div class="btn-row">
             <button class="btn primary" type="button" @click="reviewVocab(item.id, 'approved')">通过</button>
@@ -1828,8 +1966,22 @@ onMounted(() => {
         <h2>待删除词条（{{ pendingDeleteRequests.length }}）</h2>
         <p class="small muted">学生在词汇表点删除后先进这里，不真的删。点「删除」才会硬删（一并清理复习记录、例句来源与申请关联），点「驳回」则词条保留。</p>
         <p v-if="pendingDeleteRequests.length === 0" class="muted small">没有待删除词条。</p>
+        <div v-else class="btn-row">
+          <button class="btn" type="button" @click="toggleDeleteRequestSelectAll">
+            {{ deleteRequestAllSelected ? '取消全选' : '全选' }}
+          </button>
+          <button class="btn ghost danger" type="button" :disabled="deleteRequestSelectedIds.length === 0" @click="deleteSelectedDeleteRequests">
+            删除所选（{{ deleteRequestSelectedIds.length }}）
+          </button>
+        </div>
         <div v-for="request in pendingDeleteRequests" :key="request.proposal_id" class="draft-item">
           <div class="small muted">
+            <input
+              type="checkbox"
+              :checked="!!deleteRequestSelected[request.vocab_id]"
+              :aria-label="`选择词条 ${request.vocab_id}`"
+              @change="toggleDeleteRequestSelect(request.vocab_id)"
+            />
             {{ request.vocab_id }} · {{ request.subject_code ?? '—' }} · 申请于 {{ request.created_at }}
             <span v-if="request.proposer_name"> · {{ request.proposer_name }}</span>
           </div>
