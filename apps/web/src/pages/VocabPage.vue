@@ -49,6 +49,24 @@ const cardTerm = ref<VocabTerm | null>(null);
 
 /** 词条展开 sources */
 const expandedId = ref<string | null>(null);
+
+/** 按科目代号分组，默认折叠 */
+const expandedGroups = ref<Record<string, boolean>>({});
+function toggleGroup(code: string): void {
+  expandedGroups.value = { ...expandedGroups.value, [code]: !expandedGroups.value[code] };
+}
+const groupedTerms = computed(() => {
+  const map = new Map<string, VocabTerm[]>();
+  for (const term of terms.value) {
+    const key = term.subject_code || '未分类';
+    const list = map.get(key);
+    if (list) list.push(term);
+    else map.set(key, [term]);
+  }
+  return Array.from(map.entries())
+    .map(([code, items]) => ({ code, items }))
+    .sort((a, b) => a.code.localeCompare(b.code));
+});
 const sourcesCache = ref<Record<string, VocabSource[]>>({});
 const sourcesLoadingId = ref<string | null>(null);
 
@@ -236,9 +254,14 @@ onMounted(() => {
     </div>
 
     <!-- ============ 词汇列表 ============ -->
-    <p class="small muted">共 {{ terms.length }} 个词条</p>
-    <div class="vocab-grid">
-      <div v-for="term in terms" :key="term.id" class="card vocab-card">
+    <p class="small muted">共 {{ terms.length }} 个词条，按科目代号分组</p>
+    <div v-for="group in groupedTerms" :key="group.code" class="card">
+      <button class="vocab-group-toggle" type="button" @click="toggleGroup(group.code)">
+        <span>{{ expandedGroups[group.code] ? '▾' : '▸' }}</span>
+        <span>{{ group.code }}（{{ group.items.length }}）</span>
+      </button>
+      <div v-if="expandedGroups[group.code]" class="vocab-grid">
+        <div v-for="term in group.items" :key="term.id" class="card vocab-card">
         <div class="vocab-head">
           <strong>{{ term.term_en }}</strong>
           <span v-if="term.ipa" class="ipa">{{ term.ipa }}</span>
@@ -284,6 +307,7 @@ onMounted(() => {
             </div>
           </template>
           <p v-else class="muted small">暂无真题例句 —— 管理后台导入词汇时关联 question/lo 即可。</p>
+          </div>
         </div>
       </div>
     </div>
@@ -303,3 +327,25 @@ onMounted(() => {
     <div v-if="toast" class="toast" :class="{ error: toast.kind === 'error' }" role="status">{{ toast.text }}</div>
   </section>
 </template>
+
+<style scoped>
+.vocab-group-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: none;
+  background: none;
+  font: inherit;
+  font-size: 1.05rem;
+  font-weight: 600;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+
+.vocab-grid {
+  margin-top: 12px;
+}
+</style>
