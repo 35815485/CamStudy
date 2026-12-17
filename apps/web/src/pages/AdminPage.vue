@@ -646,6 +646,7 @@ async function removeProvider(provider: ProviderItem): Promise<void> {
 /** 进入编辑模式：把 provider 数据填入表单 */
 function editProvider(provider: ProviderItem): void {
   editingProviderId.value = provider.id;
+  expandedSections.value = { ...expandedSections.value, 'l-form': true };
   providerForm.value = {
     name: provider.name,
     type: provider.type as typeof providerForm.value.type,
@@ -1692,6 +1693,11 @@ onMounted(() => {
 
     <template v-if="tab === 'papers'">
       <div class="card">
+        <button class="card-toggle" type="button" @click="toggleSection('p-fetch')">
+          <span>{{ expandedSections['p-fetch'] ? '▾' : '▸' }}</span>
+          <span class="card-toggle-title">M14 真题手动抓取</span>
+        </button>
+        <template v-if="expandedSections['p-fetch']">
         <h2>M14 真题手动抓取</h2>
         <p class="small muted">
           版权红线：禁止自动批量抓取。这里只支持管理员逐份手动触发；必须勾选合规声明；每次抓取写入
@@ -1722,9 +1728,15 @@ onMounted(() => {
           </button>
           <button class="btn ghost" type="button" @click="loadPapers">刷新留痕</button>
         </div>
+        </template>
       </div>
 
       <div class="card">
+        <button class="card-toggle" type="button" @click="toggleSection('p-jobs')">
+          <span>{{ expandedSections['p-jobs'] ? '▾' : '▸' }}</span>
+          <span class="card-toggle-title">抓取留痕（{{ paperJobs.length }}）</span>
+        </button>
+        <template v-if="expandedSections['p-jobs']">
         <h2>抓取留痕（{{ paperJobs.length }}）</h2>
         <p v-if="paperJobs.length === 0" class="muted small">暂无抓取记录。</p>
         <div v-for="job in paperJobs" :key="job.id" class="draft-item">
@@ -1737,11 +1749,17 @@ onMounted(() => {
             <button class="btn ghost" type="button" @click="deletePaper(job.id)">删除快照</button>
           </div>
         </div>
+        </template>
       </div>
     </template>
 
     <template v-if="tab === 'ai'">
       <div class="card">
+        <button class="card-toggle" type="button" @click="toggleSection('a-drafts')">
+          <span>{{ expandedSections['a-drafts'] ? '▾' : '▸' }}</span>
+          <span class="card-toggle-title">AI 建议分 · 人工确认（{{ aiDrafts.length }}）</span>
+        </button>
+        <template v-if="expandedSections['a-drafts']">
         <h2>AI 建议分 · 人工确认</h2>
         <p class="small muted">
           AI 只产出待审核草稿（ai_score_drafts）；只有人工点「确认写入」才会写 attempt_answers.marks_gained。
@@ -1763,18 +1781,30 @@ onMounted(() => {
             <button class="btn ghost" type="button" @click="reviewAiDraft(draft.id, 'reject')">驳回</button>
           </div>
         </div>
+        </template>
       </div>
     </template>
 
     <template v-if="tab === 'vocab'">
       <!-- 抽取术语 + 待校对词条 -->
       <div class="card">
+        <button class="card-toggle" type="button" @click="toggleSection('v-extract')">
+          <span>{{ expandedSections['v-extract'] ? '▾' : '▸' }}</span>
+          <span class="card-toggle-title">抽取术语</span>
+        </button>
+        <template v-if="expandedSections['v-extract']">
         <div class="btn-row">
           <button class="btn" type="button" @click="extractVocab">从 {{ importSubject || '所选科目' }} 抽取术语</button>
           <button class="btn ghost" type="button" @click="loadVocab">刷新</button>
         </div>
+        </template>
       </div>
       <div class="card">
+        <button class="card-toggle" type="button" @click="toggleSection('v-pending')">
+          <span>{{ expandedSections['v-pending'] ? '▾' : '▸' }}</span>
+          <span class="card-toggle-title">待校对词条（{{ pendingVocab.length }}）</span>
+        </button>
+        <template v-if="expandedSections['v-pending']">
         <h2>待校对词条（{{ pendingVocab.length }}）</h2>
         <p v-if="pendingVocab.length === 0" class="muted small">没有待校对词条。</p>
         <div v-for="item in pendingVocab" :key="item.id" class="draft-item">
@@ -1785,10 +1815,16 @@ onMounted(() => {
             <button class="btn ghost" type="button" @click="reviewVocab(item.id, 'rejected')">驳回</button>
           </div>
         </div>
+        </template>
       </div>
 
       <!-- 待删除词条：来自词汇表的删除申请，由 admin 审核 -->
       <div class="card">
+        <button class="card-toggle" type="button" @click="toggleSection('v-delete')">
+          <span>{{ expandedSections['v-delete'] ? '▾' : '▸' }}</span>
+          <span class="card-toggle-title">待删除词条（{{ pendingDeleteRequests.length }}）</span>
+        </button>
+        <template v-if="expandedSections['v-delete']">
         <h2>待删除词条（{{ pendingDeleteRequests.length }}）</h2>
         <p class="small muted">学生在词汇表点删除后先进这里，不真的删。点「删除」才会硬删（一并清理复习记录、例句来源与申请关联），点「驳回」则词条保留。</p>
         <p v-if="pendingDeleteRequests.length === 0" class="muted small">没有待删除词条。</p>
@@ -1803,11 +1839,17 @@ onMounted(() => {
             <button class="btn ghost" type="button" @click="rejectDeleteRequest(request)">驳回</button>
           </div>
         </div>
+        </template>
       </div>
     </template>
 
     <template v-if="tab === 'llm'">
       <div class="card">
+        <button class="card-toggle" type="button" @click="toggleSection('l-list')">
+          <span>{{ expandedSections['l-list'] ? '▾' : '▸' }}</span>
+          <span class="card-toggle-title">已配置 provider（{{ providers.length }}）</span>
+        </button>
+        <template v-if="expandedSections['l-list']">
         <h2>已配置 provider（{{ providers.length }}）</h2>
         <p class="small muted">调度：priority 升序，先试启用的 user_own；全部失败后按 LLM_ALLOW_3P_FALLBACK 决定是否降级第三方。</p>
         <div v-for="provider in providers" :key="provider.id" class="draft-item">
@@ -1842,9 +1884,15 @@ onMounted(() => {
           </div>
         </div>
         <pre v-if="logs.length" class="payload">{{ JSON.stringify(logs.slice(0, 10), null, 2) }}</pre>
+        </template>
       </div>
 
       <div class="card">
+        <button class="card-toggle" type="button" @click="toggleSection('l-form')">
+          <span>{{ expandedSections['l-form'] ? '▾' : '▸' }}</span>
+          <span class="card-toggle-title">{{ editingProviderId ? '修改 provider' : '新增 provider' }}</span>
+        </button>
+        <template v-if="expandedSections['l-form']">
         <h2>{{ editingProviderId ? '修改 provider' : '新增 provider' }}</h2>
         <p v-if="editingProviderId" class="small muted">编辑时 API Key 留空 → 保留原值；填写则更新。</p>
         <div class="form-grid provider-form">
@@ -1883,6 +1931,7 @@ onMounted(() => {
           <button class="btn primary" type="button" @click="saveProvider">{{ editingProviderId ? '保存修改' : '添加' }}</button>
           <button v-if="editingProviderId" class="btn ghost" type="button" @click="cancelProviderEdit">取消</button>
         </div>
+        </template>
       </div>
     </template>
 
