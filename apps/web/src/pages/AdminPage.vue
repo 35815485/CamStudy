@@ -1685,6 +1685,7 @@ onMounted(() => {
               <p v-if="lo.content_zh" class="small">{{ lo.content_zh }}</p>
             </div>
           </div>
+        </div>
         </template>
       </div>
     </template>
