@@ -986,6 +986,18 @@ function toggleOutlineSelectAll(): void {
   outlineSelected.value = next;
 }
 
+/** 删除一个单元（连同其下知识点）：不弹 msgbox，结果用 toast 提示 */
+async function deleteUnit(unit: OutlineUnit): Promise<void> {
+  error.value = '';
+  try {
+    await api(`/admin/units/${unit.id}`, { method: 'DELETE' });
+    await reloadOutline();
+    showToast(`已删除单元：${unit.title_en}`);
+  } catch (e) {
+    showToast(e instanceof Error ? e.message : '删除失败', 'error');
+  }
+}
+
 /** 删除一个知识点：不弹 msgbox，结果用 toast 提示 */
 async function deleteLo(lo: OutlineLo): Promise<void> {
   error.value = '';
@@ -1819,7 +1831,13 @@ onMounted(() => {
         </div>
         <p v-if="outlineUnits.length === 0" class="muted small">输入科目代码并点「刷新大纲」。</p>
         <div v-for="unit in outlineUnits" :key="unit.id" class="draft-item">
-          <div class="small muted">{{ unit.title_en }}<span v-if="unit.title_zh"> · {{ unit.title_zh }}</span></div>
+          <div class="btn-row">
+            <span class="small muted">
+              {{ unit.title_en }}<span v-if="unit.title_zh"> · {{ unit.title_zh }}</span>
+              （{{ unit.los.length }} 个知识点）
+            </span>
+            <button class="btn ghost danger" type="button" @click="deleteUnit(unit)">删除单元</button>
+          </div>
           <p v-if="unit.los.length === 0" class="small muted">该单元暂无知识点。</p>
           <div v-for="lo in unit.los" :key="lo.id" class="draft-item">
             <div class="btn-row">

@@ -124,6 +124,16 @@ syllabusRoutes.delete('/admin/los/:id', async (c) => {
   return ok({ id: lo.id, deleted: true });
 });
 
+/** 管理员：删除单元（同时删除该单元下全部知识点及题目关联、H5P 挂接） */
+syllabusRoutes.delete('/admin/units/:id', async (c) => {
+  await requireRole(c, ['admin']);
+  const { syllabus } = c.get('ports').repositories;
+  const unit = await syllabus.findUnit(c.req.param('id'));
+  if (!unit) throw new ApiError('NOT_FOUND', '单元不存在');
+  await syllabus.deleteUnit(unit.id);
+  return ok({ id: unit.id, deleted: true });
+});
+
 /** 管理员：批量通过某科目全部待审核知识点 */
 syllabusRoutes.post('/admin/subjects/:code/approve-los', async (c) => {
   await requireRole(c, ['admin']);

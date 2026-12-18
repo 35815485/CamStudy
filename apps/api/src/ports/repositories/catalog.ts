@@ -314,6 +314,8 @@ export interface SyllabusRepository {
   ): Promise<boolean>;
   /** 审核后删除：同时清掉题目关联与 H5P 挂接 */
   deleteLearningOutcome(id: string): Promise<boolean>;
+  /** 删除单元：同时删掉单元下的知识点及相关关联 */
+  deleteUnit(id: string): Promise<boolean>;
   approvePendingLearningOutcomes(subjectId: string): Promise<number>;
 }
 

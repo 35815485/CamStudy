@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { api } from '../api';
+import { currentUser } from '../lib/session';
 import { langMode, showEn, showZh } from '../lib/i18n';
 import RichText from '../components/RichText.vue';
 import BilingualText from '../components/BilingualText.vue';
@@ -90,6 +91,15 @@ const expandedUnits = ref<Record<string, boolean>>({});
 /** 正在加载内容的知识点 id */
 const loadingLoId = ref<string | null>(null);
 
+const isAdmin = computed(() => currentUser.value?.role === 'admin');
+const toast = ref<{ text: string; kind: 'ok' | 'error' } | null>(null);
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+function showToast(text: string, kind: 'ok' | 'error' = 'ok'): void {
+  toast.value = { text, kind };
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toast.value = null; }, 3200);
+}
+
 const filtered = computed(() => {
   const key = keyword.value.trim().toLowerCase();
   if (!key) return subjects.value;
@@ -134,6 +144,24 @@ function toggleSection(key: string): void {
 
 function toggleUnit(unitId: string): void {
   expandedUnits.value = { ...expandedUnits.value, [unitId]: !(expandedUnits.value[unitId] ?? false) };
+}
+
+/** 管理员删除单元（连同其下知识点），不弹确认框，用 toast 提示 */
+async function deleteUnit(unit: UnitItem): Promise<void> {
+  if (!isAdmin.value) return;
+  error.value = '';
+  try {
+    await api(`/admin/units/${unit.id}`, { method: 'DELETE' });
+    const data = await api<SyllabusPayload>(`/subjects/${encodeURIComponent(selectedCode.value)}/syllabus`);
+    syllabus.value = data;
+    if (activeLo.value && unit.los.some((lo) => lo.id === activeLo.value?.id)) {
+      activeLo.value = null;
+      loQuestions.value = [];
+    }
+    showToast(`已删除单元：${unit.title_en}`);
+  } catch (e) {
+    showToast(e instanceof Error ? e.message : '删除失败', 'error');
+  }
 }
 
 /** 点击标题：已打开就收起，未打开就展开并加载内容（显示在标题下方） */
@@ -270,12 +298,15 @@ onMounted(() => {
           </button>
           <div v-if="expandedSections.outline" class="unit-list">
             <div v-for="unit in syllabus.units" :key="unit.id" class="unit tree-unit">
-              <button type="button" class="tree-unit-head" :aria-expanded="expandedUnits[unit.id] ?? false" @click="toggleUnit(unit.id)">
-                <span class="caret">{{ (expandedUnits[unit.id] ?? false) ? '▾' : '▸' }}</span>
-                <span v-if="showEn(langMode)">{{ unit.title_en }}</span>
-                <span v-if="showZh(langMode)" class="muted"> · {{ unit.title_zh }}</span>
-                <span class="muted small">（{{ unit.los.length }}）</span>
-              </button>
+              <div class="tree-unit-row">
+                <button type="button" class="tree-unit-head" :aria-expanded="expandedUnits[unit.id] ?? false" @click="toggleUnit(unit.id)">
+                  <span class="caret">{{ (expandedUnits[unit.id] ?? false) ? '▾' : '▸' }}</span>
+                  <span v-if="showEn(langMode)">{{ unit.title_en }}</span>
+                  <span v-if="showZh(langMode)" class="muted"> · {{ unit.title_zh }}</span>
+                  <span class="muted small">（{{ unit.los.length }}）</span>
+                </button>
+                <button v-if="isAdmin" type="button" class="btn ghost danger tree-unit-delete" @click="deleteUnit(unit)">删除单元</button>
+              </div>
               <div v-if="expandedUnits[unit.id] ?? false" class="tree-children">
                 <div v-for="lo in unit.los" :key="lo.id" class="tree-lo">
                   <button type="button" class="lo-item tree-lo-head" :class="{ active: activeLo?.id === lo.id }" :aria-expanded="activeLo?.id === lo.id" @click="openLo(lo)">
@@ -320,6 +351,7 @@ onMounted(() => {
         </div>
       </template>
     </div>
+    <div v-if="toast" class="toast" :class="{ error: toast.kind === 'error' }" role="status">{{ toast.text }}</div>
   </section>
 </template>
 
@@ -348,10 +380,23 @@ onMounted(() => {
   margin-bottom: 4px;
 }
 
+.tree-unit-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tree-unit-delete {
+  flex: none;
+  font-size: 0.85rem;
+  padding: 2px 8px;
+}
+
 .tree-unit-head {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex: 1;
   width: 100%;
   border: none;
   background: none;

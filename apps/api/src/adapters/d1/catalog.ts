@@ -387,6 +387,21 @@ export class D1SyllabusRepository implements SyllabusRepository {
     return (result.meta?.changes ?? 0) > 0;
   }
 
+  async deleteUnit(id: string): Promise<boolean> {
+    const loRows = await allRows<{ id: string }>(this.db, 'SELECT id FROM learning_outcomes WHERE unit_id = ?', [id]);
+    for (const lo of loRows) {
+      await this.db.prepare('DELETE FROM question_learning_outcomes WHERE lo_id = ?').bind(lo.id).run();
+      await this.db
+        .prepare('UPDATE h5p_content SET lo_id = NULL WHERE lo_id = ?')
+        .bind(lo.id)
+        .run()
+        .catch(() => undefined);
+    }
+    await this.db.prepare('DELETE FROM learning_outcomes WHERE unit_id = ?').bind(id).run();
+    const result = await this.db.prepare('DELETE FROM units WHERE id = ?').bind(id).run();
+    return (result.meta?.changes ?? 0) > 0;
+  }
+
   async approvePendingLearningOutcomes(subjectId: string): Promise<number> {
     const result = await this.db
       .prepare(
