@@ -113,7 +113,7 @@ interface BuildJob {
 }
 
 type Tab = 'questions' | 'vocab' | 'llm' | 'build' | 'ai';
-const tab = ref<Tab>('questions');
+const tab = ref<Tab>('build');
 const error = ref('');
 
 const message = ref('');
@@ -1363,10 +1363,10 @@ onMounted(() => {
     <p v-else-if="!isAdmin" class="badge bad">当前角色 {{ currentUser.role }} 无管理权限（仅 admin 可操作）。</p>
 
     <div class="tabs">
-      <button class="tab" :class="{ active: tab === 'questions' }" type="button" @click="tab = 'questions'">题库管理</button>
       <button class="tab" :class="{ active: tab === 'build' }" type="button" @click="tab = 'build'">科目建档</button>
-      <button class="tab" :class="{ active: tab === 'ai' }" type="button" @click="tab = 'ai'; loadAiDrafts()">AI 批改</button>
       <button class="tab" :class="{ active: tab === 'vocab' }" type="button" @click="tab = 'vocab'; loadVocab()">词汇管理</button>
+      <button class="tab" :class="{ active: tab === 'questions' }" type="button" @click="tab = 'questions'">题库管理</button>
+      <button class="tab" :class="{ active: tab === 'ai' }" type="button" @click="tab = 'ai'; loadAiDrafts()">AI 批改</button>
       <button class="tab" :class="{ active: tab === 'llm' }" type="button" @click="tab = 'llm'">LLM 配置</button>
     </div>
 
@@ -1835,14 +1835,14 @@ onMounted(() => {
         </button>
         <template v-if="expandedSections['build-outline']">
         <p class="small muted">
-          发布后的新知识点默认 pending，学生看不到。在这里查看科目大纲，逐个点「通过」，或一键通过全部待审核知识点。
+          发布后的新知识点默认 pending，学生看不到。在这里查看科目大纲，逐个点「通过」，或点「通过审核」一次通过全部待审核知识点。
         </p>
         <div class="form-grid">
           <label>科目代码<input v-model="outlineCode" class="input" placeholder="0580" /></label>
         </div>
         <div class="btn-row">
           <button class="btn" type="button" @click="loadOutline">刷新大纲</button>
-          <button class="btn primary" type="button" :disabled="!outlineCode.trim()" @click="approveAllLos">全部通过待审核</button>
+          <button class="btn" type="button" :disabled="!outlineCode.trim()" @click="approveAllLos">通过审核</button>
           <button class="btn" type="button" :disabled="outlineUnits.length === 0" @click="toggleOutlineSelectAll">
             {{ outlineAllSelected ? '取消全选' : '全选' }}
           </button>
