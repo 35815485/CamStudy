@@ -216,6 +216,8 @@ const outlineEditingId = ref<string | null>(null);
 const outlineEdit = ref({ code: '', title_en: '', title_zh: '', content_en: '', content_zh: '' });
 /** 多选删除：已勾选的知识点 id */
 const outlineSelected = ref<Record<string, boolean>>({});
+/** 多选删除：已勾选的单元 id */
+const outlineSelectedUnits = ref<Record<string, boolean>>({});
 const importUnits = ref<Array<{ id: string; title_en: string }>>([]);
 const loReview = ref<Record<string, { unit_id: string; code: string }>>({});
 
@@ -965,37 +967,78 @@ function toggleOutlineSelect(id: string): void {
   outlineSelected.value = { ...outlineSelected.value, [id]: !outlineSelected.value[id] };
 }
 
+function toggleOutlineSelectUnit(id: string): void {
+  outlineSelectedUnits.value = { ...outlineSelectedUnits.value, [id]: !outlineSelectedUnits.value[id] };
+}
+
 const outlineSelectedIds = computed(() =>
   Object.entries(outlineSelected.value)
     .filter(([, checked]) => checked)
     .map(([id]) => id),
 );
 
+const outlineSelectedUnitIds = computed(() =>
+  Object.entries(outlineSelectedUnits.value)
+    .filter(([, checked]) => checked)
+    .map(([id]) => id),
+);
+
+const outlineSelectedCount = computed(() => outlineSelectedIds.value.length + outlineSelectedUnitIds.value.length);
+
 const outlineAllSelected = computed(() => {
-  const ids = outlineUnits.value.flatMap((unit) => unit.los.map((lo) => lo.id));
-  return ids.length > 0 && ids.every((id) => outlineSelected.value[id]);
+  const loIds = outlineUnits.value.flatMap((unit) => unit.los.map((lo) => lo.id));
+  const unitIds = outlineUnits.value.map((unit) => unit.id);
+  if (loIds.length + unitIds.length === 0) return false;
+  return (
+    unitIds.every((id) => outlineSelectedUnits.value[id]) &&
+    loIds.every((id) => outlineSelected.value[id])
+  );
 });
 
 function toggleOutlineSelectAll(): void {
   if (outlineAllSelected.value) {
     outlineSelected.value = {};
+    outlineSelectedUnits.value = {};
     return;
   }
-  const next: Record<string, boolean> = {};
-  for (const unit of outlineUnits.value) for (const lo of unit.los) next[lo.id] = true;
-  outlineSelected.value = next;
+  const nextLo: Record<string, boolean> = {};
+  for (const unit of outlineUnits.value) for (const lo of unit.los) nextLo[lo.id] = true;
+  const nextUnit: Record<string, boolean> = {};
+  for (const unit of outlineUnits.value) nextUnit[unit.id] = true;
+  outlineSelected.value = nextLo;
+  outlineSelectedUnits.value = nextUnit;
 }
 
-/** 删除一个单元（连同其下知识点）：不弹 msgbox，结果用 toast 提示 */
-async function deleteUnit(unit: OutlineUnit): Promise<void> {
+/** 多选删除：逐个删除勾选的单元（连同其下知识点）和知识点，不弹 msgbox，结果用 toast 提示 */
+async function deleteSelectedOutline(): Promise<void> {
+  const unitIds = outlineSelectedUnitIds.value;
+  const loIds = outlineSelectedIds.value;
+  if (unitIds.length + loIds.length === 0) return;
   error.value = '';
-  try {
-    await api(`/admin/units/${unit.id}`, { method: 'DELETE' });
-    await reloadOutline();
-    showToast(`已删除单元：${unit.title_en}`);
-  } catch (e) {
-    showToast(e instanceof Error ? e.message : '删除失败', 'error');
+  let done = 0;
+  let failed = 0;
+  for (const id of unitIds) {
+    try {
+      await api(`/admin/units/${id}`, { method: 'DELETE' });
+      done += 1;
+    } catch {
+      failed += 1;
+    }
   }
+  for (const id of loIds) {
+    try {
+      await api(`/admin/los/${id}`, { method: 'DELETE' });
+      done += 1;
+      if (outlineEditingId.value === id) outlineEditingId.value = null;
+    } catch {
+      failed += 1;
+    }
+  }
+  outlineSelected.value = {};
+  outlineSelectedUnits.value = {};
+  await reloadOutline();
+  if (failed > 0) showToast(`已删除 ${done} 个，${failed} 个删除失败。`, 'error');
+  else showToast(`已删除 ${done} 项。`);
 }
 
 /** 删除一个知识点：不弹 msgbox，结果用 toast 提示 */
@@ -1012,28 +1055,6 @@ async function deleteLo(lo: OutlineLo): Promise<void> {
   } catch (e) {
     showToast(e instanceof Error ? e.message : '删除失败', 'error');
   }
-}
-
-/** 多选删除：逐个调用删除接口，结果用 toast 提示 */
-async function deleteSelectedLos(): Promise<void> {
-  const ids = outlineSelectedIds.value;
-  if (ids.length === 0) return;
-  error.value = '';
-  let done = 0;
-  let failed = 0;
-  for (const id of ids) {
-    try {
-      await api(`/admin/los/${id}`, { method: 'DELETE' });
-      done += 1;
-      if (outlineEditingId.value === id) outlineEditingId.value = null;
-    } catch {
-      failed += 1;
-    }
-  }
-  outlineSelected.value = {};
-  await reloadOutline();
-  if (failed > 0) showToast(`已删除 ${done} 个，${failed} 个删除失败。`, 'error');
-  else showToast(`已删除 ${done} 个知识点。`);
 }
 
 /** M13 第一步：代码命中索引 → 抓主页 → 取 syllabus PDF → 存 R2 */
@@ -1825,18 +1846,23 @@ onMounted(() => {
           <button class="btn" type="button" :disabled="outlineUnits.length === 0" @click="toggleOutlineSelectAll">
             {{ outlineAllSelected ? '取消全选' : '全选' }}
           </button>
-          <button class="btn ghost danger" type="button" :disabled="outlineSelectedIds.length === 0" @click="deleteSelectedLos">
-            删除所选（{{ outlineSelectedIds.length }}）
+          <button class="btn ghost danger" type="button" :disabled="outlineSelectedCount === 0" @click="deleteSelectedOutline">
+            删除所选（{{ outlineSelectedCount }}）
           </button>
         </div>
         <p v-if="outlineUnits.length === 0" class="muted small">输入科目代码并点「刷新大纲」。</p>
         <div v-for="unit in outlineUnits" :key="unit.id" class="draft-item">
           <div class="btn-row">
+            <input
+              type="checkbox"
+              :checked="!!outlineSelectedUnits[unit.id]"
+              :aria-label="`选择单元 ${unit.title_en}`"
+              @change="toggleOutlineSelectUnit(unit.id)"
+            />
             <span class="small muted">
               {{ unit.title_en }}<span v-if="unit.title_zh"> · {{ unit.title_zh }}</span>
               （{{ unit.los.length }} 个知识点）
             </span>
-            <button class="btn ghost danger" type="button" @click="deleteUnit(unit)">删除单元</button>
           </div>
           <p v-if="unit.los.length === 0" class="small muted">该单元暂无知识点。</p>
           <div v-for="lo in unit.los" :key="lo.id" class="draft-item">

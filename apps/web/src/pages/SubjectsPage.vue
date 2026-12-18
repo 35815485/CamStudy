@@ -88,6 +88,8 @@ const error = ref('');
 const expandedSections = ref<Record<string, boolean>>({});
 /** 树型结构：哪些单元展开；默认全部折叠 */
 const expandedUnits = ref<Record<string, boolean>>({});
+/** 管理员多选删除：已勾选的单元 id */
+const selectedUnitIds = ref<Record<string, boolean>>({});
 /** 正在加载内容的知识点 id */
 const loadingLoId = ref<string | null>(null);
 
@@ -122,6 +124,7 @@ async function selectSubject(code: string): Promise<void> {
   loQuestions.value = [];
   expandedSections.value = {};
   expandedUnits.value = {};
+  selectedUnitIds.value = {};
   try {
     const [subjectDetail, syllabusData] = await Promise.all([
       api<SubjectDetail>(`/subjects?code=${encodeURIComponent(code)}`),
@@ -147,21 +150,58 @@ function toggleUnit(unitId: string): void {
 }
 
 /** 管理员删除单元（连同其下知识点），不弹确认框，用 toast 提示 */
-async function deleteUnit(unit: UnitItem): Promise<void> {
+const selectedUnitCount = computed(() => Object.values(selectedUnitIds.value).filter(Boolean).length);
+const allUnitsSelected = computed(() => {
+  const units = syllabus.value?.units ?? [];
+  return units.length > 0 && units.every((unit) => selectedUnitIds.value[unit.id]);
+});
+
+function toggleUnitSelect(id: string): void {
   if (!isAdmin.value) return;
+  selectedUnitIds.value = { ...selectedUnitIds.value, [id]: !selectedUnitIds.value[id] };
+}
+
+function toggleUnitSelectAll(): void {
+  if (!isAdmin.value) return;
+  if (allUnitsSelected.value) {
+    selectedUnitIds.value = {};
+    return;
+  }
+  const next: Record<string, boolean> = {};
+  for (const unit of syllabus.value?.units ?? []) next[unit.id] = true;
+  selectedUnitIds.value = next;
+}
+
+async function deleteSelectedUnits(): Promise<void> {
+  if (!isAdmin.value) return;
+  const ids = Object.entries(selectedUnitIds.value)
+    .filter(([, checked]) => checked)
+    .map(([id]) => id);
+  if (ids.length === 0) return;
   error.value = '';
+  let done = 0;
+  let failed = 0;
+  for (const id of ids) {
+    try {
+      await api(`/admin/units/${id}`, { method: 'DELETE' });
+      done += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  selectedUnitIds.value = {};
   try {
-    await api(`/admin/units/${unit.id}`, { method: 'DELETE' });
     const data = await api<SyllabusPayload>(`/subjects/${encodeURIComponent(selectedCode.value)}/syllabus`);
     syllabus.value = data;
-    if (activeLo.value && unit.los.some((lo) => lo.id === activeLo.value?.id)) {
+    if (activeLo.value && !data.units.some((unit) => unit.los.some((lo) => lo.id === activeLo.value?.id))) {
       activeLo.value = null;
       loQuestions.value = [];
     }
-    showToast(`已删除单元：${unit.title_en}`);
   } catch (e) {
-    showToast(e instanceof Error ? e.message : '删除失败', 'error');
+    error.value = e instanceof Error ? e.message : '刷新失败';
   }
+  if (failed > 0) showToast(`已删除 ${done} 个单元，${failed} 个删除失败。`, 'error');
+  else showToast(`已删除 ${done} 个单元。`);
 }
 
 /** 点击标题：已打开就收起，未打开就展开并加载内容（显示在标题下方） */
@@ -296,16 +336,32 @@ onMounted(() => {
             <span class="caret">{{ expandedSections.outline ? '▾' : '▸' }}</span>
             <span class="card-toggle-title">大纲</span>
           </button>
-          <div v-if="expandedSections.outline" class="unit-list">
+          <div v-if="expandedSections.outline">
+            <div v-if="isAdmin && syllabus.units.length > 0" class="btn-row">
+              <button type="button" class="btn" @click="toggleUnitSelectAll">
+                {{ allUnitsSelected ? '取消全选' : '全选' }}
+              </button>
+              <button type="button" class="btn ghost danger" :disabled="selectedUnitCount === 0" @click="deleteSelectedUnits">
+                删除所选（{{ selectedUnitCount }}）
+              </button>
+            </div>
+            <div class="unit-list">
             <div v-for="unit in syllabus.units" :key="unit.id" class="unit tree-unit">
               <div class="tree-unit-row">
+                <input
+                  v-if="isAdmin"
+                  type="checkbox"
+                  class="tree-unit-check"
+                  :checked="!!selectedUnitIds[unit.id]"
+                  :aria-label="`选择单元 ${unit.title_en}`"
+                  @change="toggleUnitSelect(unit.id)"
+                />
                 <button type="button" class="tree-unit-head" :aria-expanded="expandedUnits[unit.id] ?? false" @click="toggleUnit(unit.id)">
                   <span class="caret">{{ (expandedUnits[unit.id] ?? false) ? '▾' : '▸' }}</span>
                   <span v-if="showEn(langMode)">{{ unit.title_en }}</span>
                   <span v-if="showZh(langMode)" class="muted"> · {{ unit.title_zh }}</span>
                   <span class="muted small">（{{ unit.los.length }}）</span>
                 </button>
-                <button v-if="isAdmin" type="button" class="btn ghost danger tree-unit-delete" @click="deleteUnit(unit)">删除单元</button>
               </div>
               <div v-if="expandedUnits[unit.id] ?? false" class="tree-children">
                 <div v-for="lo in unit.los" :key="lo.id" class="tree-lo">
@@ -347,6 +403,7 @@ onMounted(() => {
                 <p v-if="unit.los.length === 0" class="muted small">该单元暂无知识点（阶段 1 仅骨架）</p>
               </div>
             </div>
+            </div>
           </div>
         </div>
       </template>
@@ -386,10 +443,8 @@ onMounted(() => {
   gap: 8px;
 }
 
-.tree-unit-delete {
+.tree-unit-check {
   flex: none;
-  font-size: 0.85rem;
-  padding: 2px 8px;
 }
 
 .tree-unit-head {
