@@ -237,6 +237,13 @@ const buildExamYears = ref('2026,2027,2028');
 const buildCombos = ref<Array<{ qualification: string; papers: string }>>([]);
 const buildText = ref('');
 const buildBusy = ref('');
+/** 建档任务卡片内的子标签：任务状态 / 待发布清单 / 待发布卷组 */
+const buildTab = ref<'status' | 'draft' | 'combos'>('status');
+const buildTabs = [
+  { key: 'status' as const, label: '任务状态' },
+  { key: 'draft' as const, label: '待发布清单' },
+  { key: 'combos' as const, label: '待发布卷组' },
+];
 const buildUnits = ref<EditableUnit[]>([]);
 /** 大纲知识点清单：单元默认折叠；点击行选中后，用公共按钮编辑/删除 */
 const buildUnitOpen = ref<Record<number, boolean>>({});
@@ -1220,7 +1227,7 @@ async function startBuild(): Promise<void> {
     const detail = await api<{ job: BuildJob }>(`/admin/subjects/build/${data.build.job_id}`);
     syncBuildForm(detail.job);
     message.value = `建档任务 ${data.build.job_id} 已创建，PDF 已存 R2。`;
-    expandedSections.value = { ...expandedSections.value, 'build-job': true };
+    buildTab.value = 'status';
     return '建档任务已创建，PDF 已存 R2。';
   });
   buildBusy.value = '';
@@ -1831,15 +1838,23 @@ onMounted(() => {
         <datalist id="build-subject-options">
           <option v-for="item in subjectCodeOptions" :key="item.code" :value="item.code">{{ item.label || item.code }}</option>
         </datalist>
-        </template>
-      </div>
 
-      <div v-if="buildJob" class="card">
-        <button class="card-toggle" type="button" @click="toggleSection('build-job')">
-          <span>{{ expandedSections['build-job'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">任务 {{ buildJob.subject_code }} · 状态 {{ buildJob.status }}</span>
-        </button>
-        <template v-if="expandedSections['build-job']">
+        <template v-if="buildJob">
+        <div class="tabs">
+          <button
+            v-for="item in buildTabs"
+            :key="item.key"
+            class="tab"
+            :class="{ active: buildTab === item.key }"
+            type="button"
+            @click="buildTab = item.key"
+          >
+            {{ item.label }}
+          </button>
+        </div>
+
+        <template v-if="buildTab === 'status'">
+        <p class="small muted">任务 {{ buildJob.subject_code }} · 状态 {{ buildJob.status }}</p>
         <p class="small muted">{{ buildJob.syllabus_url }}</p>
         <p class="small muted">下一步：点「解析 PDF」→ 检查文本 → 点「生成草稿」。</p>
         <div class="btn-row">
@@ -1847,15 +1862,16 @@ onMounted(() => {
           <button class="btn" type="button" :disabled="!buildText.trim() || !!buildBusy" @click="submitBuildText">
             生成草稿
           </button>
-          <span v-if="buildBusy" class="small muted">{{ buildBusy }}</span>
           <a v-if="buildJob.syllabus_url" class="btn ghost" :href="buildJob.syllabus_url" target="_blank" rel="noreferrer">查看 PDF</a>
         </div>
         <label class="block">
           解析文本（可手工修正后重新生成）
           <textarea v-model="buildText" class="input textarea big" placeholder="pdf.js 抽取的文本" />
         </label>
+        </template>
 
-        <template v-if="buildJob.confirmed || buildJob.draft">
+        <template v-if="buildTab === 'draft'">
+          <template v-if="buildJob.confirmed || buildJob.draft">
           <div class="form-grid">
             <label>版本号<input v-model="buildVersion" class="input" /></label>
             <label>考试年份（逗号分隔）<input v-model="buildExamYears" class="input" /></label>
@@ -1924,6 +1940,11 @@ onMounted(() => {
               </table>
             </div>
           </div>
+          </template>
+          <p v-else class="small muted">还没有草稿。在「任务状态」里点「解析 PDF」，再点「生成草稿」。</p>
+        </template>
+
+        <template v-if="buildTab === 'combos'">
           <h3>待发布卷组</h3>
           <p class="small muted">卷组 = 某个资格（IGCSE / AS / A_LEVEL）考哪些试卷的组合，例如「AS：P1,P2」。不是每个科目都需要卷组：不需要可以全部删除（留空）。解析生成草稿时会自动带出索引里已有的卷组，可在这里修改、新增或删除；发布时按资格整体替换卷组。A2 不是独立资格，不能出现在卷组里；卷组引用的试卷必须先在试卷表存在。</p>
           <div v-for="(combo, index) in buildCombos" :key="index" class="build-combo-row">
@@ -1941,6 +1962,8 @@ onMounted(() => {
           </div>
           <div class="btn-row">
             <button class="btn ghost" type="button" @click="addBuildCombo">新增卷组</button>
+          </div>
+          <div class="btn-row">
             <button
               class="btn primary"
               type="button"
@@ -1950,6 +1973,7 @@ onMounted(() => {
               保存并发布
             </button>
           </div>
+        </template>
         </template>
         </template>
       </div>
