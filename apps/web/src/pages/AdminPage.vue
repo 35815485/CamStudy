@@ -78,7 +78,7 @@ interface EditableUnit {
   title_en: string;
   title_zh: string;
   order_index: number;
-  los: Array<{ code: string; title_en: string; title_zh: string; tier_scope: string | null; content_stage: string | null; content_en: string | null }>;
+  los: Array<{ code: string; title_en: string; title_zh: string; tier_scope: string | null; content_stage: string | null; content_en: string }>;
 }
 
 interface OutlineLo {
@@ -207,6 +207,10 @@ const buildCombos = ref<Array<{ qualification: string; papers: string }>>([]);
 const buildText = ref('');
 const buildBusy = ref('');
 const buildUnits = ref<EditableUnit[]>([]);
+/** 大纲知识点清单：单元默认折叠；点击行选中后，用公共按钮编辑/删除 */
+const buildUnitOpen = ref<Record<number, boolean>>({});
+const buildSelected = ref<{ unitIndex: number; loIndex: number | null } | null>(null);
+const buildEditing = ref<{ unitIndex: number; loIndex: number | null } | null>(null);
 const outlineCode = ref('0580');
 const outlineUnits = ref<OutlineUnit[]>([]);
 /** 已展开正文的 LO id */
@@ -853,9 +857,62 @@ function syncBuildForm(job: BuildJob): void {
       title_zh: lo.title_zh ?? '',
       tier_scope: lo.tier_scope ?? null,
       content_stage: lo.content_stage ?? null,
-      content_en: lo.content_en ?? null,
+      content_en: lo.content_en ?? '',
     })),
   }));
+  buildUnitOpen.value = {};
+  buildSelected.value = null;
+  buildEditing.value = null;
+}
+
+function sameBuildRow(
+  a: { unitIndex: number; loIndex: number | null } | null,
+  unitIndex: number,
+  loIndex: number | null,
+): boolean {
+  return Boolean(a) && a!.unitIndex === unitIndex && a!.loIndex === loIndex;
+}
+
+function isBuildSelected(unitIndex: number, loIndex: number | null = null): boolean {
+  return sameBuildRow(buildSelected.value, unitIndex, loIndex);
+}
+
+function isBuildEditing(unitIndex: number, loIndex: number | null = null): boolean {
+  return sameBuildRow(buildEditing.value, unitIndex, loIndex);
+}
+
+function selectBuildRow(unitIndex: number, loIndex: number | null = null): void {
+  buildSelected.value = { unitIndex, loIndex };
+  if (buildEditing.value && !sameBuildRow(buildEditing.value, unitIndex, loIndex)) buildEditing.value = null;
+}
+
+function toggleBuildUnit(unitIndex: number): void {
+  buildUnitOpen.value = { ...buildUnitOpen.value, [unitIndex]: !buildUnitOpen.value[unitIndex] };
+  selectBuildRow(unitIndex, null);
+}
+
+function editBuildSelected(): void {
+  const selected = buildSelected.value;
+  if (!selected) return;
+  buildEditing.value = { ...selected };
+  if (selected.loIndex !== null) buildUnitOpen.value = { ...buildUnitOpen.value, [selected.unitIndex]: true };
+}
+
+function deleteBuildSelected(): void {
+  const selected = buildSelected.value;
+  if (!selected) return;
+  const unit = buildUnits.value[selected.unitIndex];
+  if (!unit) return;
+  if (selected.loIndex === null) {
+    buildUnits.value.splice(selected.unitIndex, 1);
+    showToast(`已删除单元：${unit.title_en || '（未命名单元）'}`);
+  } else {
+    const [removed] = unit.los.splice(selected.loIndex, 1);
+    showToast(`已删除知识点：${removed?.code || removed?.title_en || '（未填写编号）'}`);
+  }
+  buildSelected.value = null;
+  buildEditing.value = null;
+  buildUnitOpen.value = {};
 }
 
 function addBuildUnit(): void {
@@ -867,20 +924,23 @@ function addBuildUnit(): void {
     order_index: nextOrder,
     los: [],
   });
+  const unitIndex = buildUnits.value.length - 1;
+  buildUnitOpen.value = { ...buildUnitOpen.value, [unitIndex]: true };
+  buildSelected.value = { unitIndex, loIndex: null };
+  buildEditing.value = { unitIndex, loIndex: null };
 }
 
-function removeBuildUnit(index: number): void {
-  buildUnits.value.splice(index, 1);
-}
-
-function addBuildLo(unitIndex: number): void {
+function addBuildLo(): void {
+  const selected = buildSelected.value;
+  if (!selected) return;
+  const unitIndex = selected.unitIndex;
   const unit = buildUnits.value[unitIndex];
   if (!unit) return;
-  unit.los.push({ code: '', title_en: '', title_zh: '', tier_scope: null, content_stage: null, content_en: null });
-}
-
-function removeBuildLo(unitIndex: number, loIndex: number): void {
-  buildUnits.value[unitIndex]?.los.splice(loIndex, 1);
+  unit.los.push({ code: '', title_en: '', title_zh: '', tier_scope: null, content_stage: null, content_en: '' });
+  const loIndex = unit.los.length - 1;
+  buildUnitOpen.value = { ...buildUnitOpen.value, [unitIndex]: true };
+  buildSelected.value = { unitIndex, loIndex };
+  buildEditing.value = { unitIndex, loIndex };
 }
 
 async function reloadOutline(): Promise<void> {
@@ -1077,7 +1137,7 @@ async function startBuild(): Promise<void> {
   buildBusy.value = '';
 }
 
-/** M13 第二步：浏览器 pdf.js 解析 PDF 文本 → 回传生成草稿 */
+/** M13 第二步：浏览器 pdf.js 解析 PDF 文本，只填入文本框，不生成草稿 */
 async function parseBuildPdf(): Promise<void> {
   if (!buildJob.value) return;
   await guard(async () => {
@@ -1086,12 +1146,12 @@ async function parseBuildPdf(): Promise<void> {
     if (!response.ok) throw new Error(`取回 PDF 失败（HTTP ${response.status}）`);
     const text = await extractPdfText(await response.arrayBuffer());
     buildText.value = text;
-    await submitBuildText();
+    message.value = 'PDF 已解析为文本，请检查或手工修正后点「生成草稿」。';
   });
   buildBusy.value = '';
 }
 
-/** 手工粘贴文本也能生成草稿（pdf.js 不可用时的退路） */
+/** 手工修正文本后点「生成草稿」（pdf.js 不可用时的退路） */
 async function submitBuildText(): Promise<void> {
   if (!buildJob.value) return;
   await guard(async () => {
@@ -1102,7 +1162,7 @@ async function submitBuildText(): Promise<void> {
     );
     const detail = await api<{ job: BuildJob }>(`/admin/subjects/build/${buildJob.value?.id}`);
     syncBuildForm(detail.job);
-    message.value = `解析完成：单元 ${data.counts.units}，知识点 ${data.counts.los}，试卷 ${data.counts.papers}，卷组 ${data.counts.paper_combos}。请人工确认卷组后发布。`;
+    message.value = `草稿已生成：单元 ${data.counts.units}，知识点 ${data.counts.los}，试卷 ${data.counts.papers}，卷组 ${data.counts.paper_combos}。请核对大纲知识点清单后发布。`;
   });
   buildBusy.value = '';
 }
@@ -1175,9 +1235,11 @@ async function saveBuildDraft(): Promise<void> {
         title_zh: lo.title_zh ?? '',
         tier_scope: lo.tier_scope ?? null,
         content_stage: lo.content_stage ?? null,
-        content_en: lo.content_en ?? null,
+        content_en: lo.content_en ?? '',
       })),
     }));
+    buildSelected.value = null;
+    buildEditing.value = null;
     message.value = '草稿已保存（pending 状态），确认无误后可发布。';
   });
 }
@@ -1671,7 +1733,7 @@ onMounted(() => {
       <div class="card">
         <button class="card-toggle" type="button" @click="toggleSection('build-main')">
           <span>{{ expandedSections['build-main'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">科目建档</span>
+          <span class="card-toggle-title">大纲提取</span>
         </button>
         <template v-if="expandedSections['build-main']">
         <p class="small muted">
@@ -1685,7 +1747,7 @@ onMounted(() => {
           <label>版本号（可空）<input v-model="buildVersion" class="input" placeholder="2026-2028" /></label>
         </div>
         <div class="btn-row">
-          <button class="btn primary" type="button" :disabled="!!buildBusy" @click="startBuild">开始建档</button>
+          <button class="btn primary" type="button" :disabled="!!buildBusy" @click="startBuild">开始提取</button>
           <span v-if="buildBusy" class="small muted">{{ buildBusy }}</span>
         </div>
         </template>
@@ -1699,48 +1761,89 @@ onMounted(() => {
         <template v-if="expandedSections['build-job']">
         <p class="small muted">{{ buildJob.syllabus_url }}</p>
         <div class="btn-row">
-          <button class="btn" type="button" :disabled="!!buildBusy" @click="parseBuildPdf">浏览器解析 PDF 并生成草稿</button>
+          <button class="btn" type="button" :disabled="!!buildBusy" @click="parseBuildPdf">解析PDF</button>
+          <button class="btn" type="button" :disabled="!buildText.trim() || !!buildBusy" @click="submitBuildText">
+            生成草稿
+          </button>
+          <span v-if="buildBusy" class="small muted">{{ buildBusy }}</span>
           <a v-if="buildJob.syllabus_url" class="btn ghost" :href="buildJob.syllabus_url" target="_blank" rel="noreferrer">查看 PDF 来源</a>
         </div>
         <label class="block">
           解析文本（可手工修正后重新生成）
           <textarea v-model="buildText" class="input textarea big" placeholder="pdf.js 抽取的文本" />
         </label>
-        <div class="btn-row">
-          <button class="btn" type="button" :disabled="!buildText.trim() || !!buildBusy" @click="submitBuildText">
-            用当前文本生成草稿
-          </button>
-        </div>
 
         <template v-if="buildJob.confirmed || buildJob.draft">
           <div class="form-grid">
             <label>版本号<input v-model="buildVersion" class="input" /></label>
             <label>考试年份（逗号分隔）<input v-model="buildExamYears" class="input" /></label>
           </div>
-          <h3>人工确认单元与知识点</h3>
-          <p class="small muted">解析结果可以直接增删改；标题留空的单元或知识点会在保存时忽略。已存在的同顺序单元和同编号知识点会更新，不会重复创建。</p>
-          <div v-for="(unit, unitIndex) in buildUnits" :key="unitIndex" class="draft-item">
-            <div class="form-grid">
+          <h3>大纲知识点清单</h3>
+          <p class="small muted">解析结果可以直接增删改；标题留空的单元或知识点会在保存时忽略。已存在的同顺序单元和同编号知识点会更新，不会重复创建。点击单元行或知识点行选中，再用上方按钮编辑或删除。</p>
+          <div class="btn-row">
+            <button class="btn" type="button" @click="addBuildUnit">新增单元</button>
+            <button class="btn" type="button" :disabled="!buildSelected" @click="addBuildLo">新增知识点</button>
+            <button class="btn" type="button" :disabled="!buildSelected" @click="editBuildSelected">编辑</button>
+            <button class="btn ghost danger" type="button" :disabled="!buildSelected" @click="deleteBuildSelected">删除</button>
+          </div>
+          <p v-if="buildUnits.length === 0" class="small muted">暂无单元，点「新增单元」添加。</p>
+          <div v-for="(unit, unitIndex) in buildUnits" :key="unitIndex" class="build-unit">
+            <div
+              class="build-unit-head"
+              :class="{ selected: isBuildSelected(unitIndex) }"
+              role="button"
+              tabindex="0"
+              @click="toggleBuildUnit(unitIndex)"
+              @keydown.enter="toggleBuildUnit(unitIndex)"
+            >
+              <span>{{ buildUnitOpen[unitIndex] ? '▾' : '▸' }}</span>
+              <strong>Unit {{ unit.order_index }} · {{ unit.title_en || '（未命名单元）' }}</strong>
+              <span class="small muted">（{{ unit.los.length }} 个知识点）</span>
+            </div>
+            <div v-if="isBuildEditing(unitIndex)" class="form-grid build-unit-edit">
               <label>单元顺序<input v-model.number="unit.order_index" class="input" type="number" min="0" /></label>
               <label>单元标题（英文）<input v-model="unit.title_en" class="input" /></label>
               <label>单元标题（中文，可空）<input v-model="unit.title_zh" class="input" /></label>
             </div>
-            <div v-for="(lo, loIndex) in unit.los" :key="loIndex" class="form-grid">
-              <label>知识点编号<input v-model="lo.code" class="input" :placeholder="`${buildJob.subject_code}.1.1`" /></label>
-              <label>标题（英文）<input v-model="lo.title_en" class="input" /></label>
-              <label>标题（中文，可空）<input v-model="lo.title_zh" class="input" /></label>
-              <button class="btn ghost" type="button" @click="removeBuildLo(unitIndex, loIndex)">删除该知识点</button>
+            <div v-if="buildUnitOpen[unitIndex]" class="build-table-wrap">
+              <table class="build-lo-table">
+                <thead>
+                  <tr>
+                    <th>知识点编号</th>
+                    <th>标题（英文）</th>
+                    <th>标题（中文）</th>
+                    <th>内容（Notes and examples）</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr
+                    v-for="(lo, loIndex) in unit.los"
+                    :key="loIndex"
+                    :class="{ selected: isBuildSelected(unitIndex, loIndex) }"
+                    @click="selectBuildRow(unitIndex, loIndex)"
+                  >
+                    <template v-if="isBuildEditing(unitIndex, loIndex)">
+                      <td><input v-model="lo.code" class="input" :placeholder="`${buildJob.subject_code}.1.1`" /></td>
+                      <td><input v-model="lo.title_en" class="input" /></td>
+                      <td><input v-model="lo.title_zh" class="input" /></td>
+                      <td><textarea v-model="lo.content_en" class="input build-content-edit" placeholder="Notes and examples" /></td>
+                    </template>
+                    <template v-else>
+                      <td class="build-col-code">{{ lo.code }}</td>
+                      <td>{{ lo.title_en }}</td>
+                      <td>{{ lo.title_zh || '—' }}</td>
+                      <td class="build-lo-content">{{ lo.content_en || '—' }}</td>
+                    </template>
+                  </tr>
+                  <tr v-if="unit.los.length === 0">
+                    <td colspan="4" class="small muted">暂无知识点</td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
-            <div class="btn-row">
-              <button class="btn ghost" type="button" @click="addBuildLo(unitIndex)">新增知识点</button>
-              <button class="btn ghost" type="button" @click="removeBuildUnit(unitIndex)">删除该单元</button>
-            </div>
-          </div>
-          <div class="btn-row">
-            <button class="btn ghost" type="button" @click="addBuildUnit">新增单元</button>
           </div>
           <h3>人工确认卷组</h3>
-          <p class="small muted">A2 不是独立资格，不能出现在卷组里；卷组引用的试卷必须先在试卷表存在。</p>
+          <p class="small muted">卷组 = 某个资格（IGCSE / AS / A_LEVEL）考哪些试卷的组合，例如「AS：P1,P2」。不是每个科目都需要卷组：不需要可以全部删除（留空）。解析生成草稿时会自动带出索引里已有的卷组，可在这里修改、新增或删除；发布时按资格整体替换卷组。A2 不是独立资格，不能出现在卷组里；卷组引用的试卷必须先在试卷表存在。</p>
           <div v-for="(combo, index) in buildCombos" :key="index" class="draft-item">
             <div class="form-grid">
               <label>
@@ -2157,5 +2260,83 @@ onMounted(() => {
 
 .card-toggle-title {
   display: inline;
+}
+
+.build-unit {
+  border: 1px solid #d9e2e8;
+  border-radius: 6px;
+  margin-top: 0.5rem;
+}
+
+.build-unit-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.build-unit-head.selected {
+  background: #e6f2f4;
+}
+
+.build-unit-edit {
+  padding: 0 10px 10px;
+}
+
+.build-table-wrap {
+  overflow-x: auto;
+  padding: 0 10px 10px;
+}
+
+.build-lo-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 0.9rem;
+}
+
+.build-lo-table th,
+.build-lo-table td {
+  border: 1px solid #d9e2e8;
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+  word-break: break-word;
+}
+
+.build-lo-table th {
+  background: #f4f7f9;
+  font-weight: 600;
+}
+
+.build-lo-table tbody tr {
+  cursor: pointer;
+}
+
+.build-lo-table tbody tr.selected td {
+  background: #e6f2f4;
+}
+
+.build-lo-table th:nth-child(1) { width: 14%; }
+.build-lo-table th:nth-child(2) { width: 20%; }
+.build-lo-table th:nth-child(3) { width: 16%; }
+.build-lo-table th:nth-child(4) { width: 50%; }
+
+.build-col-code {
+  white-space: nowrap;
+}
+
+.build-lo-content {
+  white-space: pre-wrap;
+}
+
+.build-content-edit {
+  min-height: 120px;
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  resize: vertical;
 }
 </style>
