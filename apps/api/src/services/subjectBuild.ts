@@ -248,6 +248,7 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
     /^=+\s*PAGE\s+\d+\s*=+$/i.test(value) ||
     /^Cambridge\b.*\bsyllabus\b/i.test(value) ||
     /^\d+\s+www\.cambridgeinternational\.org/i.test(value) ||
+    /^www\.cambridgeinternational\.org/i.test(value) ||
     /^Back to contents page\b/i.test(value);
 
   const lines = text
@@ -291,7 +292,7 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
     /^We are always looking to improve the accessibility/i.test(value) ||
     /^If you need this document in a different format/i.test(value);
 
-  /** 收集某个知识点标题下的正文整段：标题下一行到下一个知识点/单元/试卷标题（不截断） */
+  /** 收集某个知识点标题下的正文整段：标题下一行到下一个知识点/单元/试卷标题（不截断）；保留换行，还原列表/分段 */
   const collectBody = (start: number, end: number): string => {
     const parts: string[] = [];
     for (let i = start; i < end; i += 1) {
@@ -305,7 +306,7 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
       if (/^(?:Core|Extended) subject content$/i.test(line)) break;
       parts.push(line);
     }
-    return parts.join(' ').replace(/\s{2,}/g, ' ').trim();
+    return parts.join('\n').replace(/[ \t]{2,}/g, ' ').trim();
   };
 
   const ensureUnit = (key: string, title: string): BuildDraftUnit => {
@@ -379,7 +380,7 @@ export function parseSyllabusText(text: string, code: string): BuildDraft {
     if (!extra) return;
     const previous = (existing.content_en ?? '').trim();
     if (!previous) existing.content_en = extra;
-    else if (!previous.includes(extra)) existing.content_en = `${previous} ${extra}`.replace(/\s{2,}/g, ' ').trim();
+    else if (!previous.includes(extra)) existing.content_en = `${previous}\n${extra}`.replace(/[ \t]{2,}/g, ' ').trim();
   };
 
   let currentTier: 'CORE' | 'EXTENDED' | null = null;

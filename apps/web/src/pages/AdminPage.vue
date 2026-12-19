@@ -1470,10 +1470,10 @@ onMounted(() => {
           <span>{{ expandedSections['q-import'] ? '▾' : '▸' }}</span>
           <span class="card-toggle-title">导入题库</span>
         </button>
+        <template v-if="expandedSections['q-import']">
         <p class="small muted">
           支持粘贴文本、上传 PDF、图片 OCR、网页 URL、Excel 批量导入。所有入口只产出待审核草稿，审核通过才进题库。
         </p>
-        <template v-if="expandedSections['q-import']">
           <div class="form-grid">
             <label>
               科目
@@ -1660,8 +1660,8 @@ onMounted(() => {
           <span>{{ expandedSections['build-index'] ? '▾' : '▸' }}</span>
           <span class="card-toggle-title">代码索引</span>
         </button>
-        <p class="small muted">抓取 sitemap 建立代码索引（只建索引，不抓内容，不抓真题）。</p>
         <template v-if="expandedSections['build-index']">
+          <p class="small muted">抓取 sitemap 建立代码索引（只建索引，不抓内容，不抓真题）。</p>
           <div class="btn-row">
             <button class="btn primary" type="button" @click="buildIndex">开始建索引</button>
           </div>
@@ -1780,8 +1780,8 @@ onMounted(() => {
           <span>{{ expandedSections['build-import-lo'] ? '▾' : '▸' }}</span>
           <span class="card-toggle-title">导入知识点</span>
         </button>
-        <p class="small muted">把大纲/教材文本或知识点草稿导入为待审核知识点；审核通过后写入科目大纲。</p>
         <template v-if="expandedSections['build-import-lo']">
+          <p class="small muted">把大纲/教材文本或知识点草稿导入为待审核知识点；审核通过后写入科目大纲。</p>
           <div class="form-grid">
             <label>
               科目

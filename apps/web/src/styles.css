@@ -1104,6 +1104,7 @@ label.block {
 .rich-text {
   line-height: 1.7;
   font-size: 0.92rem;
+  white-space: pre-wrap;
 }
 
 .math-block {
