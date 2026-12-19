@@ -146,7 +146,25 @@ async function api<T>(path: string, init?: ApiRequestInit): Promise<T> {
   }
 }
 
+interface IndexedSubjectCode {
+  code: string;
+  title_en: string;
+  site_section: string;
+  status: string;
+}
+
 const subjects = ref<SubjectDto[]>([]);
+/** 代码索引里的全部科目代码 */
+const indexedCodes = ref<IndexedSubjectCode[]>([]);
+/** 科目代码下拉选项：已索引代码 + 科目表已有代码 */
+const subjectCodeOptions = computed(() => {
+  const map = new Map<string, string>();
+  for (const s of subjects.value) map.set(s.code, s.name_en ?? '');
+  for (const c of indexedCodes.value) if (!map.has(c.code)) map.set(c.code, c.title_en ?? '');
+  return [...map.entries()]
+    .map(([code, label]) => ({ code, label }))
+    .sort((a, b) => a.code.localeCompare(b.code));
+});
 const pendingQuestions = ref<AdminQuestion[]>([]);
 const drafts = ref<DraftItem[]>([]);
 const pendingVocab = ref<VocabItem[]>([]);
@@ -314,6 +332,12 @@ async function loadAll(): Promise<void> {
     subjects.value = data.subjects ?? [];
     if (subjects.value.length > 0 && !importSubject.value) importSubject.value = subjects.value[0].code;
     if (subjects.value.length > 0 && !newQuestion.value.subject_id) newQuestion.value.subject_id = subjects.value[0].id;
+    try {
+      const indexData = await api<{ codes: IndexedSubjectCode[] }>('/admin/subjects/index');
+      indexedCodes.value = indexData.codes ?? [];
+    } catch {
+      // 非管理员或索引为空时忽略，仍可用科目表代码
+    }
   });
   await Promise.all([loadQuestions(), loadDrafts(), loadVocab(), loadProviders(), loadImportUnits()]);
 }
@@ -1427,7 +1451,10 @@ onMounted(() => {
 
 <template>
   <section class="page">
-    <h1>管理后台</h1>
+    <div class="admin-head">
+      <h1>管理后台</h1>
+      <div v-if="isRunning" class="busy-indicator" role="status">正在执行…</div>
+    </div>
     <p v-if="!currentUser" class="muted small">未登录。请在右上角登录管理员账号。</p>
     <p v-else-if="!isAdmin" class="badge bad">当前角色 {{ currentUser.role }} 无管理权限（仅 admin 可操作）。</p>
 
@@ -1758,7 +1785,7 @@ onMounted(() => {
           <button class="btn primary build-row-btn" type="button" :disabled="!!buildBusy || isRunning" @click="startBuild">开始提取</button>
         </div>
         <datalist id="build-subject-options">
-          <option v-for="subject in subjects" :key="subject.code" :value="subject.code" />
+          <option v-for="item in subjectCodeOptions" :key="item.code" :value="item.code">{{ item.label || item.code }}</option>
         </datalist>
         <p v-if="buildBusy" class="small muted">{{ buildBusy }}</p>
         </template>
@@ -1905,7 +1932,7 @@ onMounted(() => {
             <button class="btn primary" type="button" :disabled="!importText.trim() || isRunning" @click="submitText('lo')">生成草稿</button>
           </div>
           <datalist id="import-subject-options">
-            <option v-for="subject in subjects" :key="subject.code" :value="subject.code" />
+            <option v-for="item in subjectCodeOptions" :key="item.code" :value="item.code">{{ item.label || item.code }}</option>
           </datalist>
           <label class="block">
             文本内容
@@ -1946,19 +1973,25 @@ onMounted(() => {
         <p class="small muted">
           发布后的新知识点默认 pending，学生看不到。在这里查看科目大纲，逐个点「通过」，或点「通过审核」一次通过全部待审核知识点。
         </p>
-        <div class="form-grid">
-          <label>科目代码<input v-model="outlineCode" class="input" placeholder="0580" /></label>
+        <div class="build-outline-row">
+          <label class="build-combo-field">
+            科目代码
+            <input v-model="outlineCode" class="input" list="outline-subject-options" placeholder="0580" />
+          </label>
+          <div class="btn-row outline-actions">
+            <button class="btn" type="button" @click="loadOutline">刷新大纲</button>
+            <button class="btn" type="button" :disabled="!outlineCode.trim()" @click="approveAllLos">通过审核</button>
+            <button class="btn" type="button" :disabled="outlineUnits.length === 0" @click="toggleOutlineSelectAll">
+              {{ outlineAllSelected ? '取消全选' : '全选' }}
+            </button>
+            <button class="btn ghost danger" type="button" :disabled="outlineSelectedCount === 0" @click="deleteSelectedOutline">
+              删除所选（{{ outlineSelectedCount }}）
+            </button>
+          </div>
         </div>
-        <div class="btn-row">
-          <button class="btn" type="button" @click="loadOutline">刷新大纲</button>
-          <button class="btn" type="button" :disabled="!outlineCode.trim()" @click="approveAllLos">通过审核</button>
-          <button class="btn" type="button" :disabled="outlineUnits.length === 0" @click="toggleOutlineSelectAll">
-            {{ outlineAllSelected ? '取消全选' : '全选' }}
-          </button>
-          <button class="btn ghost danger" type="button" :disabled="outlineSelectedCount === 0" @click="deleteSelectedOutline">
-            删除所选（{{ outlineSelectedCount }}）
-          </button>
-        </div>
+        <datalist id="outline-subject-options">
+          <option v-for="item in subjectCodeOptions" :key="item.code" :value="item.code">{{ item.label || item.code }}</option>
+        </datalist>
         <p v-if="outlineUnits.length === 0" class="muted small">输入科目代码并点「刷新大纲」。</p>
         <div v-for="unit in outlineUnits" :key="unit.id" class="draft-item">
           <div class="btn-row">
@@ -2241,7 +2274,6 @@ onMounted(() => {
     </template>
 
     <!-- ============ toast ============ -->
-    <div v-if="isRunning" class="busy-indicator" role="status">正在执行…</div>
     <div v-if="toast" class="toast" :class="{ error: toast.kind === 'error' }" role="status">{{ toast.text }}</div>
   </section>
 </template>
@@ -2381,15 +2413,44 @@ onMounted(() => {
   height: 36px;
 }
 
+.build-outline-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+
+.build-outline-row .build-combo-field {
+  width: 180px;
+}
+
+.outline-actions {
+  margin-top: 0;
+}
+
+.admin-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 2.1rem;
+  margin-bottom: 0.35rem;
+}
+
+.admin-head h1 {
+  margin: 0;
+}
+
 .busy-indicator {
-  position: fixed;
-  right: 1.2rem;
-  bottom: 1.6rem;
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
   background: #0f766e;
   color: #fff;
   padding: 0.4rem 0.85rem;
   border-radius: 999px;
   font-size: 0.8rem;
+  white-space: nowrap;
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
   z-index: 65;
 }

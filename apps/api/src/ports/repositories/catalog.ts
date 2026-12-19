@@ -271,6 +271,8 @@ export interface SubjectRepository {
   /** subject_codes 索引 */
   findCodeIndex(code: string): Promise<ExistingSubjectCodeRecord | null>;
   findCodeIndexEntry(code: string): Promise<SubjectCodeIndexRecord | null>;
+  /** 列出代码索引里的全部科目代码 */
+  listCodeIndex(): Promise<SubjectCodeIndexRecord[]>;
   insertCodeIndex(input: UpsertSubjectCodeInput): Promise<void>;
   updateCodeIndexSection(input: UpsertSubjectCodeInput): Promise<void>;
   touchCodeIndexCanonicalUrl(code: string, canonicalUrl: string): Promise<void>;

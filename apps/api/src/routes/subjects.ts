@@ -24,6 +24,21 @@ subjectRoutes.get('/subjects', async (c) => {
   return ok({ subjects });
 });
 
+/** 管理员：列出代码索引里的全部科目代码（供下拉选择） */
+subjectRoutes.get('/admin/subjects/index', async (c) => {
+  await requireRole(c, ['admin']);
+  const repo = c.get('ports').repositories.subjects;
+  const rows = await repo.listCodeIndex();
+  return ok({
+    codes: rows.map((row) => ({
+      code: row.code,
+      title_en: row.title_en,
+      site_section: row.site_section,
+      status: row.status,
+    })),
+  });
+});
+
 /** 管理员：抓 sitemap 建代码索引（只建索引，不抓内容） */
 subjectRoutes.post('/admin/subjects/index', async (c) => {
   await requireRole(c, ['admin']);

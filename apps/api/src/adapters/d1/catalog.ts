@@ -209,6 +209,13 @@ export class D1SubjectRepository implements SubjectRepository {
     );
   }
 
+  listCodeIndex(): Promise<SubjectCodeIndexRecord[]> {
+    return allRows<SubjectCodeIndexRecord>(
+      this.db,
+      'SELECT code, title_en, title_zh, site_section, qualifications_json, has_tier, grading_scale, canonical_url, status FROM subject_codes ORDER BY code',
+    );
+  }
+
   async insertCodeIndex(input: UpsertSubjectCodeInput): Promise<void> {
     await runSql(
       this.db,
