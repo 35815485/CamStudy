@@ -1781,7 +1781,9 @@ onMounted(() => {
           <span class="card-toggle-title">导入知识点</span>
         </button>
         <template v-if="expandedSections['build-import-lo']">
-          <p class="small muted">把大纲/教材文本或知识点草稿导入为待审核知识点；审核通过后写入科目大纲。</p>
+          <p class="small muted">
+            用来零散补充或修订科目大纲里的单个知识点（LO），不用于整份大纲建档。流程：选科目 → 粘贴文本（每块之间空一行）或填网页 URL（只接受 HTML 网页）→ 点「解析为草稿」：每块生成一条待审核草稿，第一行当作英文标题，整块内容当作正文。在「待审核知识点草稿」里给每条草稿选「所属单元」、填「知识点编号」（如 0580.1.4），点「通过入库」才会写入科目大纲，「驳回」则丢弃。新写入的知识点默认是 pending，学生看不到，要到「发布审核」里点「通过」或「通过审核」才对页面上线。注意：网页 URL 接口只抓网页，不解析 PDF；整份 0580 大纲请用上面的「科目建档」上传 PDF。
+          </p>
           <div class="form-grid">
             <label>
               科目
