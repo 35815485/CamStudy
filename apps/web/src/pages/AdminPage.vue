@@ -1658,8 +1658,8 @@ onMounted(() => {
           </div>
           <pre v-if="excelLog.length" class="payload">{{ excelLog.join('\n') }}</pre>
 
-          <p v-if="busyFor('q-import')" class="small muted" role="status">{ busyFor('q-import') }</p>
-          <p v-if="lastResult('q-import')" class="small">{ lastResult('q-import') }</p>
+          <p v-if="busyFor('q-import')" class="small muted" role="status">{{ busyFor('q-import') }}</p>
+          <p v-if="lastResult('q-import')" class="small">{{ lastResult('q-import') }}</p>
           <h3>待发布题目草稿（{{ questionDrafts.length }}）</h3>
           <p v-if="questionDrafts.length === 0" class="muted small">暂无待发布草稿。</p>
           <div v-for="draft in questionDrafts" :key="draft.id" class="draft-item">
@@ -1799,6 +1799,7 @@ onMounted(() => {
             <button class="btn primary" type="button" :disabled="isRunning || !buildIndexUrl.trim()" @click="buildIndex">开始建索引</button>
           </div>
           <p v-if="busyFor('build-index')" class="small muted" role="status">{{ busyFor('build-index') }}</p>
+          <p v-if="lastResult('build-index')" class="small">{{ lastResult('build-index') }}</p>
         </template>
       </div>
 
