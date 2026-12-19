@@ -262,6 +262,12 @@ const outlineSelected = ref<Record<string, boolean>>({});
 const outlineSelectedUnits = ref<Record<string, boolean>>({});
 const importUnits = ref<Array<{ id: string; title_en: string }>>([]);
 const loReview = ref<Record<string, { unit_id: string; code: string }>>({});
+/** 待发布清单：勾选多选 */
+const loSelected = ref<Record<string, boolean>>({});
+/** 待发布清单：按 job 分组的折叠状态（默认折叠） */
+const loGroupOpen = ref<Record<string, boolean>>({});
+/** 待发布清单：可修改的 JSON 文本（按草稿 id） */
+const loPayloadEdit = ref<Record<string, string>>({});
 
 /** 页面打开时，先加载 0580 已发布大纲的顺序和状态 */
 onMounted(() => {
@@ -631,9 +637,9 @@ async function loadDrafts(): Promise<void> {
     const data = await api<{ drafts: DraftItem[] }>('/import/drafts?status=pending');
     drafts.value = data.drafts ?? [];
     for (const draft of drafts.value) {
-      if (draft.draft_type === 'lo' && !loReview.value[draft.id]) {
-        loReview.value[draft.id] = { unit_id: '', code: '' };
-      }
+      if (draft.draft_type !== 'lo') continue;
+      if (!loReview.value[draft.id]) loReview.value[draft.id] = { unit_id: '', code: '' };
+      loPayloadEdit.value[draft.id] = JSON.stringify(draft.payload ?? {}, null, 2);
     }
   });
 }
@@ -641,17 +647,78 @@ async function loadDrafts(): Promise<void> {
 const questionDrafts = computed(() => drafts.value.filter((draft) => draft.draft_type === 'question'));
 const loDrafts = computed(() => drafts.value.filter((draft) => draft.draft_type === 'lo'));
 
-async function reviewDraft(draft: DraftItem, action: 'approve' | 'reject'): Promise<void> {
+/** 待发布清单按 job 分组，默认折叠 */
+const loDraftGroups = computed(() => {
+  const map = new Map<string, DraftItem[]>();
+  for (const draft of loDrafts.value) {
+    const key = draft.job_id || `d_${draft.id}`;
+    if (!map.has(key)) map.set(key, []);
+    map.get(key)!.push(draft);
+  }
+  return [...map.entries()].map(([key, items]) => ({ key, drafts: items }));
+});
+
+const loSelectedIds = computed(() => loDrafts.value.filter((d) => loSelected.value[d.id]).map((d) => d.id));
+const loAllSelected = computed(() => loDrafts.value.length > 0 && loDrafts.value.every((d) => loSelected.value[d.id]));
+
+function toggleLoGroup(key: string): void {
+  loGroupOpen.value = { ...loGroupOpen.value, [key]: !loGroupOpen.value[key] };
+}
+
+function toggleLoSelect(id: string): void {
+  loSelected.value = { ...loSelected.value, [id]: !loSelected.value[id] };
+}
+
+function toggleLoSelectAll(): void {
+  if (loAllSelected.value) loSelected.value = {};
+  else {
+    const all: Record<string, boolean> = {};
+    for (const d of loDrafts.value) all[d.id] = true;
+    loSelected.value = all;
+  }
+}
+
+/** 审核若干条 lo 草稿：勾选后共用「通过/驳回」；编辑过的 JSON 随 payload_patch 一并提交 */
+async function reviewLoDrafts(ids: string[], action: 'approve' | 'reject'): Promise<void> {
+  if (ids.length === 0) return;
   await guard(async () => {
-    const body: Record<string, unknown> = { action };
-    if (draft.draft_type === 'lo' && action === 'approve') {
-      const review = loReview.value[draft.id];
-      if (!review?.unit_id) throw new Error('请选择知识点所属单元');
-      if (!review.code.trim()) throw new Error('请填写知识点编号，例如 0580.1.4');
-      body.unit_id = review.unit_id;
-      body.code = review.code.trim();
+    let done = 0;
+    for (const id of ids) {
+      const draft = drafts.value.find((d) => d.id === id);
+      if (!draft || draft.draft_type !== 'lo') continue;
+      const body: Record<string, unknown> = { action };
+      if (action === 'approve') {
+        const review = loReview.value[id];
+        if (!review?.unit_id) throw new Error(`草稿 ${id}：请选择知识点所属单元`);
+        if (!review.code.trim()) throw new Error(`草稿 ${id}：请填写知识点编号，例如 0580.1.4`);
+        body.unit_id = review.unit_id;
+        body.code = review.code.trim();
+        const edit = loPayloadEdit.value[id];
+        if (edit !== undefined) {
+          let parsed: unknown = null;
+          try {
+            parsed = JSON.parse(edit);
+          } catch {
+            throw new Error(`草稿 ${id}：JSON 内容格式错误，请修正后再通过`);
+          }
+          if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+            throw new Error(`草稿 ${id}：JSON 内容必须是对象，例如 { "title_en": "..." }`);
+          }
+          body.payload_patch = parsed;
+        }
+      }
+      await api(`/admin/import-drafts/${id}`, { method: 'PATCH', json: body });
+      done += 1;
     }
-    await api(`/admin/import-drafts/${draft.id}`, { method: 'PATCH', json: body });
+    message.value = `已${action === 'approve' ? '通过入库' : '驳回'} ${done} 条草稿`;
+    await loadDrafts();
+  });
+}
+
+async function reviewDraft(draft: DraftItem, action: 'approve' | 'reject'): Promise<void> {
+  if (draft.draft_type === 'lo') return reviewLoDrafts([draft.id], action);
+  await guard(async () => {
+    await api(`/admin/import-drafts/${draft.id}`, { method: 'PATCH', json: { action } });
     message.value = `草稿 ${draft.id} 已${action === 'approve' ? '通过入库' : '驳回'}`;
     await loadDrafts();
   });
@@ -2031,27 +2098,71 @@ onMounted(() => {
           </label>
           <h3>待发布清单（{{ loDrafts.length }}）</h3>
           <p v-if="loDrafts.length === 0" class="muted small">暂无待发布草稿。</p>
-          <div v-for="draft in loDrafts" :key="draft.id" class="draft-item">
-            <div class="small muted">{{ draft.id }} · {{ draft.draft_type }} · {{ draft.payload?.source_type === 'past_paper' ? '真题' : '练习题' }} · job {{ draft.job_id }}</div>
-            <pre class="payload">{{ JSON.stringify(draft.payload, null, 2) }}</pre>
-            <div v-if="draft.draft_type === 'lo' && loReview[draft.id]" class="form-grid">
-              <label>
-                所属单元
-                <select v-model="loReview[draft.id].unit_id" class="input">
-                  <option value="">请选择单元</option>
-                  <option v-for="unit in importUnits" :key="unit.id" :value="unit.id">{{ unit.title_en }}</option>
-                </select>
-              </label>
-              <label>
-                知识点编号
-                <input v-model="loReview[draft.id].code" class="input" :placeholder="`${importSubject}.1.4`" />
-              </label>
-            </div>
+          <template v-else>
+            <p class="small muted">按 job 分组，默认折叠；点组标题展开后，勾选前面的框多选，再点「通过所选」或「驳回所选」。</p>
             <div class="btn-row">
-              <button class="btn primary" type="button" @click="reviewDraft(draft, 'approve')">通过入库</button>
-              <button class="btn ghost" type="button" @click="reviewDraft(draft, 'reject')">驳回</button>
+              <button class="btn" type="button" @click="toggleLoSelectAll">{{ loAllSelected ? '取消全选' : '全选' }}</button>
+              <button
+                class="btn primary"
+                type="button"
+                :disabled="loSelectedIds.length === 0 || isRunning"
+                @click="reviewLoDrafts(loSelectedIds, 'approve')"
+              >
+                通过所选（{{ loSelectedIds.length }}）
+              </button>
+              <button
+                class="btn ghost"
+                type="button"
+                :disabled="loSelectedIds.length === 0 || isRunning"
+                @click="reviewLoDrafts(loSelectedIds, 'reject')"
+              >
+                驳回所选（{{ loSelectedIds.length }}）
+              </button>
             </div>
-          </div>
+            <div v-for="group in loDraftGroups" :key="group.key" class="draft-item">
+              <div
+                class="build-unit-head"
+                role="button"
+                tabindex="0"
+                @click="toggleLoGroup(group.key)"
+                @keydown.enter="toggleLoGroup(group.key)"
+              >
+                <span>{{ loGroupOpen[group.key] ? '▾' : '▸' }}</span>
+                <strong>job {{ group.key }}</strong>
+                <span class="small muted">（{{ group.drafts.length }} 条）</span>
+              </div>
+              <template v-if="loGroupOpen[group.key]">
+                <div v-for="draft in group.drafts" :key="draft.id" class="draft-item">
+                  <div class="btn-row" style="margin-top: 0;">
+                    <input
+                      type="checkbox"
+                      :checked="!!loSelected[draft.id]"
+                      :aria-label="`选择草稿 ${draft.id}`"
+                      @change="toggleLoSelect(draft.id)"
+                    />
+                    <span class="small muted">{{ draft.id }} · {{ draft.draft_type }} · {{ draft.payload?.source_type === 'past_paper' ? '真题' : '练习题' }} · job {{ draft.job_id }}</span>
+                  </div>
+                  <label class="block">
+                    JSON 内容（可修改）
+                    <textarea v-model="loPayloadEdit[draft.id]" class="input textarea" spellcheck="false" />
+                  </label>
+                  <div v-if="draft.draft_type === 'lo' && loReview[draft.id]" class="form-grid">
+                    <label>
+                      所属单元
+                      <select v-model="loReview[draft.id].unit_id" class="input">
+                        <option value="">请选择单元</option>
+                        <option v-for="unit in importUnits" :key="unit.id" :value="unit.id">{{ unit.title_en }}</option>
+                      </select>
+                    </label>
+                    <label>
+                      知识点编号
+                      <input v-model="loReview[draft.id].code" class="input" :placeholder="`${importSubject}.1.4`" />
+                    </label>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </template>
         </template>
       </div>
 
