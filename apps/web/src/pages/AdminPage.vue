@@ -1187,84 +1187,63 @@ function removeBuildCombo(index: number): void {
   buildCombos.value.splice(index, 1);
 }
 
-/** M13 第三步：人工确认版本与卷组 */
-async function saveBuildDraft(): Promise<void> {
+function buildDraftPayload() {
+  const paperCombos = buildCombos.value
+    .map((combo) => ({
+      qualification: combo.qualification,
+      papers: combo.papers
+        .split(',')
+        .map((paper) => paper.trim().toUpperCase())
+        .filter(Boolean),
+    }))
+    .filter((combo) => combo.papers.length > 0);
+  const units = buildUnits.value
+    .map((unit, index) => ({
+      key: unit.key.trim() || String(index + 1),
+      title_en: unit.title_en.trim(),
+      title_zh: unit.title_zh.trim() || undefined,
+      order_index: Number(unit.order_index ?? index + 1),
+      los: unit.los
+        .filter((lo) => lo.code.trim() && lo.title_en.trim())
+        .map((lo) => ({
+          code: lo.code.trim(),
+          title_en: lo.title_en.trim(),
+          title_zh: lo.title_zh.trim() || undefined,
+          ...(lo.tier_scope ? { tier_scope: lo.tier_scope } : {}),
+          ...(lo.content_stage ? { content_stage: lo.content_stage } : {}),
+          ...(lo.content_en ? { content_en: lo.content_en } : {}),
+        })),
+    }))
+    .filter((unit) => unit.title_en);
+  return {
+    syllabus_version: buildVersion.value.trim()
+      ? {
+          version: buildVersion.value.trim(),
+          exam_years: buildExamYears.value
+            .split(',')
+            .map((year) => year.trim())
+            .filter(Boolean),
+        }
+      : undefined,
+    units,
+    paper_combos: paperCombos,
+  };
+}
+
+/** 保存并发布：先保存当前修改到草稿，再写入正式表（新 LO 仍是 pending） */
+async function publishBuild(): Promise<void> {
   const job = buildJob.value;
   if (!job) return;
   await guard(async () => {
-    const paperCombos = buildCombos.value
-      .map((combo) => ({
-        qualification: combo.qualification,
-        papers: combo.papers
-          .split(',')
-          .map((paper) => paper.trim().toUpperCase())
-          .filter(Boolean),
-      }))
-      .filter((combo) => combo.papers.length > 0);
-    const units = buildUnits.value
-      .map((unit, index) => ({
-        key: unit.key.trim() || String(index + 1),
-        title_en: unit.title_en.trim(),
-        title_zh: unit.title_zh.trim() || undefined,
-        order_index: Number(unit.order_index ?? index + 1),
-        los: unit.los
-          .filter((lo) => lo.code.trim() && lo.title_en.trim())
-          .map((lo) => ({
-            code: lo.code.trim(),
-            title_en: lo.title_en.trim(),
-            title_zh: lo.title_zh.trim() || undefined,
-            ...(lo.tier_scope ? { tier_scope: lo.tier_scope } : {}),
-            ...(lo.content_stage ? { content_stage: lo.content_stage } : {}),
-            ...(lo.content_en ? { content_en: lo.content_en } : {}),
-          })),
-      }))
-      .filter((unit) => unit.title_en);
-    const data = await api<{ draft: BuildDraft }>(`/admin/subjects/build/${job.id}`, {
+    await api<{ draft: BuildDraft }>(`/admin/subjects/build/${job.id}`, {
       method: 'PATCH',
-      json: {
-        syllabus_version: buildVersion.value.trim()
-          ? {
-              version: buildVersion.value.trim(),
-              exam_years: buildExamYears.value
-                .split(',')
-                .map((year) => year.trim())
-                .filter(Boolean),
-            }
-          : undefined,
-        units,
-        paper_combos: paperCombos,
-      },
+      json: buildDraftPayload(),
     });
-    buildJob.value = { ...job, confirmed: data.draft, status: 'previewed' };
-    buildUnits.value = (data.draft.units ?? []).map((unit) => ({
-      key: unit.key,
-      title_en: unit.title_en,
-      title_zh: unit.title_zh ?? '',
-      order_index: unit.order_index,
-      los: (unit.los ?? []).map((lo) => ({
-        code: lo.code,
-        title_en: lo.title_en,
-        title_zh: lo.title_zh ?? '',
-        tier_scope: lo.tier_scope ?? null,
-        content_stage: lo.content_stage ?? null,
-        content_en: lo.content_en ?? '',
-      })),
-    }));
-    buildSelected.value = null;
-    buildEditing.value = null;
-    message.value = '草稿已保存（pending 状态），确认无误后可发布。';
-  });
-}
-
-/** M13 第四步：发布（写 units / LOs / 试卷表 / 卷组，新 LO 仍是 pending） */
-async function publishBuild(): Promise<void> {
-  if (!buildJob.value) return;
-  await guard(async () => {
-    const data = await api<Record<string, unknown>>(`/admin/subjects/build/${buildJob.value?.id}/publish`, {
+    const data = await api<Record<string, unknown>>(`/admin/subjects/build/${job.id}/publish`, {
       method: 'POST',
     });
     message.value = `已发布：${JSON.stringify(data)}`;
-    const detail = await api<{ job: BuildJob }>(`/admin/subjects/build/${buildJob.value?.id}`);
+    const detail = await api<{ job: BuildJob }>(`/admin/subjects/build/${job.id}`);
     syncBuildForm(detail.job);
     outlineCode.value = detail.job.subject_code;
     await reloadOutline();
@@ -1871,17 +1850,15 @@ onMounted(() => {
           </div>
           <div class="btn-row">
             <button class="btn ghost" type="button" @click="addBuildCombo">新增卷组</button>
-            <button class="btn primary" type="button" :disabled="!!buildBusy" @click="saveBuildDraft">保存人工确认</button>
             <button
               class="btn primary"
               type="button"
               :disabled="!!buildBusy || buildJob.status === 'published'"
               @click="publishBuild"
             >
-              发布
+              保存并发布
             </button>
           </div>
-          <pre class="payload">{{ JSON.stringify({ units: buildUnits, papers: (buildJob.confirmed ?? buildJob.draft)?.papers, combos: buildCombos }, null, 2) }}</pre>
         </template>
         </template>
       </div>
