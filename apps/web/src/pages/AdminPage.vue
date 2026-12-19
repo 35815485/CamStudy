@@ -43,6 +43,7 @@ interface VocabItem {
   subject_code: string | null;
   status: string;
   translation_status: string;
+  sources?: Array<{ source_type: string; source_id: string; excerpt_en: string | null }>;
 }
 
 interface ProviderItem {
@@ -164,6 +165,13 @@ const subjectCodeOptions = computed(() => {
     .map(([code, label]) => ({ code, label }))
     .sort((a, b) => a.code.localeCompare(b.code));
 });
+/** 科目代码下拉选项：确保当前已选值也在列表里（未建索引时也能显示） */
+function subjectOptionsWith(current: string): Array<{ code: string; label: string }> {
+  if (current && !subjectCodeOptions.value.some((o) => o.code === current)) {
+    return [{ code: current, label: '' }, ...subjectCodeOptions.value];
+  }
+  return subjectCodeOptions.value;
+}
 const pendingQuestions = ref<AdminQuestion[]>([]);
 const drafts = ref<DraftItem[]>([]);
 const pendingVocab = ref<VocabItem[]>([]);
@@ -185,6 +193,8 @@ const importUrl = ref('');
 const importSubject = ref('');
 /** 导入题目分类：练习题 / 真题 */
 const importKind = ref<'practice' | 'past_paper'>('practice');
+/** 导入题库子页签：PDF / 图片 OCR / Excel / 网址解析 */
+const importMode = ref<'pdf' | 'ocr' | 'excel' | 'url'>('pdf');
 //** 待发布题目多选 */
 const questionSelected = ref<Record<string, boolean>>({});
 const uploadJobId = ref('');
@@ -585,14 +595,14 @@ async function fetchImportUrl(): Promise<void> {
 
 /** 网页 URL 导入：服务端抓 HTML 转文本后解析为待发布草稿 */
 async function submitUrl(target: 'question' | 'lo' = 'question'): Promise<void> {
-  await guard(async () => {
+  await runCard('q-import', '正在解析网页…', async () => {
     const data = await api<{ job_id: string; drafts: DraftItem[] }>('/import/url', {
       method: 'POST',
       json: { url: importUrl.value.trim(), subject_code: importSubject.value, target, question_kind: importKind.value },
     });
     importUrl.value = '';
-    message.value = `从网页解析出 ${data.drafts.length} 条草稿（job ${data.job_id}）`;
     await loadDrafts();
+    return `从网页解析出 ${data.drafts.length} 条草稿（job ${data.job_id}）`;
   });
 }
 
@@ -869,14 +879,18 @@ async function extractVocab(): Promise<void> {
   await runCard('v-extract', '正在提取术语…', async () => {
     const payload: Record<string, unknown> = { code, scope: 'all' };
     if (vocabExtractUrl.value.trim()) payload.url = vocabExtractUrl.value.trim();
-    const data = await api<{ created: number; skipped_existing: number; sources_added?: number; note?: string }>(
-      '/admin/vocab/extract',
-      { method: 'POST', json: payload },
-    );
+    const data = await api<{
+      created: number;
+      skipped_existing: number;
+      sources_added?: number;
+      note?: string;
+      created_terms?: string[];
+    }>('/admin/vocab/extract', { method: 'POST', json: payload });
     await loadVocab();
+    const createdList = data.created_terms?.length ? `。新增词条：${data.created_terms.join('、')}` : '';
     return (
       data.note ??
-      `提取完成：新增 ${data.created}，已存在 ${data.skipped_existing}${data.sources_added !== undefined ? `，新增例句 ${data.sources_added}` : ''}`
+      `提取完成：新增 ${data.created}，已存在 ${data.skipped_existing}${data.sources_added !== undefined ? `，新增例句 ${data.sources_added}` : ''}${createdList}`
     );
   });
 }
@@ -1609,7 +1623,7 @@ onMounted(() => {
       <div class="card">
         <button class="card-toggle" type="button" @click="toggleSection('q-new')">
           <span>{{ expandedSections['q-new'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">新建题目（入库为 pending）</span>
+          <span class="card-toggle-title">新建题目</span>
         </button>
         <template v-if="expandedSections['q-new']">
         <div class="form-grid">
@@ -1704,7 +1718,7 @@ onMounted(() => {
         </button>
         <template v-if="expandedSections['q-import']">
         <p class="small muted">
-          支持粘贴文本、上传 PDF、图片 OCR、网页 URL、Excel 批量导入。所有入口只产出待发布草稿，审核通过才进题库。
+          四种入口：导入 PDF、导入图片 OCR、导入 Excel、导入网址解析。所有入口只产出待发布草稿，审核通过才进题库。
         </p>
           <div class="form-grid">
             <label>
@@ -1720,49 +1734,63 @@ onMounted(() => {
                 <option value="past_paper">真题</option>
               </select>
             </label>
-            <label>
-              PDF（≤5MB，浏览器解析后填入下方文本框）
-              <input class="input" type="file" accept="application/pdf" @change="uploadFile" />
-            </label>
-            <label>
-              图片 OCR（浏览器本地识别英文，需联网加载引擎）
-              <input class="input" type="file" accept="image/*" :disabled="ocrBusy" @change="runOcr" />
-            </label>
           </div>
-          <p v-if="ocrBusy" class="small muted">识别中：{{ ocrStatus }}</p>
-          <p v-else-if="ocrConfidence !== null" class="small muted">上次 OCR 置信度：{{ ocrConfidence }}%</p>
-          <p v-if="uploadJobId" class="small muted">已上传 job：{{ uploadJobId }}</p>
-          <div class="btn-row">
+          <div class="tabs">
+            <button class="tab" :class="{ active: importMode === 'pdf' }" type="button" @click="importMode = 'pdf'">导入 PDF</button>
+            <button class="tab" :class="{ active: importMode === 'ocr' }" type="button" @click="importMode = 'ocr'">导入图片 OCR</button>
+            <button class="tab" :class="{ active: importMode === 'excel' }" type="button" @click="importMode = 'excel'">导入 Excel</button>
+            <button class="tab" :class="{ active: importMode === 'url' }" type="button" @click="importMode = 'url'">导入网址解析</button>
+          </div>
+
+          <label v-if="importMode === 'pdf'" class="block">
+            PDF（≤5MB，只留存原始文件到 R2）
+            <input class="input" type="file" accept="application/pdf" @change="uploadFile" />
+          </label>
+          <p v-if="importMode === 'pdf' && uploadJobId" class="small muted">已上传 job：{{ uploadJobId }}。PDF 文本请在本地/浏览器提取后粘贴到下方文本框，再点「解析为草稿」。</p>
+
+          <label v-if="importMode === 'ocr'" class="block">
+            图片 OCR（浏览器本地识别英文，需联网加载引擎）
+            <input class="input" type="file" accept="image/*" :disabled="ocrBusy" @change="runOcr" />
+          </label>
+          <p v-if="importMode === 'ocr' && ocrBusy" class="small muted">识别中：{{ ocrStatus }}</p>
+          <p v-else-if="importMode === 'ocr' && ocrConfidence !== null" class="small muted">上次 OCR 置信度：{{ ocrConfidence }}%</p>
+
+          <div v-if="importMode === 'url'" class="btn-row">
             <input v-model="importUrl" class="input" placeholder="网页 URL（如校长/题库页面）" />
             <button class="btn" type="button" :disabled="!importUrl.trim()" @click="submitUrl('question')">从网页解析为草稿</button>
           </div>
-          <label class="block">
-            文本内容
-            <textarea v-model="importText" class="input textarea big" placeholder="题干 / 选项 / Answer / Mark scheme / (2 marks)" />
-          </label>
-          <div class="btn-row">
-            <button class="btn primary" type="button" :disabled="!importText.trim()" @click="submitText('question')">解析为草稿</button>
-            <button class="btn ghost" type="button" @click="loadDrafts">刷新草稿</button>
-          </div>
+          <template v-if="importMode === 'pdf' || importMode === 'ocr'">
+            <label class="block">
+              文本内容
+              <textarea v-model="importText" class="input textarea big" placeholder="题干 / 选项 / Answer / Mark scheme / (2 marks)" />
+            </label>
+            <div class="btn-row">
+              <button class="btn primary" type="button" :disabled="!importText.trim()" @click="submitText('question')">解析为草稿</button>
+            </div>
+          </template>
 
-          <h3>Excel 批量导入（固定列模板）</h3>
-          <p class="small muted">
-            浏览器 SheetJS 解析后逐题调用 /questions 校验；多选题选项用 <code>|</code> 分隔，得分点用
-            <code>|</code> 分隔、条内用 <code>::分数</code>。任一行失败只记日志，不影响其它行。
-          </p>
-          <p class="small muted">列：{{ EXCEL_HEADERS.join(' / ') }}</p>
-          <div class="btn-row">
-            <button class="btn ghost" type="button" @click="downloadExcelTemplate">下载模板</button>
-            <input class="input" type="file" accept=".xlsx,.xls,.csv" @change="readExcel" />
-            <button class="btn primary" type="button" :disabled="excelBusy || excelRows.length === 0" @click="importExcel">
-              {{ excelBusy ? '导入中…' : `导入 ${excelRows.length} 行` }}
-            </button>
-          </div>
-          <pre v-if="excelLog.length" class="payload">{{ excelLog.join('\n') }}</pre>
+          <template v-if="importMode === 'excel'">
+            <p class="small muted">
+              浏览器 SheetJS 解析后逐题调用 /questions 校验；多选题选项用 <code>|</code> 分隔，得分点用
+              <code>|</code> 分隔、条内用 <code>::分数</code>。任一行失败只记日志，不影响其它行。
+            </p>
+            <p class="small muted">列：{{ EXCEL_HEADERS.join(' / ') }}</p>
+            <div class="btn-row">
+              <button class="btn ghost" type="button" @click="downloadExcelTemplate">下载模板</button>
+              <input class="input" type="file" accept=".xlsx,.xls,.csv" @change="readExcel" />
+              <button class="btn primary" type="button" :disabled="excelBusy || excelRows.length === 0" @click="importExcel">
+                {{ excelBusy ? '导入中…' : `导入 ${excelRows.length} 行` }}
+              </button>
+            </div>
+            <pre v-if="excelLog.length" class="payload">{{ excelLog.join('\n') }}</pre>
+          </template>
 
           <p v-if="busyFor('q-import')" class="small card-busy" role="status">{{ busyFor('q-import') }}</p>
           <p v-if="lastResult('q-import')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('q-import') }">{{ lastResult('q-import') }}</p>
-          <h3>待发布题目草稿（{{ questionDrafts.length }}）</h3>
+          <div class="btn-row">
+            <h3>待发布题目草稿（{{ questionDrafts.length }}）</h3>
+            <button class="btn ghost" type="button" @click="loadDrafts">刷新草稿</button>
+          </div>
           <p v-if="questionDrafts.length === 0" class="muted small">暂无待发布草稿。</p>
           <div v-for="draft in questionDrafts" :key="draft.id" class="draft-item">
             <div class="small muted">{{ draft.id }} · {{ draft.draft_type }} · {{ draft.payload?.source_type === 'past_paper' ? '真题' : '练习题' }} · job {{ draft.job_id }}</div>
@@ -1918,7 +1946,9 @@ onMounted(() => {
         <div class="build-main-row">
           <label class="build-combo-field">
             科目代码
-            <input v-model="buildCode" class="input" list="build-subject-options" placeholder="9709" />
+            <select v-model="buildCode" class="input">
+              <option v-for="item in subjectOptionsWith(buildCode)" :key="item.code" :value="item.code">{{ item.code }}{{ item.label ? ' · ' + item.label : '' }}</option>
+            </select>
           </label>
           <label class="build-combo-field">主页 URL（可空）<input v-model="buildHomepage" class="input" placeholder="索引无 canonical_url 时填写" /></label>
           <label class="build-combo-field">Syllabus PDF URL（可空）<input v-model="buildSyllabus" class="input" placeholder="主页找不到 PDF 时直接给地址" /></label>
@@ -1927,9 +1957,6 @@ onMounted(() => {
         </div>
         <p v-if="busyFor('build-main')" class="small card-busy" role="status">{{ busyFor('build-main') }}</p>
         <p v-if="lastResult('build-main')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('build-main') }">{{ lastResult('build-main') }}</p>
-        <datalist id="build-subject-options">
-          <option v-for="item in subjectCodeOptions" :key="item.code" :value="item.code">{{ item.label || item.code }}</option>
-        </datalist>
 
         <template v-if="buildJob">
         <div class="tabs">
@@ -2082,7 +2109,9 @@ onMounted(() => {
           <div class="build-import-row">
             <label class="build-combo-field">
               科目
-              <input v-model="importSubject" class="input" list="import-subject-options" placeholder="0460" @change="loadImportUnits" />
+              <select v-model="importSubject" class="input" @change="loadImportUnits">
+                <option v-for="item in subjectOptionsWith(importSubject)" :key="item.code" :value="item.code">{{ item.code }}{{ item.label ? ' · ' + item.label : '' }}</option>
+              </select>
             </label>
             <label class="build-combo-field">
               网页 URL（含知识点/大纲）
@@ -2093,9 +2122,6 @@ onMounted(() => {
           </div>
           <p v-if="busyFor('build-import-lo')" class="small card-busy" role="status">{{ busyFor('build-import-lo') }}</p>
           <p v-if="lastResult('build-import-lo')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('build-import-lo') }">{{ lastResult('build-import-lo') }}</p>
-          <datalist id="import-subject-options">
-            <option v-for="item in subjectCodeOptions" :key="item.code" :value="item.code">{{ item.label || item.code }}</option>
-          </datalist>
           <label class="block">
             文本内容
             <textarea v-model="importText" class="input textarea big" placeholder="知识点编号 / 标题 / 正文" />
@@ -2184,7 +2210,9 @@ onMounted(() => {
         <div class="build-outline-row">
           <label class="build-combo-field">
             科目代码
-            <input v-model="outlineCode" class="input" list="outline-subject-options" placeholder="0580" />
+            <select v-model="outlineCode" class="input">
+              <option v-for="item in subjectOptionsWith(outlineCode)" :key="item.code" :value="item.code">{{ item.code }}{{ item.label ? ' · ' + item.label : '' }}</option>
+            </select>
           </label>
           <div class="btn-row outline-actions">
             <button class="btn" type="button" @click="loadOutline">刷新大纲</button>
@@ -2197,9 +2225,6 @@ onMounted(() => {
             </button>
           </div>
         </div>
-        <datalist id="outline-subject-options">
-          <option v-for="item in subjectCodeOptions" :key="item.code" :value="item.code">{{ item.label || item.code }}</option>
-        </datalist>
         <p v-if="outlineUnits.length === 0" class="muted small">输入科目代码并点「刷新大纲」。</p>
         <div v-for="unit in outlineUnits" :key="unit.id" class="draft-item">
           <div class="btn-row">
@@ -2309,20 +2334,21 @@ onMounted(() => {
           <label class="build-combo-field">
             科目代码
             <select v-model="vocabExtractCode" class="input">
-              <option v-for="item in subjectCodeOptions" :key="item.code" :value="item.code">{{ item.code }}</option>
+              <option v-for="item in subjectOptionsWith(vocabExtractCode)" :key="item.code" :value="item.code">{{ item.code }}{{ item.label ? ' · ' + item.label : '' }}</option>
             </select>
           </label>
           <label class="build-combo-field">
             链接地址（可空，填网页地址，不是 PDF）
             <input v-model="vocabExtractUrl" class="input" placeholder="https://..." />
           </label>
-          <button class="btn ghost build-row-btn" type="button" @click="loadVocab">刷新</button>
         </div>
+        <p class="small muted">填 HTML 页面地址，不是 PDF。填了只抓取该网页文本抽取术语；留空则扫描该科目的大纲与题目。</p>
         <div class="btn-row">
           <button class="btn primary" type="button" :disabled="!!busyFor('v-extract')" @click="extractVocab">提取术语</button>
         </div>
         <p v-if="busyFor('v-extract')" class="small card-busy" role="status">{{ busyFor('v-extract') }}</p>
         <p v-if="lastResult('v-extract')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('v-extract') }">{{ lastResult('v-extract') }}</p>
+        <p class="small muted">新增词条是 pending，需要到下方「待校对词条」点「通过」才对页面上线；新增例句挂在对应词条的出处里。</p>
         </template>
       </div>
       <div class="card">
@@ -2351,6 +2377,9 @@ onMounted(() => {
             {{ item.id }} · {{ item.subject_code ?? '—' }} · {{ item.translation_status }}
           </div>
           <p class="small"><strong>{{ item.term_en }}</strong> · {{ item.term_zh }}</p>
+          <ul v-if="item.sources?.length" class="small muted vocab-examples">
+            <li v-for="(src, i) in item.sources" :key="i">〔{{ src.source_type }}〕{{ src.excerpt_en }}</li>
+          </ul>
           <div class="btn-row">
             <button class="btn primary" type="button" @click="reviewVocab(item.id, 'approved')">通过</button>
             <button class="btn ghost" type="button" @click="reviewVocab(item.id, 'rejected')">驳回</button>
@@ -2513,6 +2542,17 @@ onMounted(() => {
 
 .card-toggle-title {
   display: inline;
+}
+
+.vocab-examples {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+}
+
+.vocab-examples li {
+  overflow-wrap: anywhere;
+  line-height: 1.5;
 }
 
 .build-unit {

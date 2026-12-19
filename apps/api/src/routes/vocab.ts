@@ -35,14 +35,21 @@ vocabRoutes.get('/vocab', async (c) => {
   const params = Object.fromEntries(new URL(c.req.url).searchParams.entries());
   const query = parseQuery(params, vocabQuerySchema);
 
-  const rows = await c.get('ports').repositories.vocab.list({
+  const repo = c.get('ports').repositories.vocab;
+  const rows = await repo.list({
     onlyApproved: !isStaff,
     status: query.status,
     subjectCode: query.subject_code,
     q: query.q,
     limit: query.limit ?? 300,
   });
-  return ok({ vocab: rows.map(mapVocab), total: rows.length });
+  // 管理端需要看到词条的出处/例句（提取时写入 vocab_sources），学生端不返回
+  const vocab = await Promise.all(
+    rows.map(async (row) =>
+      isStaff ? { ...mapVocab(row), sources: await repo.listSources(row.id) } : mapVocab(row),
+    ),
+  );
+  return ok({ vocab, total: rows.length });
 });
 
 vocabRoutes.get('/vocab/:id', async (c) => {
