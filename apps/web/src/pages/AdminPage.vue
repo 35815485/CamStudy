@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { api as rawApi, type ApiRequestInit } from '../api';
 import { currentUser, refreshSession } from '../lib/session';
 import { extractPdfText } from '../lib/pdfText';
@@ -133,7 +133,6 @@ function showToast(text: string, kind: 'ok' | 'error' = 'ok'): void {
   toastTimer = setTimeout(() => { toast.value = null; }, 3200);
 }
 
-/** 全局执行状态：接口请求或耗时操作进行中时，显示「正在执行…」提示 */
 const pendingRequests = ref(0);
 const pendingOps = ref(0);
 const isRunning = computed(() => pendingRequests.value > 0 || pendingOps.value > 0);
@@ -186,7 +185,7 @@ const importUrl = ref('');
 const importSubject = ref('');
 /** 导入题目分类：练习题 / 真题 */
 const importKind = ref<'practice' | 'past_paper'>('practice');
-/** 待审核题目多选 */
+//** 待发布题目多选 */
 const questionSelected = ref<Record<string, boolean>>({});
 const uploadJobId = ref('');
 const ocrBusy = ref(false);
@@ -303,6 +302,37 @@ const excelRows = ref<Array<Record<string, unknown>>>([]);
 const excelLog = ref<string[]>([]);
 const excelBusy = ref(false);
 
+const cardState = reactive({
+  busy: {} as Record<string, string>,
+  result: {} as Record<string, string>,
+});
+
+/** 当前卡片的执行文案；空字符串表示没有正在执行 */
+function busyFor(key: string): string {
+  return cardState.busy[key] ?? '';
+}
+
+/** 当前卡片的最后一条结果（成功或失败） */
+function lastResult(key: string): string {
+  return cardState.result[key] ?? '';
+}
+
+/** 标注某次操作：开始时显示「执行中」，结束时显示结果（成功或失败） */
+function runCard(key: string, busyText: string, action: () => Promise<unknown>): Promise<void> {
+  cardState.busy[key] = busyText;
+  cardState.result[key] = '';
+  return action().then(
+    (value) => {
+      cardState.result[key] = typeof value === 'string' ? value : '完成';
+    },
+    (e: unknown) => {
+      cardState.result[key] = `失败：${e instanceof Error ? e.message : '未知错误'}`;
+    },
+  ).finally(() => {
+    cardState.busy[key] = '';
+  });
+}
+
 async function guard<T>(action: () => Promise<T>): Promise<T | null> {
   error.value = '';
   message.value = '';
@@ -385,7 +415,7 @@ function toggleQuestionSelectAll(): void {
   questionSelected.value = next;
 }
 
-/** 待审核题目按科目分组（默认折叠） */
+/** 待发布题目按科目分组（默认折叠） */
 const pendingSubjectExpanded = ref<Record<string, boolean>>({});
 function togglePendingSubject(subjectId: string): void {
   pendingSubjectExpanded.value = { ...pendingSubjectExpanded.value, [subjectId]: !pendingSubjectExpanded.value[subjectId] };
@@ -486,7 +516,7 @@ async function createQuestion(): Promise<void> {
 }
 
 async function submitText(target: 'question' | 'lo' = 'question'): Promise<void> {
-  await guard(async () => {
+  await runCard(target === 'lo' ? 'build-import-lo' : 'q-import', '正在解析文本…', async () => {
     const data = await api<{ job_id: string; drafts: DraftItem[] }>('/import/text', {
       method: 'POST',
       json: {
@@ -500,22 +530,24 @@ async function submitText(target: 'question' | 'lo' = 'question'): Promise<void>
     });
     message.value = `解析出 ${data.drafts.length} 条草稿（job ${data.job_id}）`;
     await loadDrafts();
+    return `解析出 ${data.drafts.length} 条草稿（job ${data.job_id}）`;
   });
 }
 
 /** 网页解析：只把网页正文填入文本框，不生成草稿 */
 async function fetchImportUrl(): Promise<void> {
-  await guard(async () => {
+  await runCard('build-import-lo', '正在解析网页…', async () => {
     const data = await api<{ text: string }>('/import/page-text', {
       method: 'POST',
       json: { url: importUrl.value.trim(), target: 'lo' },
     });
     importText.value = data.text;
     message.value = `已获取网页文本（${data.text.length} 字），请核对后点「生成草稿」`;
+    return `已获取网页文本（${data.text.length} 字）。`;
   });
 }
 
-/** 网页 URL 导入：服务端抓 HTML 转文本后解析为待审核草稿 */
+/** 网页 URL 导入：服务端抓 HTML 转文本后解析为待发布草稿 */
 async function submitUrl(target: 'question' | 'lo' = 'question'): Promise<void> {
   await guard(async () => {
     const data = await api<{ job_id: string; drafts: DraftItem[] }>('/import/url', {
@@ -883,9 +915,11 @@ async function loadLogs(): Promise<void> {
 }
 
 async function buildIndex(): Promise<void> {
-  await guard(async () => {
+  await runCard('build-index', '正在建立索引…', async () => {
     const data = await api<Record<string, unknown>>('/admin/subjects/index', { method: 'POST' });
-    message.value = `索引构建完成：${JSON.stringify(data)}`;
+    const text = `索引构建完成：${JSON.stringify(data)}`;
+    message.value = text;
+    return text;
   });
 }
 
@@ -1031,7 +1065,7 @@ async function approveAllLos(): Promise<void> {
       method: 'POST',
     });
     await reloadOutline();
-    message.value = `已通过 ${data.approved} 个待审核知识点。`;
+    message.value = `已通过 ${data.approved} 个待发布知识点。`;
   });
 }
 
@@ -1171,7 +1205,7 @@ async function deleteLo(lo: OutlineLo): Promise<void> {
 
 /** M13 第一步：代码命中索引 → 抓主页 → 取 syllabus PDF → 存 R2 */
 async function startBuild(): Promise<void> {
-  await guard(async () => {
+  await runCard('build-main', '正在抓取主页与 syllabus PDF…', async () => {
     buildBusy.value = '正在抓取主页与 syllabus PDF…';
     const data = await api<{ build: { job_id: string } }>(`/admin/subjects/${buildCode.value.trim()}/build`, {
       method: 'POST',
@@ -1185,28 +1219,28 @@ async function startBuild(): Promise<void> {
     syncBuildForm(detail.job);
     message.value = `建档任务 ${data.build.job_id} 已创建，PDF 已存 R2。`;
     expandedSections.value = { ...expandedSections.value, 'build-job': true };
+    return '建档任务已创建，PDF 已存 R2。';
   });
-  buildBusy.value = '';
 }
 
 /** M13 第二步：浏览器 pdf.js 解析 PDF 文本，只填入文本框，不生成草稿 */
 async function parseBuildPdf(): Promise<void> {
   if (!buildJob.value) return;
-  await guard(async () => {
+  await runCard('build-main', '浏览器正在解析 PDF…', async () => {
     buildBusy.value = '浏览器正在解析 PDF…';
     const response = await fetch(`/api/v1/admin/subjects/build/${buildJob.value?.id}/file`, { credentials: 'include' });
     if (!response.ok) throw new Error(`取回 PDF 失败（HTTP ${response.status}）`);
     const text = await extractPdfText(await response.arrayBuffer());
     buildText.value = text;
     message.value = 'PDF 已解析为文本，请检查或手工修正后点「生成草稿」。';
+    return 'PDF 已解析为文本，请检查后点「生成草稿」。';
   });
-  buildBusy.value = '';
 }
 
 /** 手工修正文本后点「生成草稿」（pdf.js 不可用时的退路） */
 async function submitBuildText(): Promise<void> {
   if (!buildJob.value) return;
-  await guard(async () => {
+  await runCard('build-main', '服务端提取结构化字段…', async () => {
     buildBusy.value = '服务端提取结构化字段…';
     const data = await api<{ draft: BuildDraft; counts: Record<string, number> }>(
       `/admin/subjects/build/${buildJob.value?.id}/draft`,
@@ -1214,9 +1248,9 @@ async function submitBuildText(): Promise<void> {
     );
     const detail = await api<{ job: BuildJob }>(`/admin/subjects/build/${buildJob.value?.id}`);
     syncBuildForm(detail.job);
-    message.value = `草稿已生成：单元 ${data.counts.units}，知识点 ${data.counts.los}，试卷 ${data.counts.papers}，卷组 ${data.counts.paper_combos}。请核对待审核清单后发布。`;
+    message.value = `草稿已生成：单元 ${data.counts.units}，知识点 ${data.counts.los}，试卷 ${data.counts.papers}，卷组 ${data.counts.paper_combos}。请核对待发布清单后发布。`;
+    return `已生成草稿：单元 ${data.counts.units}、知识点 ${data.counts.los}、试卷 ${data.counts.papers}、卷组 ${data.counts.paper_combos}。`;
   });
-  buildBusy.value = '';
 }
 
 function addBuildCombo(): void {
@@ -1287,7 +1321,7 @@ async function publishBuild(): Promise<void> {
     syncBuildForm(detail.job);
     outlineCode.value = detail.job.subject_code;
     await reloadOutline();
-    message.value = `${message.value} 可在下方「发布审核」中把新知识点设为通过。`;
+    message.value = `${message.value} 可在下方「审核清单」中把新知识点设为通过。`;
   });
 }
 
@@ -1453,7 +1487,6 @@ onMounted(() => {
   <section class="page">
     <div class="admin-head">
       <h1>管理后台</h1>
-      <div v-if="isRunning" class="busy-indicator" role="status">正在执行…</div>
     </div>
     <p v-if="!currentUser" class="muted small">未登录。请在右上角登录管理员账号。</p>
     <p v-else-if="!isAdmin" class="badge bad">当前角色 {{ currentUser.role }} 无管理权限（仅 admin 可操作）。</p>
@@ -1568,7 +1601,7 @@ onMounted(() => {
         </button>
         <template v-if="expandedSections['q-import']">
         <p class="small muted">
-          支持粘贴文本、上传 PDF、图片 OCR、网页 URL、Excel 批量导入。所有入口只产出待审核草稿，审核通过才进题库。
+          支持粘贴文本、上传 PDF、图片 OCR、网页 URL、Excel 批量导入。所有入口只产出待发布草稿，审核通过才进题库。
         </p>
           <div class="form-grid">
             <label>
@@ -1624,8 +1657,10 @@ onMounted(() => {
           </div>
           <pre v-if="excelLog.length" class="payload">{{ excelLog.join('\n') }}</pre>
 
-          <h3>待审核题目草稿（{{ questionDrafts.length }}）</h3>
-          <p v-if="questionDrafts.length === 0" class="muted small">暂无待审核草稿。</p>
+          <p v-if="busyFor('q-import')" class="small muted" role="status">{ busyFor('q-import') }</p>
+          <p v-if="lastResult('q-import')" class="small">{ lastResult('q-import') }</p>
+          <h3>待发布题目草稿（{{ questionDrafts.length }}）</h3>
+          <p v-if="questionDrafts.length === 0" class="muted small">暂无待发布草稿。</p>
           <div v-for="draft in questionDrafts" :key="draft.id" class="draft-item">
             <div class="small muted">{{ draft.id }} · {{ draft.draft_type }} · {{ draft.payload?.source_type === 'past_paper' ? '真题' : '练习题' }} · job {{ draft.job_id }}</div>
             <pre class="payload">{{ JSON.stringify(draft.payload, null, 2) }}</pre>
@@ -1759,8 +1794,10 @@ onMounted(() => {
         <template v-if="expandedSections['build-index']">
           <p class="small muted">抓取 sitemap 建立代码索引（只建索引，不抓内容，不抓真题）。</p>
           <div class="btn-row">
-            <button class="btn primary" type="button" @click="buildIndex">开始建索引</button>
+            <button class="btn primary" type="button" :disabled="isRunning" @click="buildIndex">开始建索引</button>
           </div>
+          <p v-if="busyFor('build-index')" class="small muted" role="status">{{ busyFor('build-index') }}</p>
+          <p v-if="lastResult('build-index')" class="small">{{ lastResult('build-index') }}</p>
         </template>
       </div>
 
@@ -1782,12 +1819,13 @@ onMounted(() => {
           <label class="build-combo-field">主页 URL（可空）<input v-model="buildHomepage" class="input" placeholder="索引无 canonical_url 时填写" /></label>
           <label class="build-combo-field">Syllabus PDF URL（可空）<input v-model="buildSyllabus" class="input" placeholder="主页找不到 PDF 时直接给地址" /></label>
           <label class="build-combo-field">版本号（可空）<input v-model="buildVersion" class="input" placeholder="2026-2028" /></label>
-          <button class="btn primary build-row-btn" type="button" :disabled="!!buildBusy || isRunning" @click="startBuild">开始提取</button>
+          <button class="btn primary build-row-btn" type="button" :disabled="isRunning" @click="startBuild">开始提取</button>
         </div>
+        <p v-if="busyFor('build-main')" class="small muted" role="status">{{ busyFor('build-main') }}</p>
+        <p v-if="lastResult('build-main')" class="small">{{ lastResult('build-main') }}</p>
         <datalist id="build-subject-options">
           <option v-for="item in subjectCodeOptions" :key="item.code" :value="item.code">{{ item.label || item.code }}</option>
         </datalist>
-        <p v-if="buildBusy" class="small muted">{{ buildBusy }}</p>
         </template>
       </div>
 
@@ -1816,7 +1854,7 @@ onMounted(() => {
             <label>版本号<input v-model="buildVersion" class="input" /></label>
             <label>考试年份（逗号分隔）<input v-model="buildExamYears" class="input" /></label>
           </div>
-          <h3>待审核清单</h3>
+          <h3>待发布清单</h3>
           <p class="small muted">解析结果可以直接增删改；标题留空的单元或知识点会在保存时忽略。已存在的同顺序单元和同编号知识点会更新，不会重复创建。点击单元行或知识点行选中，再用上方按钮编辑或删除。</p>
           <div class="btn-row">
             <button class="btn" type="button" @click="addBuildUnit">新增单元</button>
@@ -1880,7 +1918,7 @@ onMounted(() => {
               </table>
             </div>
           </div>
-          <h3>待审核卷组</h3>
+          <h3>待发布卷组</h3>
           <p class="small muted">卷组 = 某个资格（IGCSE / AS / A_LEVEL）考哪些试卷的组合，例如「AS：P1,P2」。不是每个科目都需要卷组：不需要可以全部删除（留空）。解析生成草稿时会自动带出索引里已有的卷组，可在这里修改、新增或删除；发布时按资格整体替换卷组。A2 不是独立资格，不能出现在卷组里；卷组引用的试卷必须先在试卷表存在。</p>
           <div v-for="(combo, index) in buildCombos" :key="index" class="build-combo-row">
             <label class="build-combo-field">
@@ -1917,7 +1955,7 @@ onMounted(() => {
         </button>
         <template v-if="expandedSections['build-import-lo']">
           <p class="small muted">
-            用来零散补充或修订科目大纲里的单个知识点（LO），不用于整份大纲建档。流程：选科目 → 填网页 URL 点「网页解析」把网页正文填入文本框，或直接粘贴文本（每块之间空一行）→ 点「生成草稿」：每块生成一条待审核草稿，第一行当作英文标题，整块内容当作正文。在「待审核清单」里给每条草稿选「所属单元」、填「知识点编号」（如 0580.1.4），点「通过入库」才会写入科目大纲，「驳回」则丢弃。新写入的知识点默认是 pending，学生看不到，要到「发布审核」里点「通过」或「通过审核」才对页面上线。注意：网页解析只抓网页，不解析 PDF；整份 0580 大纲请用上面的「大纲知识点提取」。
+            用来零散补充或修订科目大纲里的单个知识点（LO），不用于整份大纲建档。流程：选科目 → 填网页 URL 点「网页解析」把网页正文填入文本框，或直接粘贴文本（每块之间空一行）→ 点「生成草稿」：每块生成一条待审核草稿，第一行当作英文标题，整块内容当作正文。在「待发布清单」里给每条草稿选「所属单元」、填「知识点编号」（如 0580.1.4），点「通过入库」才会写入科目大纲，「驳回」则丢弃。新写入的知识点默认是 pending，学生看不到，要到「审核清单」里点「通过」或「通过审核」才对页面上线。注意：网页解析只抓网页，不解析 PDF；整份 0580 大纲请用上面的「大纲知识点提取」。
           </p>
           <div class="build-import-row">
             <label class="build-combo-field">
@@ -1931,6 +1969,8 @@ onMounted(() => {
             <button class="btn" type="button" :disabled="!importUrl.trim() || isRunning" @click="fetchImportUrl">网页解析</button>
             <button class="btn primary" type="button" :disabled="!importText.trim() || isRunning" @click="submitText('lo')">生成草稿</button>
           </div>
+          <p v-if="busyFor('build-import-lo')" class="small muted" role="status">{{ busyFor('build-import-lo') }}</p>
+          <p v-if="lastResult('build-import-lo')" class="small">{{ lastResult('build-import-lo') }}</p>
           <datalist id="import-subject-options">
             <option v-for="item in subjectCodeOptions" :key="item.code" :value="item.code">{{ item.label || item.code }}</option>
           </datalist>
@@ -1938,8 +1978,8 @@ onMounted(() => {
             文本内容
             <textarea v-model="importText" class="input textarea big" placeholder="知识点编号 / 标题 / 正文" />
           </label>
-          <h3>待审核清单（{{ loDrafts.length }}）</h3>
-          <p v-if="loDrafts.length === 0" class="muted small">暂无待审核草稿。</p>
+          <h3>待发布清单（{{ loDrafts.length }}）</h3>
+          <p v-if="loDrafts.length === 0" class="muted small">暂无待发布草稿。</p>
           <div v-for="draft in loDrafts" :key="draft.id" class="draft-item">
             <div class="small muted">{{ draft.id }} · {{ draft.draft_type }} · {{ draft.payload?.source_type === 'past_paper' ? '真题' : '练习题' }} · job {{ draft.job_id }}</div>
             <pre class="payload">{{ JSON.stringify(draft.payload, null, 2) }}</pre>
@@ -1967,9 +2007,11 @@ onMounted(() => {
       <div class="card">
         <button class="card-toggle" type="button" @click="toggleSection('build-outline')">
           <span>{{ expandedSections['build-outline'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">发布审核</span>
+          <span class="card-toggle-title">审核清单</span>
         </button>
         <template v-if="expandedSections['build-outline']">
+        <p v-if="busyFor('build-outline')" class="small muted" role="status">{{ busyFor('build-outline') }}</p>
+        <p v-if="lastResult('build-outline')" class="small">{{ lastResult('build-outline') }}</p>
         <p class="small muted">
           发布后的新知识点默认 pending，学生看不到。在这里查看科目大纲，逐个点「通过」，或点「通过审核」一次通过全部待审核知识点。
         </p>
@@ -2066,7 +2108,7 @@ onMounted(() => {
         <template v-if="expandedSections['a-drafts']">
         <h2>AI 批改 · 人工确认</h2>
         <p class="small muted">
-          AI 只产出待审核草稿（ai_score_drafts）；只有人工点「确认写入」才会写 attempt_answers.marks_gained。
+          AI 只产出待发布草稿（ai_score_drafts）；只有人工点「确认写入」才会写 attempt_answers.marks_gained。
           弱模型不参与主观评分（AI_SCORE_UNAVAILABLE）。
         </p>
         <div class="btn-row">
