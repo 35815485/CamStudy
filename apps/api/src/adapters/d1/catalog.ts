@@ -282,13 +282,15 @@ export class D1SyllabusRepository implements SyllabusRepository {
     return firstRow<{ subject_id: string }>(this.db, 'SELECT subject_id FROM units WHERE id = ?', [unitId]);
   }
 
-  listLearningOutcomes(unitId: string, options: { onlyApproved?: boolean } = {}): Promise<LearningOutcomeRecord[]> {
-    return allRows<LearningOutcomeRecord>(
+  async listLearningOutcomes(unitId: string, options: { onlyApproved?: boolean } = {}): Promise<LearningOutcomeRecord[]> {
+    const rows = await allRows<LearningOutcomeRecord>(
       this.db,
       `SELECT id, unit_id, code, title_en, title_zh, tier_scope, content_stage, content_en, content_zh, status
-       FROM learning_outcomes WHERE unit_id = ? ${options.onlyApproved ? "AND status = 'approved'" : ''} ORDER BY code`,
+       FROM learning_outcomes WHERE unit_id = ? ${options.onlyApproved ? "AND status = 'approved'" : ''}`,
       [unitId],
     );
+    // SQLite 的 ORDER BY code 按字符比较，会把 C1.10 排在 C1.2 前面；这里按数字自然顺序排。
+    return rows.sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
   }
 
   findLearningOutcome(id: string): Promise<LearningOutcomeRecord | null> {
