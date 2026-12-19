@@ -1223,6 +1223,7 @@ async function startBuild(): Promise<void> {
     expandedSections.value = { ...expandedSections.value, 'build-job': true };
     return '建档任务已创建，PDF 已存 R2。';
   });
+  buildBusy.value = '';
 }
 
 /** M13 第二步：浏览器 pdf.js 解析 PDF 文本，只填入文本框，不生成草稿 */
@@ -1237,6 +1238,7 @@ async function parseBuildPdf(): Promise<void> {
     message.value = 'PDF 已解析为文本，请检查或手工修正后点「生成草稿」。';
     return 'PDF 已解析为文本，请检查后点「生成草稿」。';
   });
+  buildBusy.value = '';
 }
 
 /** 手工修正文本后点「生成草稿」（pdf.js 不可用时的退路） */
@@ -1253,6 +1255,7 @@ async function submitBuildText(): Promise<void> {
     message.value = `草稿已生成：单元 ${data.counts.units}，知识点 ${data.counts.los}，试卷 ${data.counts.papers}，卷组 ${data.counts.paper_combos}。请核对待发布清单后发布。`;
     return `已生成草稿：单元 ${data.counts.units}、知识点 ${data.counts.los}、试卷 ${data.counts.papers}、卷组 ${data.counts.paper_combos}。`;
   });
+  buildBusy.value = '';
 }
 
 function addBuildCombo(): void {
@@ -1834,17 +1837,18 @@ onMounted(() => {
       <div v-if="buildJob" class="card">
         <button class="card-toggle" type="button" @click="toggleSection('build-job')">
           <span>{{ expandedSections['build-job'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">任务 {{ buildJob.id }} · {{ buildJob.subject_code }} · 状态 {{ buildJob.status }}</span>
+          <span class="card-toggle-title">任务 {{ buildJob.subject_code }} · 状态 {{ buildJob.status }}</span>
         </button>
         <template v-if="expandedSections['build-job']">
         <p class="small muted">{{ buildJob.syllabus_url }}</p>
+        <p class="small muted">下一步：点「解析 PDF」→ 检查文本 → 点「生成草稿」。</p>
         <div class="btn-row">
           <button class="btn" type="button" :disabled="!!buildBusy" @click="parseBuildPdf">解析PDF</button>
           <button class="btn" type="button" :disabled="!buildText.trim() || !!buildBusy" @click="submitBuildText">
             生成草稿
           </button>
           <span v-if="buildBusy" class="small muted">{{ buildBusy }}</span>
-          <a v-if="buildJob.syllabus_url" class="btn ghost" :href="buildJob.syllabus_url" target="_blank" rel="noreferrer">查看 PDF 来源</a>
+          <a v-if="buildJob.syllabus_url" class="btn ghost" :href="buildJob.syllabus_url" target="_blank" rel="noreferrer">查看 PDF</a>
         </div>
         <label class="block">
           解析文本（可手工修正后重新生成）
