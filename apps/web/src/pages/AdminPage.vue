@@ -313,6 +313,8 @@ const excelBusy = ref(false);
 const cardState = reactive({
   busy: {} as Record<string, string>,
   result: {} as Record<string, string>,
+  /** 结果色调：'ok' 成功（绿）/ 'error' 失败（红） */
+  tone: {} as Record<string, 'ok' | 'error'>,
 });
 
 /** 当前卡片的执行文案；空字符串表示没有正在执行 */
@@ -325,16 +327,24 @@ function lastResult(key: string): string {
   return cardState.result[key] ?? '';
 }
 
+/** 结果是否成功（true 绿色 / false 红色） */
+function resultIsOk(key: string): boolean {
+  return cardState.tone[key] !== 'error';
+}
+
 /** 标注某次操作：开始时显示「执行中」，结束时显示结果（成功或失败） */
 function runCard(key: string, busyText: string, action: () => Promise<unknown>): Promise<void> {
   cardState.busy[key] = busyText;
   cardState.result[key] = '';
+  cardState.tone[key] = 'ok';
   return action().then(
     (value) => {
       cardState.result[key] = typeof value === 'string' ? value : '完成';
+      cardState.tone[key] = 'ok';
     },
     (e: unknown) => {
       cardState.result[key] = `失败：${e instanceof Error ? e.message : '未知错误'}`;
+      cardState.tone[key] = 'error';
     },
   ).finally(() => {
     cardState.busy[key] = '';
@@ -371,13 +381,22 @@ async function loadAll(): Promise<void> {
     if (subjects.value.length > 0 && !importSubject.value) importSubject.value = subjects.value[0].code;
     if (subjects.value.length > 0 && !newQuestion.value.subject_id) newQuestion.value.subject_id = subjects.value[0].id;
     try {
-      const indexData = await api<{ codes: IndexedSubjectCode[] }>('/admin/subjects/index');
-      indexedCodes.value = indexData.codes ?? [];
+      await ensureIndexCodes();
     } catch {
-      // 非管理员或索引为空时忽略，仍可用科目表代码
+      // 非管理员或建索引失败时忽略，仍可用科目表代码
     }
   });
   await Promise.all([loadQuestions(), loadDrafts(), loadVocab(), loadProviders(), loadImportUnits()]);
+}
+
+/** 保证科目代码下拉里有全部考试大纲代码：索引为空时先建一次索引再读取 */
+async function ensureIndexCodes(): Promise<void> {
+  let indexData = await api<{ codes: IndexedSubjectCode[] }>('/admin/subjects/index');
+  if ((indexData.codes ?? []).length === 0) {
+    await api('/admin/subjects/index', { method: 'POST' });
+    indexData = await api<{ codes: IndexedSubjectCode[] }>('/admin/subjects/index');
+  }
+  indexedCodes.value = indexData.codes ?? [];
 }
 
 async function loadImportUnits(): Promise<void> {
@@ -1051,11 +1070,13 @@ async function reloadOutline(): Promise<void> {
 }
 
 async function loadOutline(): Promise<void> {
-  if (!outlineCode.value.trim()) return;
-  await guard(async () => {
+  const code = outlineCode.value.trim();
+  if (!code) return;
+  error.value = '';
+  await runCard('build-outline', '正在加载大纲…', async () => {
     await reloadOutline();
     const pending = outlineUnits.value.reduce((sum, unit) => sum + unit.los.filter((lo) => lo.status !== 'approved').length, 0);
-    message.value = `已加载 ${outlineCode.value.trim()} 大纲：${outlineUnits.value.length} 个单元，待审核知识点 ${pending} 个。`;
+    return `已加载 ${code} 大纲：${outlineUnits.value.length} 个单元，待审核知识点 ${pending} 个。`;
   });
 }
 
@@ -1668,8 +1689,8 @@ onMounted(() => {
           </div>
           <pre v-if="excelLog.length" class="payload">{{ excelLog.join('\n') }}</pre>
 
-          <p v-if="busyFor('q-import')" class="small muted" role="status">{{ busyFor('q-import') }}</p>
-          <p v-if="lastResult('q-import')" class="small">{{ lastResult('q-import') }}</p>
+          <p v-if="busyFor('q-import')" class="small card-busy" role="status">{{ busyFor('q-import') }}</p>
+          <p v-if="lastResult('q-import')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('q-import') }">{{ lastResult('q-import') }}</p>
           <h3>待发布题目草稿（{{ questionDrafts.length }}）</h3>
           <p v-if="questionDrafts.length === 0" class="muted small">暂无待发布草稿。</p>
           <div v-for="draft in questionDrafts" :key="draft.id" class="draft-item">
@@ -1808,8 +1829,8 @@ onMounted(() => {
             <input v-model="buildIndexUrl" class="input flex-1" type="url" aria-label="sitemap URL" placeholder="https://www.cambridgeinternational.org/sitemap_seo.xml" />
             <button class="btn primary" type="button" :disabled="isRunning || !buildIndexUrl.trim()" @click="buildIndex">开始建索引</button>
           </div>
-          <p v-if="busyFor('build-index')" class="small muted" role="status">{{ busyFor('build-index') }}</p>
-          <p v-if="lastResult('build-index')" class="small">{{ lastResult('build-index') }}</p>
+          <p v-if="busyFor('build-index')" class="small card-busy" role="status">{{ busyFor('build-index') }}</p>
+          <p v-if="lastResult('build-index')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('build-index') }">{{ lastResult('build-index') }}</p>
         </template>
       </div>
 
@@ -1833,8 +1854,8 @@ onMounted(() => {
           <label class="build-combo-field">版本号（可空）<input v-model="buildVersion" class="input" placeholder="2026-2028" /></label>
           <button class="btn primary build-row-btn" type="button" :disabled="isRunning" @click="startBuild">开始提取</button>
         </div>
-        <p v-if="busyFor('build-main')" class="small muted" role="status">{{ busyFor('build-main') }}</p>
-        <p v-if="lastResult('build-main')" class="small">{{ lastResult('build-main') }}</p>
+        <p v-if="busyFor('build-main')" class="small card-busy" role="status">{{ busyFor('build-main') }}</p>
+        <p v-if="lastResult('build-main')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('build-main') }">{{ lastResult('build-main') }}</p>
         <datalist id="build-subject-options">
           <option v-for="item in subjectCodeOptions" :key="item.code" :value="item.code">{{ item.label || item.code }}</option>
         </datalist>
@@ -1947,6 +1968,9 @@ onMounted(() => {
         <template v-if="buildTab === 'combos'">
           <h3>待发布卷组</h3>
           <p class="small muted">卷组 = 某个资格（IGCSE / AS / A_LEVEL）考哪些试卷的组合，例如「AS：P1,P2」。不是每个科目都需要卷组：不需要可以全部删除（留空）。解析生成草稿时会自动带出索引里已有的卷组，可在这里修改、新增或删除；发布时按资格整体替换卷组。A2 不是独立资格，不能出现在卷组里；卷组引用的试卷必须先在试卷表存在。</p>
+          <div class="btn-row">
+            <button class="btn ghost" type="button" @click="addBuildCombo">新增卷组</button>
+          </div>
           <div v-for="(combo, index) in buildCombos" :key="index" class="build-combo-row">
             <label class="build-combo-field">
               资格
@@ -1959,9 +1983,6 @@ onMounted(() => {
             </label>
             <label class="build-combo-field">试卷（逗号分隔）<input v-model="combo.papers" class="input" placeholder="P1,P2" /></label>
             <button class="btn ghost" type="button" @click="removeBuildCombo(index)">删除</button>
-          </div>
-          <div class="btn-row">
-            <button class="btn ghost" type="button" @click="addBuildCombo">新增卷组</button>
           </div>
           <div class="btn-row">
             <button
@@ -1999,8 +2020,8 @@ onMounted(() => {
             <button class="btn" type="button" :disabled="!importUrl.trim() || isRunning" @click="fetchImportUrl">网页解析</button>
             <button class="btn primary" type="button" :disabled="!importText.trim() || isRunning" @click="submitText('lo')">生成草稿</button>
           </div>
-          <p v-if="busyFor('build-import-lo')" class="small muted" role="status">{{ busyFor('build-import-lo') }}</p>
-          <p v-if="lastResult('build-import-lo')" class="small">{{ lastResult('build-import-lo') }}</p>
+          <p v-if="busyFor('build-import-lo')" class="small card-busy" role="status">{{ busyFor('build-import-lo') }}</p>
+          <p v-if="lastResult('build-import-lo')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('build-import-lo') }">{{ lastResult('build-import-lo') }}</p>
           <datalist id="import-subject-options">
             <option v-for="item in subjectCodeOptions" :key="item.code" :value="item.code">{{ item.label || item.code }}</option>
           </datalist>
@@ -2040,8 +2061,8 @@ onMounted(() => {
           <span class="card-toggle-title">审核清单</span>
         </button>
         <template v-if="expandedSections['build-outline']">
-        <p v-if="busyFor('build-outline')" class="small muted" role="status">{{ busyFor('build-outline') }}</p>
-        <p v-if="lastResult('build-outline')" class="small">{{ lastResult('build-outline') }}</p>
+        <p v-if="busyFor('build-outline')" class="small card-busy" role="status">{{ busyFor('build-outline') }}</p>
+        <p v-if="lastResult('build-outline')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('build-outline') }">{{ lastResult('build-outline') }}</p>
         <p class="small muted">
           发布后的新知识点默认 pending，学生看不到。在这里查看科目大纲，逐个点「通过」，或点「通过审核」一次通过全部待审核知识点。
         </p>
@@ -2511,6 +2532,21 @@ onMounted(() => {
 
 .admin-head h1 {
   margin: 0;
+}
+
+/* 卡片内的执行状态（红）与结果（绿；失败时红） */
+.card-busy {
+  color: #b91c1c;
+  font-weight: 600;
+}
+
+.card-result {
+  color: #166534;
+  font-weight: 600;
+}
+
+.card-result-error {
+  color: #b91c1c;
 }
 
 .busy-indicator {
