@@ -227,6 +227,7 @@ const testingIds = ref<string[]>([]);
 
 const isAdmin = computed(() => currentUser.value?.role === 'admin');
 
+const buildIndexUrl = ref('https://www.cambridgeinternational.org/sitemap_seo.xml');
 const buildCode = ref('9709');
 const buildHomepage = ref('');
 const buildSyllabus = ref('');
@@ -916,10 +917,11 @@ async function loadLogs(): Promise<void> {
 
 async function buildIndex(): Promise<void> {
   await runCard('build-index', '正在建立索引…', async () => {
-    const data = await api<Record<string, unknown>>('/admin/subjects/index', { method: 'POST' });
-    const text = `索引构建完成：${JSON.stringify(data)}`;
-    message.value = text;
-    return text;
+    const data = await api<Record<string, unknown>>(
+      `/admin/subjects/index?source=${encodeURIComponent(buildIndexUrl.value.trim())}`,
+      { method: 'POST' },
+    );
+    return `索引构建完成：${JSON.stringify(data)}`;
   });
 }
 
@@ -1500,7 +1502,6 @@ onMounted(() => {
     </div>
 
     <p v-if="error" class="badge bad">{{ error }}</p>
-    <p v-if="message" class="small muted">{{ message }}</p>
 
     <template v-if="tab === 'questions'">
       <div class="card">
@@ -1794,10 +1795,10 @@ onMounted(() => {
         <template v-if="expandedSections['build-index']">
           <p class="small muted">抓取 sitemap 建立代码索引（只建索引，不抓内容，不抓真题）。</p>
           <div class="btn-row">
-            <button class="btn primary" type="button" :disabled="isRunning" @click="buildIndex">开始建索引</button>
+            <input v-model="buildIndexUrl" class="input flex-1" type="url" aria-label="sitemap URL" placeholder="https://www.cambridgeinternational.org/sitemap_seo.xml" />
+            <button class="btn primary" type="button" :disabled="isRunning || !buildIndexUrl.trim()" @click="buildIndex">开始建索引</button>
           </div>
           <p v-if="busyFor('build-index')" class="small muted" role="status">{{ busyFor('build-index') }}</p>
-          <p v-if="lastResult('build-index')" class="small">{{ lastResult('build-index') }}</p>
         </template>
       </div>
 

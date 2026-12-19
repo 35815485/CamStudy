@@ -5,6 +5,7 @@ import { ApiError, ok, parseQuery } from '../lib/http';
 import { requireRole } from '../lib/auth';
 import { listSubjects, loadSubjectDetail } from '../services/subjects';
 import { buildSubjectIndex } from '../services/subjectIndex';
+import { buildSitemapUrl } from '../services/sitemap';
 
 export const subjectRoutes = new Hono<AppEnv>();
 
@@ -42,6 +43,9 @@ subjectRoutes.get('/admin/subjects/index', async (c) => {
 /** 管理员：抓 sitemap 建代码索引（只建索引，不抓内容） */
 subjectRoutes.post('/admin/subjects/index', async (c) => {
   await requireRole(c, ['admin']);
-  const result = await buildSubjectIndex(c.get('ports').repositories.subjects);
+  const result = await buildSubjectIndex(
+    c.get('ports').repositories.subjects,
+    buildSitemapUrl(c.req.url),
+  );
   return ok(result);
 });

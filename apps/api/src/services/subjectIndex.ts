@@ -13,6 +13,8 @@ export interface IndexCandidate {
   title_en: string;
 }
 
+export const DEFAULT_SITEMAP_URL = 'https://www.cambridgeinternational.org/sitemap_seo.xml';
+
 export interface IndexResult {
   source_url: string;
   codes_found: number;
@@ -65,8 +67,10 @@ export function parseSitemap(xml: string): IndexCandidate[] {
   return candidates;
 }
 
-export async function buildSubjectIndex(repo: SubjectRepository): Promise<IndexResult> {
-  const sourceUrl = 'https://www.cambridgeinternational.org/sitemap_seo.xml';
+export async function buildSubjectIndex(
+  repo: SubjectRepository,
+  sourceUrl: string = DEFAULT_SITEMAP_URL,
+): Promise<IndexResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 20_000);
   let xml = '';
