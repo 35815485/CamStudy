@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { api } from '../api';
+import { api as rawApi, type ApiRequestInit } from '../api';
 import { currentUser, refreshSession } from '../lib/session';
 import { extractPdfText } from '../lib/pdfText';
 import { recognizeImage } from '../lib/ocr';
@@ -131,6 +131,19 @@ function showToast(text: string, kind: 'ok' | 'error' = 'ok'): void {
   toast.value = { text, kind };
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { toast.value = null; }, 3200);
+}
+
+/** 全局执行状态：接口请求或耗时操作进行中时，显示「正在执行…」提示 */
+const pendingRequests = ref(0);
+const pendingOps = ref(0);
+const isRunning = computed(() => pendingRequests.value > 0 || pendingOps.value > 0);
+async function api<T>(path: string, init?: ApiRequestInit): Promise<T> {
+  pendingRequests.value += 1;
+  try {
+    return await rawApi<T>(path, init);
+  } finally {
+    pendingRequests.value -= 1;
+  }
 }
 
 const subjects = ref<SubjectDto[]>([]);
@@ -275,11 +288,14 @@ const excelBusy = ref(false);
 async function guard<T>(action: () => Promise<T>): Promise<T | null> {
   error.value = '';
   message.value = '';
+  pendingOps.value += 1;
   try {
     return await action();
   } catch (e) {
     error.value = e instanceof Error ? e.message : '操作失败';
     return null;
+  } finally {
+    pendingOps.value -= 1;
   }
 }
 
@@ -1731,16 +1747,20 @@ onMounted(() => {
           输入代码 → 索引命中 → 抓主页 → 取 syllabus PDF（只存 R2，不搬运正文）→ 浏览器 pdf.js 按版面坐标解析 → 生成草稿 →
           待审核卷组 → 发布。支持剑桥新版 C1.1 / E1.1 编号与 Paper 表格；新知识点默认 pending，审核后才对学生可见。
         </p>
-        <div class="form-grid">
-          <label>科目代码<input v-model="buildCode" class="input" placeholder="9709" /></label>
-          <label>主页 URL（可空）<input v-model="buildHomepage" class="input" placeholder="索引无 canonical_url 时填写" /></label>
-          <label>Syllabus PDF URL（可空）<input v-model="buildSyllabus" class="input" placeholder="主页找不到 PDF 时直接给地址" /></label>
-          <label>版本号（可空）<input v-model="buildVersion" class="input" placeholder="2026-2028" /></label>
+        <div class="build-main-row">
+          <label class="build-combo-field">
+            科目代码
+            <input v-model="buildCode" class="input" list="build-subject-options" placeholder="9709" />
+          </label>
+          <label class="build-combo-field">主页 URL（可空）<input v-model="buildHomepage" class="input" placeholder="索引无 canonical_url 时填写" /></label>
+          <label class="build-combo-field">Syllabus PDF URL（可空）<input v-model="buildSyllabus" class="input" placeholder="主页找不到 PDF 时直接给地址" /></label>
+          <label class="build-combo-field">版本号（可空）<input v-model="buildVersion" class="input" placeholder="2026-2028" /></label>
+          <button class="btn primary build-row-btn" type="button" :disabled="!!buildBusy || isRunning" @click="startBuild">开始提取</button>
         </div>
-        <div class="btn-row">
-          <button class="btn primary" type="button" :disabled="!!buildBusy" @click="startBuild">开始提取</button>
-          <span v-if="buildBusy" class="small muted">{{ buildBusy }}</span>
-        </div>
+        <datalist id="build-subject-options">
+          <option v-for="subject in subjects" :key="subject.code" :value="subject.code" />
+        </datalist>
+        <p v-if="buildBusy" class="small muted">{{ buildBusy }}</p>
         </template>
       </div>
 
@@ -1872,22 +1892,21 @@ onMounted(() => {
           <p class="small muted">
             用来零散补充或修订科目大纲里的单个知识点（LO），不用于整份大纲建档。流程：选科目 → 填网页 URL 点「网页解析」把网页正文填入文本框，或直接粘贴文本（每块之间空一行）→ 点「生成草稿」：每块生成一条待审核草稿，第一行当作英文标题，整块内容当作正文。在「待审核清单」里给每条草稿选「所属单元」、填「知识点编号」（如 0580.1.4），点「通过入库」才会写入科目大纲，「驳回」则丢弃。新写入的知识点默认是 pending，学生看不到，要到「发布审核」里点「通过」或「通过审核」才对页面上线。注意：网页解析只抓网页，不解析 PDF；整份 0580 大纲请用上面的「大纲知识点提取」。
           </p>
-          <div class="form-grid">
-            <label>
+          <div class="build-import-row">
+            <label class="build-combo-field">
               科目
-              <select v-model="importSubject" class="input" @change="loadImportUnits">
-                <option v-for="subject in subjects" :key="subject.code" :value="subject.code">{{ subject.code }}</option>
-              </select>
+              <input v-model="importSubject" class="input" list="import-subject-options" placeholder="0460" @change="loadImportUnits" />
             </label>
-            <label>
+            <label class="build-combo-field">
               网页 URL（含知识点/大纲）
               <input v-model="importUrl" class="input" placeholder="https://..." />
             </label>
+            <button class="btn" type="button" :disabled="!importUrl.trim() || isRunning" @click="fetchImportUrl">网页解析</button>
+            <button class="btn primary" type="button" :disabled="!importText.trim() || isRunning" @click="submitText('lo')">生成草稿</button>
           </div>
-          <div class="btn-row">
-            <button class="btn" type="button" :disabled="!importUrl.trim()" @click="fetchImportUrl">网页解析</button>
-            <button class="btn primary" type="button" :disabled="!importText.trim()" @click="submitText('lo')">生成草稿</button>
-          </div>
+          <datalist id="import-subject-options">
+            <option v-for="subject in subjects" :key="subject.code" :value="subject.code" />
+          </datalist>
           <label class="block">
             文本内容
             <textarea v-model="importText" class="input textarea big" placeholder="知识点编号 / 标题 / 正文" />
@@ -2222,6 +2241,7 @@ onMounted(() => {
     </template>
 
     <!-- ============ toast ============ -->
+    <div v-if="isRunning" class="busy-indicator" role="status">正在执行…</div>
     <div v-if="toast" class="toast" :class="{ error: toast.kind === 'error' }" role="status">{{ toast.text }}</div>
   </section>
 </template>
@@ -2339,5 +2359,38 @@ onMounted(() => {
   gap: 4px;
   font-size: 0.85rem;
   color: var(--text-secondary, #666);
+}
+
+.build-main-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 0.7fr) minmax(160px, 1.2fr) minmax(200px, 1.5fr) minmax(110px, 0.8fr) auto;
+  gap: 10px;
+  align-items: end;
+  margin: 10px 0;
+}
+
+.build-import-row {
+  display: grid;
+  grid-template-columns: minmax(110px, 1fr) minmax(200px, 2fr) auto auto;
+  gap: 10px;
+  align-items: end;
+  margin: 10px 0;
+}
+
+.build-row-btn {
+  height: 36px;
+}
+
+.busy-indicator {
+  position: fixed;
+  right: 1.2rem;
+  bottom: 1.6rem;
+  background: #0f766e;
+  color: #fff;
+  padding: 0.4rem 0.85rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
+  z-index: 65;
 }
 </style>
