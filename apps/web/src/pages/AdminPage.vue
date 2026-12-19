@@ -391,6 +391,9 @@ async function loadAll(): Promise<void> {
     } catch {
       // 非管理员或建索引失败时忽略，仍可用科目表代码
     }
+    if (!vocabExtractCode.value && subjectCodeOptions.value.length > 0) {
+      vocabExtractCode.value = importSubject.value || subjectCodeOptions.value[0].code;
+    }
   });
   await Promise.all([loadQuestions(), loadDrafts(), loadVocab(), loadProviders(), loadImportUnits()]);
 }
@@ -860,20 +863,21 @@ const vocabExtractUrl = ref('');
 async function extractVocab(): Promise<void> {
   const code = vocabExtractCode.value.trim() || importSubject.value;
   if (!code) {
-    showToast('请先输入科目代码。', 'error');
+    showToast('请先选择科目代码。', 'error');
     return;
   }
-  await guard(async () => {
+  await runCard('v-extract', '正在提取术语…', async () => {
     const payload: Record<string, unknown> = { code, scope: 'all' };
     if (vocabExtractUrl.value.trim()) payload.url = vocabExtractUrl.value.trim();
     const data = await api<{ created: number; skipped_existing: number; sources_added?: number; note?: string }>(
       '/admin/vocab/extract',
       { method: 'POST', json: payload },
     );
-    message.value =
-      data.note ??
-      `抽取完成：新增 ${data.created}，已存在 ${data.skipped_existing}${data.sources_added !== undefined ? `，新增例句 ${data.sources_added}` : ''}`;
     await loadVocab();
+    return (
+      data.note ??
+      `提取完成：新增 ${data.created}，已存在 ${data.skipped_existing}${data.sources_added !== undefined ? `，新增例句 ${data.sources_added}` : ''}`
+    );
   });
 }
 
@@ -2099,7 +2103,7 @@ onMounted(() => {
           <h3>待发布清单（{{ loDrafts.length }}）</h3>
           <p v-if="loDrafts.length === 0" class="muted small">暂无待发布草稿。</p>
           <template v-else>
-            <p class="small muted">按 job 分组，默认折叠；点组标题展开后，勾选前面的框多选，再点「通过所选」或「驳回所选」。</p>
+            <p class="small muted">按 job 分组，默认折叠；点组标题展开后，勾选前面的框多选，再点「通过所选」或「删除所选」。</p>
             <div class="btn-row">
               <button class="btn" type="button" @click="toggleLoSelectAll">{{ loAllSelected ? '取消全选' : '全选' }}</button>
               <button
@@ -2116,7 +2120,7 @@ onMounted(() => {
                 :disabled="loSelectedIds.length === 0 || isRunning"
                 @click="reviewLoDrafts(loSelectedIds, 'reject')"
               >
-                驳回所选（{{ loSelectedIds.length }}）
+                删除所选（{{ loSelectedIds.length }}）
               </button>
             </div>
             <div v-for="group in loDraftGroups" :key="group.key" class="draft-item">
@@ -2294,21 +2298,31 @@ onMounted(() => {
     </template>
 
     <template v-if="tab === 'vocab'">
-      <!-- 抽取术语 + 待校对词条 -->
+      <!-- 提取术语 + 待校对词条 -->
       <div class="card">
         <button class="card-toggle" type="button" @click="toggleSection('v-extract')">
           <span>{{ expandedSections['v-extract'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">抽取术语</span>
+          <span class="card-toggle-title">提取术语</span>
         </button>
         <template v-if="expandedSections['v-extract']">
-        <div class="form-grid">
-          <label>科目代码<input v-model="vocabExtractCode" class="input" placeholder="如 0580" /></label>
-          <label>链接地址（可空，填了只抽取该网页）<input v-model="vocabExtractUrl" class="input" placeholder="https://..." /></label>
+        <div class="build-import-row">
+          <label class="build-combo-field">
+            科目代码
+            <select v-model="vocabExtractCode" class="input">
+              <option v-for="item in subjectCodeOptions" :key="item.code" :value="item.code">{{ item.code }}</option>
+            </select>
+          </label>
+          <label class="build-combo-field">
+            链接地址（可空，填网页地址，不是 PDF）
+            <input v-model="vocabExtractUrl" class="input" placeholder="https://..." />
+          </label>
+          <button class="btn ghost build-row-btn" type="button" @click="loadVocab">刷新</button>
         </div>
         <div class="btn-row">
-          <button class="btn" type="button" @click="extractVocab">抽取术语</button>
-          <button class="btn ghost" type="button" @click="loadVocab">刷新</button>
+          <button class="btn primary" type="button" :disabled="!!busyFor('v-extract')" @click="extractVocab">提取术语</button>
         </div>
+        <p v-if="busyFor('v-extract')" class="small card-busy" role="status">{{ busyFor('v-extract') }}</p>
+        <p v-if="lastResult('v-extract')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('v-extract') }">{{ lastResult('v-extract') }}</p>
         </template>
       </div>
       <div class="card">
@@ -2317,7 +2331,6 @@ onMounted(() => {
           <span class="card-toggle-title">待校对词条（{{ pendingVocab.length }}）</span>
         </button>
         <template v-if="expandedSections['v-pending']">
-        <h2>待校对词条（{{ pendingVocab.length }}）</h2>
         <p v-if="pendingVocab.length === 0" class="muted small">没有待校对词条。</p>
         <div v-else class="btn-row">
           <button class="btn" type="button" @click="toggleVocabSelectAll">
@@ -2353,7 +2366,6 @@ onMounted(() => {
           <span class="card-toggle-title">待删除词条（{{ pendingDeleteRequests.length }}）</span>
         </button>
         <template v-if="expandedSections['v-delete']">
-        <h2>待删除词条（{{ pendingDeleteRequests.length }}）</h2>
         <p class="small muted">学生在词汇表点删除后先进这里，不真的删。点「删除」才会硬删（一并清理复习记录、例句来源与申请关联），点「驳回」则词条保留。</p>
         <p v-if="pendingDeleteRequests.length === 0" class="muted small">没有待删除词条。</p>
         <div v-else class="btn-row">
