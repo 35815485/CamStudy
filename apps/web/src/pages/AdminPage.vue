@@ -1750,7 +1750,7 @@ onMounted(() => {
         <template v-if="expandedSections['build-main']">
         <p class="small muted">
           输入代码 → 索引命中 → 抓主页 → 取 syllabus PDF（只存 R2，不搬运正文）→ 浏览器 pdf.js 按版面坐标解析 → 生成草稿 →
-          人工确认卷组 → 发布。支持剑桥新版 C1.1 / E1.1 编号与 Paper 表格；新知识点默认 pending，审核后才对学生可见。
+          待审核卷组 → 发布。支持剑桥新版 C1.1 / E1.1 编号与 Paper 表格；新知识点默认 pending，审核后才对学生可见。
         </p>
         <div class="form-grid">
           <label>科目代码<input v-model="buildCode" class="input" placeholder="9709" /></label>
@@ -1854,24 +1854,20 @@ onMounted(() => {
               </table>
             </div>
           </div>
-          <h3>人工确认卷组</h3>
+          <h3>待审核卷组</h3>
           <p class="small muted">卷组 = 某个资格（IGCSE / AS / A_LEVEL）考哪些试卷的组合，例如「AS：P1,P2」。不是每个科目都需要卷组：不需要可以全部删除（留空）。解析生成草稿时会自动带出索引里已有的卷组，可在这里修改、新增或删除；发布时按资格整体替换卷组。A2 不是独立资格，不能出现在卷组里；卷组引用的试卷必须先在试卷表存在。</p>
-          <div v-for="(combo, index) in buildCombos" :key="index" class="draft-item">
-            <div class="form-grid">
-              <label>
-                资格
-                <select v-model="combo.qualification" class="input">
-                  <option value="IGCSE">IGCSE</option>
-                  <option value="AS">AS</option>
-                  <option value="A_LEVEL">A_LEVEL</option>
-                  <option value="O_LEVEL">O_LEVEL</option>
-                </select>
-              </label>
-              <label>试卷（逗号分隔）<input v-model="combo.papers" class="input" placeholder="P1,P2" /></label>
-            </div>
-            <div class="btn-row">
-              <button class="btn ghost" type="button" @click="removeBuildCombo(index)">删除该卷组</button>
-            </div>
+          <div v-for="(combo, index) in buildCombos" :key="index" class="build-combo-row">
+            <label class="build-combo-field">
+              资格
+              <select v-model="combo.qualification" class="input">
+                <option value="IGCSE">IGCSE</option>
+                <option value="AS">AS</option>
+                <option value="A_LEVEL">A_LEVEL</option>
+                <option value="O_LEVEL">O_LEVEL</option>
+              </select>
+            </label>
+            <label class="build-combo-field">试卷（逗号分隔）<input v-model="combo.papers" class="input" placeholder="P1,P2" /></label>
+            <button class="btn ghost" type="button" @click="removeBuildCombo(index)">删除</button>
           </div>
           <div class="btn-row">
             <button class="btn ghost" type="button" @click="addBuildCombo">新增卷组</button>
@@ -2350,5 +2346,21 @@ onMounted(() => {
   box-sizing: border-box;
   font: inherit;
   resize: vertical;
+}
+
+.build-combo-row {
+  display: grid;
+  grid-template-columns: 1fr 2fr auto;
+  gap: 10px;
+  align-items: end;
+  margin-top: 0.75rem;
+}
+
+.build-combo-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.85rem;
+  color: var(--text-secondary, #666);
 }
 </style>
