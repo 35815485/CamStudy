@@ -45,6 +45,34 @@ async function fetchHtml(url: string): Promise<Response> {
   }
 }
 
+/** 抓网页 HTML 并转纯文本；只读内容，不生成草稿 */
+async function fetchPageText(rawUrl: string): Promise<{ pageUrl: URL; text: string }> {
+  let pageUrl: URL;
+  try {
+    pageUrl = new URL(rawUrl);
+  } catch {
+    throw new ApiError('VALIDATION_FAIL', '网页 URL 不合法');
+  }
+  if (pageUrl.protocol !== 'http:' && pageUrl.protocol !== 'https:') {
+    throw new ApiError('VALIDATION_FAIL', '网页 URL 只支持 http/https');
+  }
+
+  let html = '';
+  try {
+    const response = await fetchHtml(pageUrl.toString());
+    if (!response.ok) throw new ApiError('FETCH_FAILED', `网页抓取失败：HTTP ${response.status}`, 502);
+    const contentType = response.headers.get('content-type') ?? '';
+    if (!/html|text\/plain/i.test(contentType)) {
+      throw new ApiError('VALIDATION_FAIL', `链接不是网页（content-type=${contentType || '未知'}）；PDF 请用 PDF 上传`);
+    }
+    html = (await response.text()).slice(0, MAX_PAGE_BYTES);
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError('FETCH_FAILED', `网页抓取失败：${error instanceof Error ? error.message : '未知错误'}`, 502);
+  }
+  return { pageUrl, text: htmlToText(html) };
+}
+
 async function resolveSubject(
   subjects: SubjectRepository,
   key: { code?: string; id?: string },
@@ -94,38 +122,22 @@ importRoutes.post('/import/text', async (c) => {
   return ok({ job_id: jobId, drafts_created: drafts.length, drafts }, 201);
 });
 
+/** 网页解析：只抓 HTML 转纯文本返回给文本框，不生成草稿；核对后再调用 /import/text 生成草稿 */
+importRoutes.post('/import/page-text', async (c) => {
+  await requireRole(c, ['admin', 'tutor']);
+  const input = await parseJson(c.req.raw, importUrlSchema);
+  const { text } = await fetchPageText(input.url);
+  if (!text) throw new ApiError('IMPORT_PARSE_FAILED', '网页里没有可用的文本', 422);
+  return ok({ text });
+});
+
 /** 网页 URL 导入：服务端抓 HTML → 转纯文本 → 与粘贴文本走同一套解析，只产出待审核草稿 */
 importRoutes.post('/import/url', async (c) => {
   const ports = c.get('ports');
   const user = await requireRole(c, ['admin', 'tutor']);
   const input = await parseJson(c.req.raw, importUrlSchema);
   const subject = await resolveSubject(ports.repositories.subjects, { code: input.subject_code, id: input.subject_id });
-
-  let pageUrl: URL;
-  try {
-    pageUrl = new URL(input.url);
-  } catch {
-    throw new ApiError('VALIDATION_FAIL', '网页 URL 不合法');
-  }
-  if (pageUrl.protocol !== 'http:' && pageUrl.protocol !== 'https:') {
-    throw new ApiError('VALIDATION_FAIL', '网页 URL 只支持 http/https');
-  }
-
-  let html = '';
-  try {
-    const response = await fetchHtml(pageUrl.toString());
-    if (!response.ok) throw new ApiError('FETCH_FAILED', `网页抓取失败：HTTP ${response.status}`, 502);
-    const contentType = response.headers.get('content-type') ?? '';
-    if (!/html|text\/plain/i.test(contentType)) {
-      throw new ApiError('VALIDATION_FAIL', `链接不是网页（content-type=${contentType || '未知'}）；PDF 请用 PDF 上传`);
-    }
-    html = (await response.text()).slice(0, MAX_PAGE_BYTES);
-  } catch (error) {
-    if (error instanceof ApiError) throw error;
-    throw new ApiError('FETCH_FAILED', `网页抓取失败：${error instanceof Error ? error.message : '未知错误'}`, 502);
-  }
-
-  const text = htmlToText(html);
+  const { pageUrl, text } = await fetchPageText(input.url);
   const defaults = { subject_id: subject.id, qualification: subject.primaryQualification, tier: null, source_type: input.question_kind === 'past_paper' ? 'past_paper' : 'import' };
   const parsed = parseImportText(text, input.target, defaults);
   if (parsed.length === 0) throw new ApiError('IMPORT_PARSE_FAILED', '网页里没有解析出任何可用内容', 422);

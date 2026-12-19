@@ -463,6 +463,18 @@ async function submitText(target: 'question' | 'lo' = 'question'): Promise<void>
   });
 }
 
+/** 网页解析：只把网页正文填入文本框，不生成草稿 */
+async function fetchImportUrl(): Promise<void> {
+  await guard(async () => {
+    const data = await api<{ text: string }>('/import/page-text', {
+      method: 'POST',
+      json: { url: importUrl.value.trim(), target: 'lo' },
+    });
+    importText.value = data.text;
+    message.value = `已获取网页文本（${data.text.length} 字），请核对后点「生成草稿」`;
+  });
+}
+
 /** 网页 URL 导入：服务端抓 HTML 转文本后解析为待审核草稿 */
 async function submitUrl(target: 'question' | 'lo' = 'question'): Promise<void> {
   await guard(async () => {
@@ -1162,7 +1174,7 @@ async function submitBuildText(): Promise<void> {
     );
     const detail = await api<{ job: BuildJob }>(`/admin/subjects/build/${buildJob.value?.id}`);
     syncBuildForm(detail.job);
-    message.value = `草稿已生成：单元 ${data.counts.units}，知识点 ${data.counts.los}，试卷 ${data.counts.papers}，卷组 ${data.counts.paper_combos}。请核对大纲知识点清单后发布。`;
+    message.value = `草稿已生成：单元 ${data.counts.units}，知识点 ${data.counts.los}，试卷 ${data.counts.papers}，卷组 ${data.counts.paper_combos}。请核对待审核清单后发布。`;
   });
   buildBusy.value = '';
 }
@@ -1733,7 +1745,7 @@ onMounted(() => {
       <div class="card">
         <button class="card-toggle" type="button" @click="toggleSection('build-main')">
           <span>{{ expandedSections['build-main'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">大纲提取</span>
+          <span class="card-toggle-title">大纲知识点提取</span>
         </button>
         <template v-if="expandedSections['build-main']">
         <p class="small muted">
@@ -1778,7 +1790,7 @@ onMounted(() => {
             <label>版本号<input v-model="buildVersion" class="input" /></label>
             <label>考试年份（逗号分隔）<input v-model="buildExamYears" class="input" /></label>
           </div>
-          <h3>大纲知识点清单</h3>
+          <h3>待审核清单</h3>
           <p class="small muted">解析结果可以直接增删改；标题留空的单元或知识点会在保存时忽略。已存在的同顺序单元和同编号知识点会更新，不会重复创建。点击单元行或知识点行选中，再用上方按钮编辑或删除。</p>
           <div class="btn-row">
             <button class="btn" type="button" @click="addBuildUnit">新增单元</button>
@@ -1881,11 +1893,11 @@ onMounted(() => {
       <div class="card">
         <button class="card-toggle" type="button" @click="toggleSection('build-import-lo')">
           <span>{{ expandedSections['build-import-lo'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">导入知识点</span>
+          <span class="card-toggle-title">补充知识点提取</span>
         </button>
         <template v-if="expandedSections['build-import-lo']">
           <p class="small muted">
-            用来零散补充或修订科目大纲里的单个知识点（LO），不用于整份大纲建档。流程：选科目 → 粘贴文本（每块之间空一行）或填网页 URL（只接受 HTML 网页）→ 点「解析为草稿」：每块生成一条待审核草稿，第一行当作英文标题，整块内容当作正文。在「待审核知识点草稿」里给每条草稿选「所属单元」、填「知识点编号」（如 0580.1.4），点「通过入库」才会写入科目大纲，「驳回」则丢弃。新写入的知识点默认是 pending，学生看不到，要到「发布审核」里点「通过」或「通过审核」才对页面上线。注意：网页 URL 接口只抓网页，不解析 PDF；整份 0580 大纲请用上面的「科目建档」上传 PDF。
+            用来零散补充或修订科目大纲里的单个知识点（LO），不用于整份大纲建档。流程：选科目 → 填网页 URL 点「网页解析」把网页正文填入文本框，或直接粘贴文本（每块之间空一行）→ 点「生成草稿」：每块生成一条待审核草稿，第一行当作英文标题，整块内容当作正文。在「待审核清单」里给每条草稿选「所属单元」、填「知识点编号」（如 0580.1.4），点「通过入库」才会写入科目大纲，「驳回」则丢弃。新写入的知识点默认是 pending，学生看不到，要到「发布审核」里点「通过」或「通过审核」才对页面上线。注意：网页解析只抓网页，不解析 PDF；整份 0580 大纲请用上面的「大纲知识点提取」。
           </p>
           <div class="form-grid">
             <label>
@@ -1894,20 +1906,20 @@ onMounted(() => {
                 <option v-for="subject in subjects" :key="subject.code" :value="subject.code">{{ subject.code }}</option>
               </select>
             </label>
+            <label>
+              网页 URL（含知识点/大纲）
+              <input v-model="importUrl" class="input" placeholder="https://..." />
+            </label>
           </div>
           <div class="btn-row">
-            <input v-model="importUrl" class="input" placeholder="网页 URL（含知识点/大纲）" />
-            <button class="btn" type="button" :disabled="!importUrl.trim()" @click="submitUrl('lo')">从网页解析为草稿</button>
+            <button class="btn" type="button" :disabled="!importUrl.trim()" @click="fetchImportUrl">网页解析</button>
+            <button class="btn primary" type="button" :disabled="!importText.trim()" @click="submitText('lo')">生成草稿</button>
           </div>
           <label class="block">
             文本内容
             <textarea v-model="importText" class="input textarea big" placeholder="知识点编号 / 标题 / 正文" />
           </label>
-          <div class="btn-row">
-            <button class="btn primary" type="button" :disabled="!importText.trim()" @click="submitText('lo')">解析为草稿</button>
-            <button class="btn ghost" type="button" @click="loadDrafts">刷新草稿</button>
-          </div>
-          <h3>待审核知识点草稿（{{ loDrafts.length }}）</h3>
+          <h3>待审核清单（{{ loDrafts.length }}）</h3>
           <p v-if="loDrafts.length === 0" class="muted small">暂无待审核草稿。</p>
           <div v-for="draft in loDrafts" :key="draft.id" class="draft-item">
             <div class="small muted">{{ draft.id }} · {{ draft.draft_type }} · {{ draft.payload?.source_type === 'past_paper' ? '真题' : '练习题' }} · job {{ draft.job_id }}</div>
