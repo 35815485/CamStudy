@@ -159,6 +159,7 @@ function startGame(): void {
   if (gameOver.value) {
     resetGameState();
   }
+  syncZumaSize?.();
   error.value = '';
   running.value = true;
   paused.value = false;
@@ -553,44 +554,36 @@ watch(subjectCode, () => {
 });
 
 let zumaResizeObserver: ResizeObserver | undefined;
+let syncZumaSize: (() => void) | undefined;
 
 onMounted(() => {
   void loadTerms();
-  const canvas = document.querySelector<HTMLCanvasElement>('#zuma-stage canvas');
-  if (canvas) {
-    let lastW = 0;
-    let lastH = 0;
-    const syncSize = () => {
-      const r = canvas.getBoundingClientRect();
-      const w = Math.floor(r.width);
-      const h = Math.floor(r.height);
-      if (w > 0 && h > 0) {
-        lastW = w;
-        lastH = h;
-        stageW.value = w;
-        stageH.value = h;
-        if (canvas.width !== w || canvas.height !== h) {
-          canvas.width = w;
-          canvas.height = h;
-        }
-      } else if (lastW > 0 && lastH > 0) {
-        stageW.value = lastW;
-        stageH.value = lastH;
-      }
-    };
-    zumaResizeObserver = new ResizeObserver(() => syncSize());
-    zumaResizeObserver.observe(canvas);
-    syncSize();
-    requestAnimationFrame(() => syncSize());
-  }
-  animFrame = requestAnimationFrame(renderLoop);
+  syncZumaSize = () => {
+    const canvas = document.querySelector<HTMLCanvasElement>('#zuma-stage canvas');
+    if (!canvas) return;
+    const w = Math.floor(canvas.getBoundingClientRect().width);
+    const h = Math.floor(canvas.getBoundingClientRect().height);
+    if (w <= 0) return;
+    stageW.value = w;
+    stageH.value = h > 0 ? h : Math.floor((w * 9) / 16);
+    if (canvas.width !== w || canvas.height !== stageH.value) {
+      canvas.width = w;
+      canvas.height = stageH.value;
+    }
+  };
+  zumaResizeObserver = new ResizeObserver(() => syncZumaSize?.());
+  zumaResizeObserver.observe(document.querySelector('#zuma-stage') ?? document.body);
+  syncZumaSize();
+  requestAnimationFrame(() => syncZumaSize?.());
 });
+
 
 onUnmounted(() => {
   if (zumaResizeObserver) {
     zumaResizeObserver.disconnect();
     zumaResizeObserver = undefined;
   }
+  syncZumaSize = undefined;
   if (animFrame) cancelAnimationFrame(animFrame);
   if (memAutoTimerZuma) {
     clearTimeout(memAutoTimerZuma);
