@@ -591,16 +591,10 @@ onUnmounted(() => {
     <div class="zuma-field">
       <div class="zuma-side">
         
-        <label class="zuma-field-label">
-          科目
-          <select v-model="subjectCode" class="input">
-            <option value="" disabled>选科目启动游戏</option>
-            <option v-if="words.length === 0 && !subjectCode" value="" disabled>加载中…</option>
-            <option v-for="word in words" :key="word.id" :value="word.id" disabled>
-              {{ word.term_en }}（仅显示词条，科目在上方选择）
-            </option>
-          </select>
-        </label>
+        <div class="zuma-current-subject small">
+          当前科目：<strong>{{ subjectCode || '未选择' }}</strong>
+          <span class="muted">（{{ words.length }} 个词条，点下方开始）</span>
+        </div>
         <div class="zuma-look">
           <span class="small">炮口单词：</span>
           <strong v-if="barrelWord">{{ barrelWord.term_en }}</strong>
@@ -704,6 +698,16 @@ onUnmounted(() => {
   gap: 4px;
   font-size: 0.85rem;
   min-width: 200px;
+}
+
+.zuma-current-subject {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f3f6f7;
+  font-size: 0.9rem;
 }
 
 .zuma-look strong {
