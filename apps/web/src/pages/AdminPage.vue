@@ -193,8 +193,8 @@ const importUrl = ref('');
 const importSubject = ref('');
 /** 导入题目分类：练习题 / 真题 */
 const importKind = ref<'practice' | 'past_paper'>('practice');
-/** 导入题库子页签：PDF / 图片 OCR / Excel / 网址解析 */
-const importMode = ref<'pdf' | 'ocr' | 'excel' | 'url'>('pdf');
+/** 导入题库子页签：PDF / 图片 OCR / Excel / 网址解析 / 待发布草稿 */
+const importMode = ref<'pdf' | 'ocr' | 'excel' | 'url' | 'drafts'>('pdf');
 //** 待发布题目多选 */
 const questionSelected = ref<Record<string, boolean>>({});
 const uploadJobId = ref('');
@@ -254,6 +254,8 @@ const buildTabs = [
   { key: 'draft' as const, label: '待发布清单' },
   { key: 'combos' as const, label: '待发布卷组' },
 ];
+/** 科目建档子页签：大纲知识点提取 / 补充知识点提取 / 待发布清单 / 管理知识点 */
+const buildMode = ref<'main' | 'import' | 'drafts' | 'outline'>('main');
 const buildUnits = ref<EditableUnit[]>([]);
 /** 大纲知识点清单：单元默认折叠；点击行选中后，用公共按钮编辑/删除 */
 const buildUnitOpen = ref<Record<number, boolean>>({});
@@ -1487,7 +1489,7 @@ async function publishBuild(): Promise<void> {
     syncBuildForm(detail.job);
     outlineCode.value = detail.job.subject_code;
     await reloadOutline();
-    message.value = `${message.value} 可在下方「审核清单」中把新知识点设为通过。`;
+    message.value = `${message.value} 可在下方「管理知识点」中把新知识点设为通过。`;
   });
 }
 
@@ -1790,6 +1792,7 @@ onMounted(() => {
             <button class="tab" :class="{ active: importMode === 'ocr' }" type="button" @click="importMode = 'ocr'">导入图片 OCR</button>
             <button class="tab" :class="{ active: importMode === 'excel' }" type="button" @click="importMode = 'excel'">导入 Excel</button>
             <button class="tab" :class="{ active: importMode === 'url' }" type="button" @click="importMode = 'url'">导入网址解析</button>
+            <button class="tab" :class="{ active: importMode === 'drafts' }" type="button" @click="importMode = 'drafts'">待发布题目草稿（{{ questionDrafts.length }}）</button>
           </div>
 
           <label v-if="importMode === 'pdf'" class="block">
@@ -1837,19 +1840,21 @@ onMounted(() => {
 
           <p v-if="busyFor('q-import')" class="small card-busy" role="status">{{ busyFor('q-import') }}</p>
           <p v-if="lastResult('q-import')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('q-import') }">{{ lastResult('q-import') }}</p>
-          <div class="btn-row">
-            <h3>待发布题目草稿（{{ questionDrafts.length }}）</h3>
-            <button class="btn ghost" type="button" @click="loadDrafts">刷新草稿</button>
-          </div>
-          <p v-if="questionDrafts.length === 0" class="muted small">暂无待发布草稿。</p>
-          <div v-for="draft in questionDrafts" :key="draft.id" class="draft-item">
-            <div class="small muted">{{ draft.id }} · {{ draft.draft_type }} · {{ draft.payload?.source_type === 'past_paper' ? '真题' : '练习题' }} · job {{ draft.job_id }}</div>
-            <pre class="payload">{{ JSON.stringify(draft.payload, null, 2) }}</pre>
+
+          <template v-if="importMode === 'drafts'">
             <div class="btn-row">
-              <button class="btn primary" type="button" @click="reviewDraft(draft, 'approve')">通过入库</button>
-              <button class="btn ghost" type="button" @click="reviewDraft(draft, 'reject')">驳回</button>
+              <button class="btn ghost" type="button" @click="loadDrafts">刷新草稿</button>
             </div>
-          </div>
+            <p v-if="questionDrafts.length === 0" class="muted small">暂无待发布草稿。</p>
+            <div v-for="draft in questionDrafts" :key="draft.id" class="draft-item">
+              <div class="small muted">{{ draft.id }} · {{ draft.draft_type }} · {{ draft.payload?.source_type === 'past_paper' ? '真题' : '练习题' }} · job {{ draft.job_id }}</div>
+              <pre class="payload">{{ JSON.stringify(draft.payload, null, 2) }}</pre>
+              <div class="btn-row">
+                <button class="btn primary" type="button" @click="reviewDraft(draft, 'approve')">通过入库</button>
+                <button class="btn ghost" type="button" @click="reviewDraft(draft, 'reject')">驳回</button>
+              </div>
+            </div>
+          </template>
         </template>
       </div>
 
@@ -1989,12 +1994,14 @@ onMounted(() => {
         </template>
       </div>
 
+      <div class="tabs">
+        <button class="tab" :class="{ active: buildMode === 'main' }" type="button" @click="buildMode = 'main'">大纲知识点提取</button>
+        <button class="tab" :class="{ active: buildMode === 'import' }" type="button" @click="buildMode = 'import'">补充知识点提取</button>
+        <button class="tab" :class="{ active: buildMode === 'drafts' }" type="button" @click="buildMode = 'drafts'">待发布清单（{{ loDrafts.length }}）</button>
+        <button class="tab" :class="{ active: buildMode === 'outline' }" type="button" @click="buildMode = 'outline'">管理知识点</button>
+      </div>
       <div class="card">
-        <button class="card-toggle" type="button" @click="toggleSection('build-main')">
-          <span>{{ expandedSections['build-main'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">大纲知识点提取</span>
-        </button>
-        <template v-if="expandedSections['build-main']">
+        <template v-if="buildMode === 'main'">
         <p class="small muted">
           输入代码 → 索引命中 → 抓主页 → 取 syllabus PDF（只存 R2，不搬运正文）→ 浏览器 pdf.js 按版面坐标解析 → 生成草稿 →
           待审核卷组 → 发布。支持剑桥新版 C1.1 / E1.1 编号与 Paper 表格；新知识点默认 pending，审核后才对学生可见。
@@ -2151,16 +2158,10 @@ onMounted(() => {
         </template>
         </template>
         </template>
-      </div>
 
-      <div class="card">
-        <button class="card-toggle" type="button" @click="toggleSection('build-import-lo')">
-          <span>{{ expandedSections['build-import-lo'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">补充知识点提取</span>
-        </button>
-        <template v-if="expandedSections['build-import-lo']">
+        <template v-if="buildMode === 'import'">
           <p class="small muted">
-            用来零散补充或修订科目大纲里的单个知识点（LO），不用于整份大纲建档。流程：选科目 → 填网页 URL 点「网页解析」把网页正文填入文本框，或直接粘贴文本（每块之间空一行）→ 点「生成草稿」：每块生成一条待审核草稿，第一行当作英文标题，整块内容当作正文。在「待发布清单」里给每条草稿选「所属单元」、填「知识点编号」（如 0580.1.4），点「通过入库」才会写入科目大纲，「驳回」则丢弃。新写入的知识点默认是 pending，学生看不到，要到「审核清单」里点「通过」或「通过审核」才对页面上线。注意：网页解析只抓网页，不解析 PDF；整份 0580 大纲请用上面的「大纲知识点提取」。
+            用来零散补充或修订科目大纲里的单个知识点（LO），不用于整份大纲建档。流程：选科目 → 填网页 URL 点「网页解析」把网页正文填入文本框，或直接粘贴文本（每块之间空一行）→ 点「生成草稿」：每块生成一条待审核草稿，第一行当作英文标题，整块内容当作正文。在「待发布清单」里给每条草稿选「所属单元」、填「知识点编号」（如 0580.1.4），点「通过入库」才会写入科目大纲，「驳回」则丢弃。新写入的知识点默认是 pending，学生看不到，要到「管理知识点」里点「通过」或「通过审核」才对页面上线。注意：网页解析只抓网页，不解析 PDF；整份 0580 大纲请用上面的「大纲知识点提取」。
           </p>
           <div class="build-import-row">
             <label class="build-combo-field">
@@ -2182,7 +2183,9 @@ onMounted(() => {
             文本内容
             <textarea v-model="importText" class="input textarea big" placeholder="知识点编号 / 标题 / 正文" />
           </label>
-          <h3>待发布清单（{{ loDrafts.length }}）</h3>
+        </template>
+
+        <template v-if="buildMode === 'drafts'">
           <p v-if="loDrafts.length === 0" class="muted small">暂无待发布草稿。</p>
           <template v-else>
             <p class="small muted">按 job 分组，默认折叠；点组标题展开后，勾选前面的框多选，再点「通过所选」或「删除所选」。</p>
@@ -2250,14 +2253,8 @@ onMounted(() => {
             </div>
           </template>
         </template>
-      </div>
 
-      <div class="card">
-        <button class="card-toggle" type="button" @click="toggleSection('build-outline')">
-          <span>{{ expandedSections['build-outline'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">审核清单</span>
-        </button>
-        <template v-if="expandedSections['build-outline']">
+        <template v-if="buildMode === 'outline'">
         <p v-if="busyFor('build-outline')" class="small card-busy" role="status">{{ busyFor('build-outline') }}</p>
         <p v-if="lastResult('build-outline')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('build-outline') }">{{ lastResult('build-outline') }}</p>
         <p class="small muted">
@@ -2398,11 +2395,9 @@ onMounted(() => {
             链接地址（可空，填网页地址，不是 PDF）
             <input v-model="vocabExtractUrl" class="input" placeholder="https://..." />
           </label>
+          <button class="btn primary build-row-btn" type="button" :disabled="!!busyFor('v-extract')" @click="extractVocab">提取术语</button>
         </div>
         <p class="small muted">填 HTML 页面地址，不是 PDF。填了只抓取该网页文本抽取术语；留空则扫描该科目的大纲与题目。</p>
-        <div class="btn-row">
-          <button class="btn primary" type="button" :disabled="!!busyFor('v-extract')" @click="extractVocab">提取术语</button>
-        </div>
         <p v-if="busyFor('v-extract')" class="small card-busy" role="status">{{ busyFor('v-extract') }}</p>
         <p v-if="lastResult('v-extract')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('v-extract') }">{{ lastResult('v-extract') }}</p>
         <p class="small muted">新增词条是 pending，需要到下方「待校对词条」点「通过」才对页面上线；新增例句挂在对应词条的出处里。</p>
