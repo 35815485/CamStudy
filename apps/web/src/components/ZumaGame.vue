@@ -171,7 +171,7 @@ function startGame(): void {
   tip.value = 'idle';
   lastTime = performance.now();
   if (animFrame) cancelAnimationFrame(animFrame);
-  animFrame = requestAnimationFrame(tick);
+  animFrame = requestAnimationFrame(renderLoop);
 }
 
 function pauseGame(): void {
@@ -230,10 +230,6 @@ function bundleNew(): void {
 }
 
 function tick(now: number): void {
-  if (!running.value || ended.value) {
-    animFrame = undefined;
-    return;
-  }
   const dt = Math.min(50, now - lastTime);
   lastTime = now;
 
@@ -261,7 +257,6 @@ function tick(now: number): void {
   }
 
   balls.value = balls.value.map((b) => ({ ...b }));
-  animFrame = requestAnimationFrame(tick);
 }
 
 function fire(): void {
@@ -493,6 +488,7 @@ function renderLoop(now: number): void {
     animFrame = requestAnimationFrame(renderLoop);
     return;
   }
+  tick(now);
   draw(canvas.getContext('2d')!);
   animFrame = requestAnimationFrame(renderLoop);
 }
