@@ -142,6 +142,10 @@ function resetGameState(): void {
 }
 
 function startGame(): void {
+  if (!subjectCode.value) {
+    error.value = "请先选科目";
+    return;
+  }
   if (words.value.length < MIN_WORDS) {
     error.value = `该科目可用词汇不足（至少需要 ${MIN_WORDS} 个带中文释义的词条）`;
     return;
@@ -566,6 +570,7 @@ onUnmounted(() => {
 
     <div class="zuma-field">
       <div class="zuma-side">
+        
         <label class="zuma-field-label">
           科目
           <select v-model="subjectCode" class="input">
@@ -583,7 +588,7 @@ onUnmounted(() => {
           <p v-if="barrelWord" class="small muted">{{ zhOf(barrelWord) }}</p>
           <p class="small muted">点击球阵或空白发射；球上是中文/英文，炮口是英文，打中同一词条的球才消除。</p>
         </div>
-        <div class="zuma-scores" v-if="subjectCode">
+        <div class="zuma-scores">
           <div><strong>{{ score }}</strong><span class="small muted">得分</span></div>
           <div><strong class="zuma-miss">{{ missCount }}</strong><span class="small muted">错（球增）</span></div>
           <div><strong>{{ bundledCount }}</strong><span class="small muted">组</span></div>
