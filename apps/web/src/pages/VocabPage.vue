@@ -215,7 +215,7 @@ onMounted(() => {
 <template>
   <section class="page">
     <h1>词汇表</h1>
-    <p class="muted small">点击词条展开查看真题例句（vocab_sources），复习到期由 ts-fsrs 自动调度。</p>
+    <p class="muted small">词汇训练页：点击词条展开查看例句与出处；「加入生词本」把词收进生词本并进 FSRS 复习队列（复习到期由 ts-fsrs 自动调度）。</p>
 
     <!-- ============ 今日复习入口卡片 ============ -->
     <div v-if="dueCount !== null" class="card due-card">
