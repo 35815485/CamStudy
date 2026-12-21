@@ -367,6 +367,21 @@ function runCard(key: string, busyText: string, action: () => Promise<unknown>):
   });
 }
 
+/** 按钮级进行中状态：key → 是否正在执行（例如删除中） */
+const actionBusy = reactive<Record<string, boolean>>({});
+function isActionBusy(key: string): boolean {
+  return !!actionBusy[key];
+}
+async function withActionBusy(key: string, action: () => Promise<unknown>): Promise<void> {
+  if (actionBusy[key]) return;
+  actionBusy[key] = true;
+  try {
+    await action();
+  } finally {
+    actionBusy[key] = false;
+  }
+}
+
 async function guard<T>(action: () => Promise<T>): Promise<T | null> {
   error.value = '';
   message.value = '';
@@ -499,22 +514,25 @@ const pendingQuestionsBySubject = computed(() => {
 async function reviewSelectedQuestions(status: 'approved' | 'rejected'): Promise<void> {
   const ids = questionSelectedIds.value;
   if (ids.length === 0) return;
-  error.value = '';
-  let done = 0;
-  let failed = 0;
-  for (const id of ids) {
-    try {
-      await api(`/admin/questions/${id}/status`, { method: 'PATCH', json: { status } });
-      done += 1;
-    } catch {
-      failed += 1;
+  const key = status === 'approved' ? 'q-approve' : 'q-reject';
+  await withActionBusy(key, async () => {
+    error.value = '';
+    let done = 0;
+    let failed = 0;
+    for (const id of ids) {
+      try {
+        await api(`/admin/questions/${id}/status`, { method: 'PATCH', json: { status } });
+        done += 1;
+      } catch {
+        failed += 1;
+      }
     }
-  }
-  questionSelected.value = {};
-  await loadQuestions();
-  const verb = status === 'approved' ? '通过' : '驳回';
-  if (failed > 0) showToast(`已${verb} ${done} 题，${failed} 题失败。`, 'error');
-  else showToast(`已${verb} ${done} 题。`);
+    questionSelected.value = {};
+    await loadQuestions();
+    const verb = status === 'approved' ? '通过' : '驳回';
+    if (failed > 0) showToast(`已${verb} ${done} 题，${failed} 题失败。`, 'error');
+    else showToast(`已${verb} ${done} 题。`);
+  });
 }
 
 async function reviewQuestion(id: string, status: 'approved' | 'rejected'): Promise<void> {
@@ -694,7 +712,7 @@ function toggleLoSelectAll(): void {
 /** 审核若干条 lo 草稿：勾选后共用「通过/驳回」；编辑过的 JSON 随 payload_patch 一并提交 */
 async function reviewLoDrafts(ids: string[], action: 'approve' | 'reject'): Promise<void> {
   if (ids.length === 0) return;
-  await guard(async () => {
+  await withActionBusy(action === 'approve' ? 'lo-approve' : 'lo-reject', () => guard(async () => {
     let done = 0;
     for (const id of ids) {
       const draft = drafts.value.find((d) => d.id === id);
@@ -725,7 +743,7 @@ async function reviewLoDrafts(ids: string[], action: 'approve' | 'reject'): Prom
     }
     message.value = `已${action === 'approve' ? '通过入库' : '驳回'} ${done} 条草稿`;
     await loadDrafts();
-  });
+  }));
 }
 
 async function reviewDraft(draft: DraftItem, action: 'approve' | 'reject'): Promise<void> {
@@ -752,13 +770,15 @@ type DeleteRequest = { proposal_id: string; vocab_id: string; term_en: string };
 
 /** 审核通过：真删词条（硬删，级联清复习记录、例句来源与申请关联） */
 async function approveDeleteRequest(request: DeleteRequest): Promise<void> {
-  try {
-    await api(`/admin/vocab/${request.vocab_id}`, { method: 'DELETE' });
-    await loadVocab();
-    showToast(`已删除词条：${request.term_en}`);
-  } catch (e) {
-    showToast(e instanceof Error ? e.message : '删除失败', 'error');
-  }
+  await withActionBusy(`request-del-${request.vocab_id}`, async () => {
+    try {
+      await api(`/admin/vocab/${request.vocab_id}`, { method: 'DELETE' });
+      await loadVocab();
+      showToast(`已删除词条：${request.term_en}`);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : '删除失败', 'error');
+    }
+  });
 }
 
 /** 驳回删除申请：词条保留，申请记录置 rejected */
@@ -797,20 +817,22 @@ function toggleVocabSelectAll(): void {
 async function deleteSelectedVocab(): Promise<void> {
   const ids = vocabSelectedIds.value;
   if (ids.length === 0) return;
-  let done = 0;
-  let failed = 0;
-  for (const id of ids) {
-    try {
-      await api(`/admin/vocab/${id}`, { method: 'DELETE' });
-      done += 1;
-    } catch {
-      failed += 1;
+  await withActionBusy('vocab-delete-selected', async () => {
+    let done = 0;
+    let failed = 0;
+    for (const id of ids) {
+      try {
+        await api(`/admin/vocab/${id}`, { method: 'DELETE' });
+        done += 1;
+      } catch {
+        failed += 1;
+      }
     }
-  }
-  vocabSelected.value = {};
-  await loadVocab();
-  if (failed > 0) showToast(`已删除 ${done} 个词条，${failed} 个失败。`, 'error');
-  else showToast(`已删除 ${done} 个词条。`);
+    vocabSelected.value = {};
+    await loadVocab();
+    if (failed > 0) showToast(`已删除 ${done} 个词条，${failed} 个失败。`, 'error');
+    else showToast(`已删除 ${done} 个词条。`);
+  });
 }
 
 /** 待删除词条多选（按 vocab_id） */
@@ -843,20 +865,22 @@ function toggleDeleteRequestSelectAll(): void {
 async function deleteSelectedDeleteRequests(): Promise<void> {
   const ids = deleteRequestSelectedIds.value;
   if (ids.length === 0) return;
-  let done = 0;
-  let failed = 0;
-  for (const id of ids) {
-    try {
-      await api(`/admin/vocab/${id}`, { method: 'DELETE' });
-      done += 1;
-    } catch {
-      failed += 1;
+  await withActionBusy('request-delete-selected', async () => {
+    let done = 0;
+    let failed = 0;
+    for (const id of ids) {
+      try {
+        await api(`/admin/vocab/${id}`, { method: 'DELETE' });
+        done += 1;
+      } catch {
+        failed += 1;
+      }
     }
-  }
-  deleteRequestSelected.value = {};
-  await loadVocab();
-  if (failed > 0) showToast(`已删除 ${done} 个词条，${failed} 个失败。`, 'error');
-  else showToast(`已删除 ${done} 个词条。`);
+    deleteRequestSelected.value = {};
+    await loadVocab();
+    if (failed > 0) showToast(`已删除 ${done} 个词条，${failed} 个失败。`, 'error');
+    else showToast(`已删除 ${done} 个词条。`);
+  });
 }
 
 async function reviewVocab(id: string, status: 'approved' | 'rejected'): Promise<void> {
@@ -952,11 +976,13 @@ async function testProvider(provider: ProviderItem): Promise<void> {
 }
 
 async function removeProvider(provider: ProviderItem): Promise<void> {
-  await guard(async () => {
-    await api(`/admin/llm/providers/${provider.id}`, { method: 'DELETE' });
-    // 删的是正在编辑的那条 → 退出编辑态
-    if (editingProviderId.value === provider.id) cancelProviderEdit();
-    await loadProviders();
+  await withActionBusy(`provider-del-${provider.id}`, async () => {
+    await guard(async () => {
+      await api(`/admin/llm/providers/${provider.id}`, { method: 'DELETE' });
+      // 删的是正在编辑的那条 → 退出编辑态
+      if (editingProviderId.value === provider.id) cancelProviderEdit();
+      await loadProviders();
+    });
   });
 }
 
@@ -1275,47 +1301,51 @@ async function deleteSelectedOutline(): Promise<void> {
   const unitIds = outlineSelectedUnitIds.value;
   const loIds = outlineSelectedIds.value;
   if (unitIds.length + loIds.length === 0) return;
-  error.value = '';
-  let done = 0;
-  let failed = 0;
-  for (const id of unitIds) {
-    try {
-      await api(`/admin/units/${id}`, { method: 'DELETE' });
-      done += 1;
-    } catch {
-      failed += 1;
+  await withActionBusy('outline-delete-selected', async () => {
+    error.value = '';
+    let done = 0;
+    let failed = 0;
+    for (const id of unitIds) {
+      try {
+        await api(`/admin/units/${id}`, { method: 'DELETE' });
+        done += 1;
+      } catch {
+        failed += 1;
+      }
     }
-  }
-  for (const id of loIds) {
-    try {
-      await api(`/admin/los/${id}`, { method: 'DELETE' });
-      done += 1;
-      if (outlineEditingId.value === id) outlineEditingId.value = null;
-    } catch {
-      failed += 1;
+    for (const id of loIds) {
+      try {
+        await api(`/admin/los/${id}`, { method: 'DELETE' });
+        done += 1;
+        if (outlineEditingId.value === id) outlineEditingId.value = null;
+      } catch {
+        failed += 1;
+      }
     }
-  }
-  outlineSelected.value = {};
-  outlineSelectedUnits.value = {};
-  await reloadOutline();
-  if (failed > 0) showToast(`已删除 ${done} 个，${failed} 个删除失败。`, 'error');
-  else showToast(`已删除 ${done} 项。`);
+    outlineSelected.value = {};
+    outlineSelectedUnits.value = {};
+    await reloadOutline();
+    if (failed > 0) showToast(`已删除 ${done} 个，${failed} 个删除失败。`, 'error');
+    else showToast(`已删除 ${done} 项。`);
+  });
 }
 
 /** 删除一个知识点：不弹 msgbox，结果用 toast 提示 */
 async function deleteLo(lo: OutlineLo): Promise<void> {
-  error.value = '';
-  try {
-    await api(`/admin/los/${lo.id}`, { method: 'DELETE' });
-    if (outlineEditingId.value === lo.id) outlineEditingId.value = null;
-    const next = { ...outlineSelected.value };
-    delete next[lo.id];
-    outlineSelected.value = next;
-    await reloadOutline();
-    showToast(`已删除知识点 ${lo.code}。`);
-  } catch (e) {
-    showToast(e instanceof Error ? e.message : '删除失败', 'error');
-  }
+  await withActionBusy(`lo-del-${lo.id}`, async () => {
+    error.value = '';
+    try {
+      await api(`/admin/los/${lo.id}`, { method: 'DELETE' });
+      if (outlineEditingId.value === lo.id) outlineEditingId.value = null;
+      const next = { ...outlineSelected.value };
+      delete next[lo.id];
+      outlineSelected.value = next;
+      await reloadOutline();
+      showToast(`已删除知识点 ${lo.code}。`);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : '删除失败', 'error');
+    }
+  });
 }
 
 /** M13 第一步：代码命中索引 → 抓主页 → 取 syllabus PDF → 存 R2 */
@@ -1472,10 +1502,12 @@ async function fetchPaper(): Promise<void> {
 }
 
 async function deletePaper(id: string): Promise<void> {
-  await guard(async () => {
-    const data = await api<{ drafts_deleted: number }>(`/papers/${id}`, { method: 'DELETE' });
-    message.value = `已删除快照与派生草稿（草稿 ${data.drafts_deleted} 条）。`;
-    await loadPapers();
+  await withActionBusy(`paper-del-${id}`, async () => {
+    await guard(async () => {
+      const data = await api<{ drafts_deleted: number }>(`/papers/${id}`, { method: 'DELETE' });
+      message.value = `已删除快照与派生草稿（草稿 ${data.drafts_deleted} 条）。`;
+      await loadPapers();
+    });
   });
 }
 
@@ -1630,7 +1662,7 @@ onMounted(() => {
           <label>
             科目
             <select v-model="newQuestion.subject_id" class="input">
-              <option v-for="subject in subjects" :key="subject.id" :value="subject.id">{{ subject.code }}</option>
+              <option v-for="subject in subjects" :key="subject.id" :value="subject.id">{{ subject.code }}{{ subject.name_en ? ' · ' + subject.name_en : '' }}</option>
             </select>
           </label>
           <label>
@@ -1723,8 +1755,8 @@ onMounted(() => {
           <div class="form-grid">
             <label>
               科目
-              <select v-model="importSubject" class="input">
-                <option v-for="subject in subjects" :key="subject.code" :value="subject.code">{{ subject.code }}</option>
+              <select v-model="importSubject" class="input" @change="loadImportUnits">
+                <option v-for="item in subjectOptionsWith(importSubject)" :key="item.code" :value="item.code">{{ item.code }}{{ item.label ? ' · ' + item.label : '' }}</option>
               </select>
             </label>
             <label>
@@ -1814,7 +1846,11 @@ onMounted(() => {
           paper_fetch_jobs（操作人 / 时间 / URL / R2 key / hash / 声明），原文仅管理员可取，可一键删除。
         </p>
         <div class="form-grid">
-          <label>科目代码<input v-model="paperSubject" class="input" placeholder="9709" /></label>
+          <label>科目代码
+            <select v-model="paperSubject" class="input">
+              <option v-for="item in subjectOptionsWith(paperSubject)" :key="item.code" :value="item.code">{{ item.code }}{{ item.label ? ' · ' + item.label : '' }}</option>
+            </select>
+          </label>
           <label>考试年份<input v-model.number="paperYear" class="input" type="number" min="1990" max="2100" /></label>
           <label>考季<input v-model="paperSeries" class="input" placeholder="June / November" /></label>
           <label>卷号<input v-model="paperPaper" class="input" placeholder="P1" /></label>
@@ -1855,7 +1891,9 @@ onMounted(() => {
           <p class="small">{{ job.file_name ?? job.source_url }}</p>
           <div class="btn-row">
             <a class="btn ghost" :href="`/api/v1/papers/${job.id}/file`" target="_blank" rel="noreferrer">管理员查看</a>
-            <button class="btn ghost" type="button" @click="deletePaper(job.id)">删除快照</button>
+            <button class="btn ghost" type="button" :disabled="isActionBusy(`paper-del-${job.id}`)" @click="deletePaper(job.id)">
+              {{ isActionBusy(`paper-del-${job.id}`) ? '删除中…' : '删除快照' }}
+            </button>
           </div>
         </div>
         </template>
@@ -1875,8 +1913,8 @@ onMounted(() => {
             <button class="btn primary" type="button" :disabled="questionSelectedIds.length === 0" @click="reviewSelectedQuestions('approved')">
               通过所选（{{ questionSelectedIds.length }}）
             </button>
-            <button class="btn ghost" type="button" :disabled="questionSelectedIds.length === 0" @click="reviewSelectedQuestions('rejected')">
-              驳回所选（{{ questionSelectedIds.length }}）
+            <button class="btn ghost" type="button" :disabled="questionSelectedIds.length === 0 || isActionBusy('q-reject')" @click="reviewSelectedQuestions('rejected')">
+              {{ isActionBusy('q-reject') ? '删除中…' : `删除所选（${questionSelectedIds.length}）` }}
             </button>
           </div>
           <div v-for="group in pendingQuestionsBySubject" :key="group.subjectId" class="card" style="margin-top: 0.5rem;">
@@ -2143,10 +2181,10 @@ onMounted(() => {
               <button
                 class="btn ghost"
                 type="button"
-                :disabled="loSelectedIds.length === 0 || isRunning"
+                :disabled="loSelectedIds.length === 0 || isRunning || isActionBusy('lo-reject')"
                 @click="reviewLoDrafts(loSelectedIds, 'reject')"
               >
-                删除所选（{{ loSelectedIds.length }}）
+                {{ isActionBusy('lo-reject') ? '删除中…' : `删除所选（${loSelectedIds.length}）` }}
               </button>
             </div>
             <div v-for="group in loDraftGroups" :key="group.key" class="draft-item">
@@ -2220,8 +2258,8 @@ onMounted(() => {
             <button class="btn" type="button" :disabled="outlineUnits.length === 0" @click="toggleOutlineSelectAll">
               {{ outlineAllSelected ? '取消全选' : '全选' }}
             </button>
-            <button class="btn ghost danger" type="button" :disabled="outlineSelectedCount === 0" @click="deleteSelectedOutline">
-              删除所选（{{ outlineSelectedCount }}）
+            <button class="btn ghost danger" type="button" :disabled="outlineSelectedCount === 0 || isActionBusy('outline-delete-selected')" @click="deleteSelectedOutline">
+              {{ isActionBusy('outline-delete-selected') ? '删除中…' : `删除所选（${outlineSelectedCount}）` }}
             </button>
           </div>
         </div>
@@ -2258,7 +2296,9 @@ onMounted(() => {
               </span>
               <button v-if="lo.status !== 'approved'" class="btn primary" type="button" @click="approveLo(lo.id)">通过</button>
               <button class="btn ghost" type="button" @click="startEditLo(lo)">编辑</button>
-              <button class="btn ghost danger" type="button" @click="deleteLo(lo)">删除</button>
+              <button class="btn ghost danger" type="button" :disabled="isActionBusy(`lo-del-${lo.id}`)" @click="deleteLo(lo)">
+                {{ isActionBusy(`lo-del-${lo.id}`) ? '删除中…' : '删除' }}
+              </button>
             </div>
             <div v-if="outlineEditingId === lo.id" class="card">
               <div class="form-grid">
@@ -2297,7 +2337,6 @@ onMounted(() => {
           <span class="card-toggle-title">AI 批改 · 人工确认（{{ aiDrafts.length }}）</span>
         </button>
         <template v-if="expandedSections['a-drafts']">
-        <h2>AI 批改 · 人工确认</h2>
         <p class="small muted">
           AI 只产出待发布草稿（ai_score_drafts）；只有人工点「确认写入」才会写 attempt_answers.marks_gained。
           弱模型不参与主观评分（AI_SCORE_UNAVAILABLE）。
@@ -2362,8 +2401,8 @@ onMounted(() => {
           <button class="btn" type="button" @click="toggleVocabSelectAll">
             {{ vocabAllSelected ? '取消全选' : '全选' }}
           </button>
-          <button class="btn ghost danger" type="button" :disabled="vocabSelectedIds.length === 0" @click="deleteSelectedVocab">
-            删除所选（{{ vocabSelectedIds.length }}）
+          <button class="btn ghost danger" type="button" :disabled="vocabSelectedIds.length === 0 || isActionBusy('vocab-delete-selected')" @click="deleteSelectedVocab">
+            {{ isActionBusy('vocab-delete-selected') ? '删除中…' : `删除所选（${vocabSelectedIds.length}）` }}
           </button>
         </div>
         <div v-for="item in pendingVocab" :key="item.id" class="draft-item">
@@ -2401,8 +2440,8 @@ onMounted(() => {
           <button class="btn" type="button" @click="toggleDeleteRequestSelectAll">
             {{ deleteRequestAllSelected ? '取消全选' : '全选' }}
           </button>
-          <button class="btn ghost danger" type="button" :disabled="deleteRequestSelectedIds.length === 0" @click="deleteSelectedDeleteRequests">
-            删除所选（{{ deleteRequestSelectedIds.length }}）
+          <button class="btn ghost danger" type="button" :disabled="deleteRequestSelectedIds.length === 0 || isActionBusy('request-delete-selected')" @click="deleteSelectedDeleteRequests">
+            {{ isActionBusy('request-delete-selected') ? '删除中…' : `删除所选（${deleteRequestSelectedIds.length}）` }}
           </button>
         </div>
         <div v-for="request in pendingDeleteRequests" :key="request.proposal_id" class="draft-item">
@@ -2418,7 +2457,9 @@ onMounted(() => {
           </div>
           <p class="small"><strong>{{ request.term_en }}</strong> · {{ request.term_zh ?? '—' }}</p>
           <div class="btn-row">
-            <button class="btn ghost danger" type="button" @click="approveDeleteRequest(request)">删除</button>
+            <button class="btn ghost danger" type="button" :disabled="isActionBusy(`request-del-${request.vocab_id}`)" @click="approveDeleteRequest(request)">
+              {{ isActionBusy(`request-del-${request.vocab_id}`) ? '删除中…' : '删除' }}
+            </button>
             <button class="btn ghost" type="button" @click="rejectDeleteRequest(request)">驳回</button>
           </div>
         </div>
@@ -2433,7 +2474,6 @@ onMounted(() => {
           <span class="card-toggle-title">已配置 provider（{{ providers.length }}）</span>
         </button>
         <template v-if="expandedSections['l-list']">
-        <h2>已配置 provider（{{ providers.length }}）</h2>
         <p class="small muted">调度：priority 升序，先试启用的 user_own；全部失败后按 LLM_ALLOW_3P_FALLBACK 决定是否降级第三方。</p>
         <div v-for="provider in providers" :key="provider.id" class="draft-item">
           <div class="small muted">
@@ -2456,10 +2496,10 @@ onMounted(() => {
             <button
               class="btn ghost danger"
               type="button"
-              :disabled="provider.enabled"
+              :disabled="provider.enabled || isActionBusy(`provider-del-${provider.id}`)"
               :title="provider.enabled ? '请先停用再删除' : '删除此 provider'"
               @click="removeProvider(provider)"
-            >删除</button>
+            >{{ isActionBusy(`provider-del-${provider.id}`) ? '删除中…' : '删除' }}</button>
             <button class="btn ghost" type="button" :disabled="testingIds.includes(provider.id)" @click="testProvider(provider)">
               {{ testingIds.includes(provider.id) ? '测试中…' : '测试' }}
             </button>
@@ -2476,7 +2516,6 @@ onMounted(() => {
           <span class="card-toggle-title">{{ editingProviderId ? '修改 provider' : '新增 provider' }}</span>
         </button>
         <template v-if="expandedSections['l-form']">
-        <h2>{{ editingProviderId ? '修改 provider' : '新增 provider' }}</h2>
         <p v-if="editingProviderId" class="small muted">编辑时 API Key 留空 → 保留原值；填写则更新。</p>
         <div class="form-grid provider-form">
           <label>名称<input v-model="providerForm.name" class="input" /></label>
