@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { api } from '../api';
+import { speak } from '../lib/speech';
 
 interface SubjectDto {
   id: string;
@@ -13,20 +14,28 @@ interface WordItem {
   id: string;
   term_en: string;
   term_zh: string | null;
+  definition_en?: string | null;
   definition_zh: string | null;
+  ipa?: string | null;
   subject_code: string | null;
+  audio_url?: string | null;
 }
+
+type QuizType = 'spell' | 'pronounce' | 'translate';
+type Direction = 'en2zh' | 'zh2en';
 
 interface QuizQuestion {
   word: WordItem;
-  type: 'spell' | 'translate';
-  direction: 'en2zh' | 'zh2en';
+  type: QuizType;
+  direction: Direction | null;
   prompt: string;
   answer: string;
   options: string[];
 }
 
 type Feedback = 'idle' | 'correct' | 'wrong';
+type Phase = 'setup' | 'quiz' | 'result';
+type Mode = 'range' | 'wrong';
 
 const subjects = ref<SubjectDto[]>([]);
 const subjectCode = ref('');
@@ -35,8 +44,28 @@ const loading = ref(false);
 const error = ref('');
 
 const MIN_WORDS = 4;
-const LEVEL_SIZE = 6;
-const PASS_RATE = 0.8;
+
+/** 考核设置 */
+const rangeStart = ref(1);
+const rangeEnd = ref(10);
+const useSpell = ref(true);
+const usePronounce = ref(true);
+const useTranslate = ref(true);
+
+/** 错词库（按科目保存在浏览器 localStorage） */
+const wrongBank = ref<WordItem[]>([]);
+
+/** 答题状态 */
+const phase = ref<Phase>('setup');
+const mode = ref<Mode>('range');
+const questions = ref<QuizQuestion[]>([]);
+const qIndex = ref(0);
+const input = ref('');
+const selected = ref<string | null>(null);
+const feedback = ref<Feedback>('idle');
+const correctCount = ref(0);
+const wrongItems = ref<Array<{ word: WordItem; answer: string }>>([]);
+const wrongRemovedCount = ref(0);
 
 function shuffle<T>(list: T[]): T[] {
   const copy = [...list];
@@ -51,140 +80,190 @@ function zhOf(word: WordItem): string {
   return (word.term_zh || word.definition_zh || '').trim();
 }
 
-/** 英文发音：浏览器自带朗读，不可用时静默跳过 */
-function speak(text: string): void {
+function speakWord(word: WordItem, rate = 0.95): void {
+  void speak(word.term_en, word.audio_url ?? null, rate);
+}
+
+/* ================= 错词库 ================= */
+function wrongKey(): string {
+  return `camstudy_word_wrong_${subjectCode.value}`;
+}
+
+function loadWrongBank(): void {
+  wrongBank.value = [];
+  if (!subjectCode.value) return;
   try {
-    if (!('speechSynthesis' in window)) return;
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = 'en-US';
-    utter.rate = 0.95;
-    window.speechSynthesis.speak(utter);
+    const raw = localStorage.getItem(wrongKey());
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return;
+    wrongBank.value = parsed.filter(
+      (item): item is WordItem =>
+        !!item && typeof item === 'object'
+        && typeof (item as WordItem).id === 'string'
+        && typeof (item as WordItem).term_en === 'string',
+    );
   } catch {
-    // 忽略发音失败
+    wrongBank.value = [];
   }
 }
 
-/* ================= 关卡进度（保存在浏览器 localStorage） ================= */
-interface Progress {
-  unlocked: number;
-  best: Record<string, number>;
+function saveWrongBank(): void {
+  if (!subjectCode.value) return;
+  try {
+    localStorage.setItem(wrongKey(), JSON.stringify(wrongBank.value));
+  } catch {
+    // localStorage 不可用时仅影响错词库持久化
+  }
 }
 
-const progress = ref<Progress>({ unlocked: 1, best: {} });
+function addWrongWord(word: WordItem): void {
+  if (wrongBank.value.some((item) => item.id === word.id)) return;
+  wrongBank.value = [...wrongBank.value, word];
+  saveWrongBank();
+}
 
-const levels = computed<WordItem[][]>(() => {
-  const list: WordItem[][] = [];
-  for (let i = 0; i < words.value.length; i += LEVEL_SIZE) {
-    list.push(words.value.slice(i, i + LEVEL_SIZE));
-  }
-  return list;
+function removeWrongWord(id: string): void {
+  if (!wrongBank.value.some((item) => item.id === id)) return;
+  wrongBank.value = wrongBank.value.filter((item) => item.id !== id);
+  saveWrongBank();
+}
+
+function clearWrongBank(): void {
+  wrongBank.value = [];
+  saveWrongBank();
+}
+
+/* ================= 设置与选题 ================= */
+const plannedCount = computed(() => {
+  const typeCount = Number(useSpell.value) + Number(usePronounce.value) + Number(useTranslate.value);
+  return rangeCount.value * typeCount;
 });
 
-function storageKey(): string {
-  return `camstudy_word_quiz_${subjectCode.value}`;
+const rangeCount = computed(() => {
+  if (!rangeValid.value) return 0;
+  return rangeEnd.value - rangeStart.value + 1;
+});
+
+const rangeValid = computed(() =>
+  rangeStart.value >= 1
+  && rangeEnd.value >= rangeStart.value
+  && rangeEnd.value <= words.value.length
+  && words.value.length > 0,
+);
+
+const anyType = computed(() => useSpell.value || usePronounce.value || useTranslate.value);
+
+const canStart = computed(() => rangeValid.value && anyType.value && words.value.length >= MIN_WORDS);
+
+function resetRange(): void {
+  rangeStart.value = 1;
+  rangeEnd.value = Math.min(10, Math.max(1, words.value.length));
 }
 
-function loadProgress(): void {
-  progress.value = { unlocked: 1, best: {} };
-  if (!subjectCode.value) return;
-  try {
-    const raw = localStorage.getItem(storageKey());
-    if (!raw) return;
-    const parsed = JSON.parse(raw) as Partial<Progress>;
-    progress.value = {
-      unlocked: Math.max(1, Number(parsed.unlocked) || 1),
-      best: parsed.best && typeof parsed.best === 'object' ? parsed.best : {},
-    };
-  } catch {
-    progress.value = { unlocked: 1, best: {} };
+/* ================= 出题 ================= */
+function makeSpellQuestion(word: WordItem): QuizQuestion {
+  return { word, type: 'spell', direction: null, prompt: zhOf(word), answer: word.term_en, options: [] };
+}
+
+function makePronounceQuestion(word: WordItem): QuizQuestion {
+  const answer = zhOf(word);
+  const pool = [...new Set(words.value.map(zhOf).filter(Boolean))];
+  const distractors = shuffle(pool.filter((text) => text.toLowerCase() !== answer.toLowerCase())).slice(0, 3);
+  return {
+    word,
+    type: 'pronounce',
+    direction: null,
+    prompt: word.term_en,
+    answer,
+    options: shuffle([answer, ...distractors]),
+  };
+}
+
+function makeTranslateQuestion(word: WordItem): QuizQuestion {
+  const direction: Direction = Math.random() < 0.5 ? 'en2zh' : 'zh2en';
+  const answer = direction === 'en2zh' ? zhOf(word) : word.term_en;
+  const pool = [...new Set(
+    words.value.map((item) => (direction === 'en2zh' ? zhOf(item) : item.term_en)).filter(Boolean),
+  )];
+  const distractors = shuffle(pool.filter((text) => text.toLowerCase() !== answer.toLowerCase())).slice(0, 3);
+  return {
+    word,
+    type: 'translate',
+    direction,
+    prompt: direction === 'en2zh' ? word.term_en : zhOf(word),
+    answer,
+    options: shuffle([answer, ...distractors]),
+  };
+}
+
+function buildQuestions(list: WordItem[], types: { spell: boolean; pronounce: boolean; translate: boolean }): QuizQuestion[] {
+  const result: QuizQuestion[] = [];
+  for (const word of list) {
+    if (types.spell) result.push(makeSpellQuestion(word));
+    if (types.pronounce) result.push(makePronounceQuestion(word));
+    if (types.translate) result.push(makeTranslateQuestion(word));
   }
+  return result;
 }
 
-function saveProgress(): void {
-  if (!subjectCode.value) return;
-  try {
-    localStorage.setItem(storageKey(), JSON.stringify(progress.value));
-  } catch {
-    // localStorage 不可用时只影响记忆进度
-  }
-}
-
-function isUnlocked(level: number): boolean {
-  return level <= progress.value.unlocked;
-}
-
-function bestOf(level: number): number | null {
-  const value = progress.value.best[String(level)];
-  return typeof value === 'number' ? value : null;
-}
-
-/* ================= 闯关答题 ================= */
-const activeLevel = ref(0);
-const questions = ref<QuizQuestion[]>([]);
-const qIndex = ref(0);
-const input = ref('');
-const selected = ref<string | null>(null);
-const feedback = ref<Feedback>('idle');
-const finished = ref(false);
-const correctCount = ref(0);
-const wrongItems = ref<Array<{ word: WordItem; answer: string }>>([]);
-
+/* ================= 答题流程 ================= */
 const current = computed<QuizQuestion | null>(() => questions.value[qIndex.value] ?? null);
 const accuracy = computed(() =>
   questions.value.length === 0 ? 0 : Math.round((correctCount.value / questions.value.length) * 100),
 );
-const passed = computed(() => accuracy.value >= Math.round(PASS_RATE * 100));
-const stars = computed(() => {
-  if (!passed.value) return '—';
-  if (accuracy.value === 100) return '⭐⭐⭐';
-  if (accuracy.value >= 90) return '⭐⭐';
-  return '⭐';
+
+const wrongReviewWords = computed(() => {
+  const seen = new Set<string>();
+  const list: WordItem[] = [];
+  for (const item of wrongItems.value) {
+    if (seen.has(item.word.id)) continue;
+    seen.add(item.word.id);
+    list.push(item.word);
+  }
+  return list;
 });
 
-function buildQuestions(levelIndex: number): QuizQuestion[] {
-  const levelWords = shuffle(levels.value[levelIndex] ?? []);
-  const zhPool = [...new Set(words.value.map(zhOf).filter(Boolean))];
-  const enPool = [...new Set(words.value.map((word) => word.term_en))];
-  return levelWords.map((word, index) => {
-    if (index % 2 === 0) {
-      return {
-        word,
-        type: 'spell' as const,
-        direction: 'zh2en' as const,
-        prompt: zhOf(word),
-        answer: word.term_en,
-        options: [],
-      };
-    }
-    const direction: 'en2zh' | 'zh2en' = Math.random() < 0.5 ? 'en2zh' : 'zh2en';
-    const answer = direction === 'en2zh' ? zhOf(word) : word.term_en;
-    const pool = direction === 'en2zh' ? zhPool : enPool;
-    const distractors = shuffle(pool.filter((text) => text.toLowerCase() !== answer.toLowerCase())).slice(0, 3);
-    return {
-      word,
-      type: 'translate' as const,
-      direction,
-      prompt: direction === 'en2zh' ? word.term_en : zhOf(word),
-      answer,
-      options: shuffle([answer, ...distractors]),
-    };
-  });
+function announceQuestion(): void {
+  const question = current.value;
+  if (!question) return;
+  if (question.type === 'pronounce') speakWord(question.word);
+  else if (question.type === 'translate' && question.direction === 'en2zh') speakWord(question.word);
 }
 
-function startLevel(level: number): void {
-  if (!isUnlocked(level) || level < 1 || level > levels.value.length) return;
+function beginQuestions(): void {
+  if (questions.value.length === 0) {
+    error.value = '没有可考核的题目，请调整设置';
+    return;
+  }
   error.value = '';
-  activeLevel.value = level;
-  questions.value = buildQuestions(level - 1);
+  phase.value = 'quiz';
   qIndex.value = 0;
   input.value = '';
   selected.value = null;
   feedback.value = 'idle';
-  finished.value = false;
   correctCount.value = 0;
   wrongItems.value = [];
-  if (current.value?.type === 'translate' && current.value.direction === 'en2zh') speak(current.value.prompt);
+  wrongRemovedCount.value = 0;
+  announceQuestion();
+}
+
+function startQuiz(): void {
+  if (!canStart.value) return;
+  mode.value = 'range';
+  questions.value = buildQuestions(
+    words.value.slice(rangeStart.value - 1, rangeEnd.value),
+    { spell: useSpell.value, pronounce: usePronounce.value, translate: useTranslate.value },
+  );
+  beginQuestions();
+}
+
+function startWrongQuiz(): void {
+  const list = wrongBank.value.filter((word) => word.term_en && zhOf(word));
+  if (list.length === 0) return;
+  mode.value = 'wrong';
+  questions.value = buildQuestions(shuffle(list), { spell: true, pronounce: true, translate: true });
+  beginQuestions();
 }
 
 function submitAnswer(value: string | null): void {
@@ -192,58 +271,40 @@ function submitAnswer(value: string | null): void {
   if (!question || feedback.value !== 'idle') return;
   const raw = (value ?? '').trim();
   if (question.type === 'spell' && raw.length === 0) return;
+  const norm = (text: string) => text.replace(/\s+/g, ' ').toLowerCase();
   const isCorrect = question.type === 'spell'
-    ? raw.replace(/\s+/g, ' ').toLowerCase() === question.answer.replace(/\s+/g, ' ').toLowerCase()
+    ? norm(raw) === norm(question.answer)
     : raw === question.answer;
   selected.value = raw;
   if (isCorrect) {
     correctCount.value += 1;
     feedback.value = 'correct';
+    if (mode.value === 'wrong' && wrongBank.value.some((item) => item.id === question.word.id)) {
+      removeWrongWord(question.word.id);
+      wrongRemovedCount.value += 1;
+    }
   } else {
     feedback.value = 'wrong';
     wrongItems.value = [...wrongItems.value, { word: question.word, answer: question.answer }];
+    addWrongWord(question.word);
   }
 }
 
 function nextQuestion(): void {
   if (feedback.value === 'idle') return;
   if (qIndex.value + 1 >= questions.value.length) {
-    finishLevel();
+    phase.value = 'result';
     return;
   }
   qIndex.value += 1;
   input.value = '';
   selected.value = null;
   feedback.value = 'idle';
-  if (current.value?.type === 'translate' && current.value.direction === 'en2zh') speak(current.value.prompt);
-}
-
-function finishLevel(): void {
-  finished.value = true;
-  const level = activeLevel.value;
-  const accuracyValue = accuracy.value;
-  const previousBest = bestOf(level) ?? 0;
-  if (accuracyValue > previousBest) progress.value = {
-    ...progress.value,
-    best: { ...progress.value.best, [String(level)]: accuracyValue },
-  };
-  if (accuracyValue >= Math.round(PASS_RATE * 100) && level + 1 > progress.value.unlocked && level < levels.value.length) {
-    progress.value = { ...progress.value, unlocked: level + 1 };
-  }
-  saveProgress();
-}
-
-function backToLevels(): void {
-  activeLevel.value = 0;
-  questions.value = [];
-  finished.value = false;
-  feedback.value = 'idle';
-  selected.value = null;
-  input.value = '';
+  announceQuestion();
 }
 
 function onEnter(): void {
-  if (finished.value) return;
+  if (phase.value !== 'quiz') return;
   if (feedback.value === 'idle') {
     if (current.value?.type === 'spell') submitAnswer(input.value);
   } else {
@@ -251,21 +312,32 @@ function onEnter(): void {
   }
 }
 
+function backToSetup(): void {
+  phase.value = 'setup';
+  questions.value = [];
+  qIndex.value = 0;
+  input.value = '';
+  selected.value = null;
+  feedback.value = 'idle';
+}
+
 /* ================= 数据加载 ================= */
 async function loadTerms(): Promise<void> {
-  backToLevels();
-  loadProgress();
+  backToSetup();
+  error.value = '';
+  loadWrongBank();
+  resetRange();
   if (!subjectCode.value) {
     words.value = [];
     return;
   }
   loading.value = true;
-  error.value = '';
   try {
     const data = await api<{ vocab: WordItem[] }>(
       `/vocab?subject_code=${encodeURIComponent(subjectCode.value)}&limit=300`,
     );
     words.value = (data.vocab ?? []).filter((item) => item.term_en && zhOf(item));
+    resetRange();
   } catch (e) {
     words.value = [];
     error.value = e instanceof Error ? e.message : '词汇加载失败';
@@ -299,7 +371,7 @@ onMounted(() => {
   <section class="page word-quiz">
     <h1>单词考核</h1>
     <p class="muted small">
-      闯关模式：选科目后从第 1 关开始，每关混合「翻译记忆」（英译中 / 中译英选择）和「拼写记忆」（看中文写英文）。正确率达到 80% 通过并解锁下一关。
+      从拼写、发音、翻译三个层次考察单词记忆。可设置科目和词汇范围（第几个到第几个）。答错的词自动进入错词库，可反复练习直到掌握。
     </p>
 
     <div class="card">
@@ -313,9 +385,8 @@ onMounted(() => {
             </option>
           </select>
         </label>
-        <span v-if="words.length > 0" class="small muted">
-          共 {{ words.length }} 词 · {{ levels.length }} 关 · 已解锁 {{ Math.min(progress.unlocked, levels.length) }} 关
-        </span>
+        <span v-if="words.length > 0" class="small muted">共 {{ words.length }} 词（带中文释义）</span>
+        <span v-if="wrongBank.length > 0" class="small muted">错词库 {{ wrongBank.length }} 词</span>
       </div>
       <p v-if="loading" class="small muted">正在加载词汇…</p>
       <p v-else-if="subjectCode && words.length > 0 && words.length < MIN_WORDS" class="small muted">
@@ -324,125 +395,178 @@ onMounted(() => {
       <p v-if="error" class="badge bad">{{ error }}</p>
     </div>
 
-    <!-- ================= 关卡列表 ================= -->
-    <div v-if="activeLevel === 0" class="card">
-      <p v-if="levels.length === 0" class="muted small">选科目后加载词汇，即可显示关卡。</p>
-      <template v-else>
-        <div class="level-grid">
-          <button
-            v-for="(levelWords, index) in levels"
-            :key="index"
-            class="level-btn"
-            :class="{ locked: !isUnlocked(index + 1), done: bestOf(index + 1) !== null }"
-            type="button"
-            :disabled="!isUnlocked(index + 1)"
-            @click="startLevel(index + 1)"
-          >
-            <span class="level-no">第 {{ index + 1 }} 关</span>
-            <span class="small">
-              {{ !isUnlocked(index + 1) ? '🔒 先通过上一关' : bestOf(index + 1) !== null ? `最佳 ${bestOf(index + 1)}%` : `${levelWords.length} 词` }}
-            </span>
-          </button>
+    <!-- ================= 考核设置 ================= -->
+    <template v-if="phase === 'setup'">
+      <div class="card">
+        <h2 class="section-title">考核设置</h2>
+        <div class="range-row">
+          <label class="quiz-field">
+            从第几个词
+            <input v-model.number="rangeStart" class="input" type="number" min="1" :max="Math.max(1, words.length)" />
+          </label>
+          <label class="quiz-field">
+            到第几个词
+            <input v-model.number="rangeEnd" class="input" type="number" min="1" :max="Math.max(1, words.length)" />
+          </label>
+          <span v-if="words.length > 0" class="small muted range-hint">
+            共 {{ words.length }} 词，当前范围 {{ rangeCount }} 词（按词汇列表顺序）
+          </span>
         </div>
-        <p class="small muted">关卡进度保存在当前浏览器；每关 {{ LEVEL_SIZE }} 个词，正确率 ≥ 80% 通过。</p>
-      </template>
-    </div>
+        <p v-if="words.length > 0 && !rangeValid" class="small quiz-bad">
+          范围无效：需满足 1 ≤ 从 ≤ 到 ≤ {{ words.length }}。
+        </p>
 
-    <!-- ================= 闯关答题 ================= -->
-    <div v-else class="card">
-      <div class="quiz-top">
-        <button class="btn ghost" type="button" @click="backToLevels">← 返回关卡</button>
-        <span class="small muted">第 {{ activeLevel }} 关 · 进度 {{ Math.min(qIndex + 1, questions.length) }} / {{ questions.length }} · 答对 {{ correctCount }}</span>
+        <div class="type-row">
+          <span class="small">考察层次：</span>
+          <label class="type-check"><input v-model="useSpell" type="checkbox" /> ✍️ 拼写（看中文写英文）</label>
+          <label class="type-check"><input v-model="usePronounce" type="checkbox" /> 🔊 发音（听发音选释义）</label>
+          <label class="type-check"><input v-model="useTranslate" type="checkbox" /> 🌐 翻译（英译中 / 中译英选择）</label>
+        </div>
+        <p v-if="!anyType" class="small quiz-bad">至少选择一个考察层次。</p>
+
+        <div class="quiz-actions">
+          <button class="btn primary" type="button" :disabled="!canStart" @click="startQuiz">
+            开始考核{{ canStart ? `（${plannedCount} 题）` : '' }}
+          </button>
+          <span class="small muted">每个词按所选层次各出一题。</span>
+        </div>
       </div>
 
-      <div v-if="finished" class="quiz-result">
-        <h2>{{ passed ? '🎉 闯关成功' : '😢 闯关失败' }} · 正确率 {{ accuracy }}%</h2>
-        <p class="quiz-stars">{{ stars }}</p>
-        <p class="small muted">{{ passed ? '已解锁下一关' : '正确率需要达到 80% 才能通过，再试一次吧。' }}</p>
-        <div v-if="wrongItems.length > 0" class="quiz-review">
-          <p class="small">错题回顾：</p>
+      <!-- 错词库 -->
+      <div class="card">
+        <div class="wrong-head">
+          <h2 class="section-title">错词库（{{ wrongBank.length }}）</h2>
+          <div class="quiz-actions wrong-actions">
+            <button class="btn primary" type="button" :disabled="wrongBank.length === 0" @click="startWrongQuiz">
+              练习错词
+            </button>
+            <button class="btn ghost" type="button" :disabled="wrongBank.length === 0" @click="clearWrongBank">
+              清空错词库
+            </button>
+          </div>
+        </div>
+        <p class="small muted">
+          考核中答错的单词会自动进入错词库。练习错词时答对即可移出错词库，反复记忆直到掌握。
+        </p>
+        <ul v-if="wrongBank.length > 0" class="plain-list wrong-list">
+          <li v-for="word in wrongBank" :key="word.id" class="small">
+            <strong>{{ word.term_en }}</strong> — {{ zhOf(word) }}
+          </li>
+        </ul>
+        <p v-else class="muted small">错词库为空。</p>
+      </div>
+    </template>
+
+    <!-- ================= 答题中 ================= -->
+    <div v-else-if="phase === 'quiz' && current" class="card">
+      <div class="quiz-top">
+        <button class="btn ghost" type="button" @click="backToSetup">← 退出考核</button>
+        <span class="small muted">
+          {{ mode === 'wrong' ? '错词练习' : '单词考核' }} · 进度 {{ qIndex + 1 }} / {{ questions.length }} · 答对 {{ correctCount }}
+        </span>
+      </div>
+
+      <div class="quiz-type">
+        <span v-if="current.type === 'spell'">✍️ 拼写 · 看中文写英文</span>
+        <span v-else-if="current.type === 'pronounce'">🔊 发音 · 听发音选中文释义</span>
+        <span v-else-if="current.direction === 'en2zh'">🌐 翻译 · 英译中</span>
+        <span v-else>🌐 翻译 · 中译英</span>
+      </div>
+
+      <!-- 发音题：只播放音频，不显示英文 -->
+      <div v-if="current.type === 'pronounce'" class="quiz-prompt quiz-listen">
+        <button class="btn primary" type="button" @click="speakWord(current.word)">🔊 播放发音</button>
+        <span class="small muted">听发音，选择正确的中文释义（可重复播放）</span>
+      </div>
+      <div v-else class="quiz-prompt">
+        <button
+          v-if="current.type === 'translate' && current.direction === 'en2zh'"
+          class="quiz-prompt-text"
+          type="button"
+          title="点击朗读"
+          @click="speakWord(current.word)"
+        >{{ current.prompt }}</button>
+        <strong v-else class="quiz-prompt-text">{{ current.prompt }}</strong>
+      </div>
+
+      <!-- 拼写题：输入英文 -->
+      <div v-if="current.type === 'spell'" class="quiz-spell">
+        <input
+          v-model="input"
+          class="input quiz-input"
+          type="text"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          placeholder="请输入英文单词"
+          :disabled="feedback !== 'idle'"
+          @keyup.enter="onEnter"
+        />
+        <button
+          class="btn primary"
+          type="button"
+          :disabled="feedback !== 'idle' || input.trim().length === 0"
+          @click="submitAnswer(input)"
+        >提交</button>
+      </div>
+
+      <!-- 发音题 / 翻译题：选择 -->
+      <div v-else class="quiz-options">
+        <button
+          v-for="option in current.options"
+          :key="option"
+          class="quiz-option"
+          :class="{
+            correct: feedback !== 'idle' && option === current.answer,
+            wrong: feedback === 'wrong' && option === selected,
+          }"
+          type="button"
+          :disabled="feedback !== 'idle'"
+          @click="submitAnswer(option)"
+        >{{ option }}</button>
+      </div>
+
+      <div v-if="feedback !== 'idle'" class="quiz-feedback">
+        <p class="small" :class="feedback === 'correct' ? 'quiz-ok' : 'quiz-bad'">
+          {{ feedback === 'correct' ? '答对了！' : `答错了，正确答案：${current.answer}` }}
+        </p>
+        <button class="btn primary" type="button" @click="nextQuestion">
+          {{ qIndex + 1 >= questions.length ? '查看结果' : '下一题' }}
+        </button>
+      </div>
+    </div>
+
+    <!-- ================= 考核结果 ================= -->
+    <div v-else-if="phase === 'result'" class="card">
+      <div class="quiz-result">
+        <h2>考核完成 · 正确率 {{ accuracy }}%</h2>
+        <p class="small muted">共 {{ questions.length }} 题，答对 {{ correctCount }} 题。</p>
+        <p v-if="mode === 'wrong'" class="small">
+          错词练习：本次掌握并移出错词库 {{ wrongRemovedCount }} 词，错词库剩余 {{ wrongBank.length }} 词。
+        </p>
+        <p v-else-if="wrongReviewWords.length > 0" class="small">
+          答错的 {{ wrongReviewWords.length }} 个词已加入错词库，可反复练习。
+        </p>
+        <p v-else class="small quiz-ok">全部答对，太棒了！</p>
+
+        <div v-if="wrongReviewWords.length > 0 && mode === 'range'" class="quiz-review">
+          <p class="small">本次答错的词：</p>
           <ul class="plain-list">
-            <li v-for="(item, index) in wrongItems" :key="index" class="small">
-              <strong>{{ item.word.term_en }}</strong> — {{ zhOf(item.word) }}（正确答案：{{ item.answer }}）
+            <li v-for="word in wrongReviewWords" :key="word.id" class="small">
+              <strong>{{ word.term_en }}</strong> — {{ zhOf(word) }}
             </li>
           </ul>
         </div>
+
         <div class="quiz-actions">
           <button
-            v-if="passed && activeLevel < levels.length"
             class="btn primary"
             type="button"
-            @click="startLevel(activeLevel + 1)"
-          >下一关（第 {{ activeLevel + 1 }} 关）</button>
-          <button class="btn" type="button" @click="startLevel(activeLevel)">重玩本关</button>
-          <button class="btn ghost" type="button" @click="backToLevels">返回关卡列表</button>
+            @click="mode === 'wrong' ? startWrongQuiz() : startQuiz()"
+          >{{ mode === 'wrong' ? '再练一次错词' : '再考一次' }}</button>
+          <button class="btn ghost" type="button" @click="backToSetup">返回设置</button>
         </div>
       </div>
-
-      <template v-else-if="current">
-        <div class="quiz-type">
-          <span v-if="current.type === 'spell'">✍️ 拼写记忆 · 看中文写英文</span>
-          <span v-else-if="current.direction === 'en2zh'">🌐 翻译记忆 · 英译中</span>
-          <span v-else>🌐 翻译记忆 · 中译英</span>
-        </div>
-
-        <div class="quiz-prompt">
-          <button
-            v-if="current.type === 'translate' && current.direction === 'en2zh'"
-            class="quiz-prompt-text"
-            type="button"
-            title="点击朗读"
-            @click="speak(current.prompt)"
-          >{{ current.prompt }}</button>
-          <strong v-else class="quiz-prompt-text">{{ current.prompt }}</strong>
-        </div>
-
-        <!-- 拼写记忆：输入英文 -->
-        <div v-if="current.type === 'spell'" class="quiz-spell">
-          <input
-            v-model="input"
-            class="input quiz-input"
-            type="text"
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-            placeholder="请输入英文单词"
-            :disabled="feedback !== 'idle'"
-            @keyup.enter="onEnter"
-          />
-          <button
-            class="btn primary"
-            type="button"
-            :disabled="feedback !== 'idle' || input.trim().length === 0"
-            @click="submitAnswer(input)"
-          >提交</button>
-        </div>
-
-        <!-- 翻译记忆：选择 -->
-        <div v-else class="quiz-options">
-          <button
-            v-for="option in current.options"
-            :key="option"
-            class="quiz-option"
-            :class="{
-              correct: feedback !== 'idle' && option === current.answer,
-              wrong: feedback === 'wrong' && option === selected,
-            }"
-            type="button"
-            :disabled="feedback !== 'idle'"
-            @click="submitAnswer(option)"
-          >{{ option }}</button>
-        </div>
-
-        <div v-if="feedback !== 'idle'" class="quiz-feedback">
-          <p class="small" :class="feedback === 'correct' ? 'quiz-ok' : 'quiz-bad'">
-            {{ feedback === 'correct' ? '答对了！' : `答错了，正确答案：${current.answer}` }}
-          </p>
-          <button class="btn primary" type="button" @click="nextQuestion">
-            {{ qIndex + 1 >= questions.length ? '查看结果' : '下一题' }}
-          </button>
-        </div>
-      </template>
     </div>
   </section>
 </template>
@@ -460,46 +584,40 @@ onMounted(() => {
   flex-direction: column;
   gap: 4px;
   font-size: 0.85rem;
-  min-width: 220px;
+  min-width: 180px;
 }
 
-.level-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 10px;
-  margin-bottom: 10px;
+.section-title {
+  margin: 0 0 10px;
+  font-size: 1.05rem;
 }
 
-.level-btn {
+.range-row {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  padding: 12px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
-  background: #fff;
-  font: inherit;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.range-hint {
+  padding-bottom: 8px;
+}
+
+.type-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin: 12px 0 6px;
+}
+
+.type-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.88rem;
   cursor: pointer;
-  text-align: left;
-}
-
-.level-btn:hover:not(:disabled) {
-  border-color: var(--brand, #1f5f66);
-}
-
-.level-btn.done {
-  background: #e6f4f1;
-  border-color: #2f9e8f;
-}
-
-.level-btn.locked {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.level-no {
-  font-weight: 700;
 }
 
 .quiz-top {
@@ -521,6 +639,13 @@ onMounted(() => {
 
 .quiz-prompt {
   margin-bottom: 14px;
+}
+
+.quiz-listen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
 }
 
 .quiz-prompt-text {
@@ -607,11 +732,6 @@ strong.quiz-prompt-text {
   margin: 0 0 6px;
 }
 
-.quiz-stars {
-  font-size: 1.4rem;
-  margin: 0 0 6px;
-}
-
 .quiz-review {
   margin: 10px 0;
 }
@@ -619,7 +739,29 @@ strong.quiz-prompt-text {
 .quiz-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 10px;
   margin-top: 12px;
+}
+
+.wrong-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.wrong-head .section-title {
+  margin: 0;
+}
+
+.wrong-actions {
+  margin-top: 0;
+}
+
+.wrong-list {
+  max-height: 240px;
+  overflow-y: auto;
 }
 </style>

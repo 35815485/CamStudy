@@ -304,6 +304,10 @@ export interface VocabRepository {
   findAudioMeta(id: string): Promise<{ status: string; audio_r2_key: string | null } | null>;
   findApprovedId(id: string): Promise<{ id: string } | null>;
   createBookmark(id: string, studentId: string, vocabId: string): Promise<void>;
+  /** 学生生词本全部词条（vocab_reviews 全部，不只看今日到期） */
+  listBookmarks(studentId: string, limit: number): Promise<VocabDueReviewRow[]>;
+  /** 从生词本移除（同时移出复习队列） */
+  deleteBookmark(studentId: string, vocabId: string): Promise<void>;
   updateStatus(id: string, status: string, translationStatus: string | null): Promise<void>;
   findExistingTerm(termEn: string): Promise<{ id: string } | null>;
   insert(record: VocabInsertRecord): Promise<void>;

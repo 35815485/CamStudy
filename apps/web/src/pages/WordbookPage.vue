@@ -1,0 +1,158 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue';
+import { api } from '../api';
+import PlayButton from '../components/PlayButton.vue';
+
+interface BookmarkTerm {
+  id: string;
+  term_en: string;
+  term_zh: string | null;
+  ipa: string | null;
+  definition_en: string | null;
+  definition_zh: string | null;
+  subject_code: string | null;
+  audio_url: string | null;
+  due_at: string | null;
+  created_at: string;
+}
+
+const terms = ref<BookmarkTerm[]>([]);
+const loading = ref(false);
+const error = ref('');
+const toast = ref<{ text: string; kind: 'ok' | 'error' } | null>(null);
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+const removedIds = ref<Set<string>>(new Set());
+
+function showToast(text: string, kind: 'ok' | 'error' = 'ok'): void {
+  toast.value = { text, kind };
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toast.value = null; }, 3200);
+}
+
+async function load(): Promise<void> {
+  loading.value = true;
+  error.value = '';
+  try {
+    const data = await api<{ vocab: BookmarkTerm[] }>('/vocab/bookmarks');
+    terms.value = data.vocab ?? [];
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : '加载失败';
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function removeTerm(term: BookmarkTerm): Promise<void> {
+  if (removedIds.value.has(term.id)) return;
+  try {
+    await api(`/vocab/${term.id}/bookmark`, { method: 'DELETE' });
+    removedIds.value = new Set(removedIds.value).add(term.id);
+    terms.value = terms.value.filter((item) => item.id !== term.id);
+    showToast(`已移出生词本：${term.term_en}`);
+  } catch (e) {
+    showToast(e instanceof Error ? e.message : '移除失败', 'error');
+  }
+}
+
+const groups = computed(() => {
+  const map = new Map<string, BookmarkTerm[]>();
+  for (const term of terms.value) {
+    const key = term.subject_code || '未分类';
+    const list = map.get(key);
+    if (list) list.push(term);
+    else map.set(key, [term]);
+  }
+  return Array.from(map.entries())
+    .map(([code, items]) => ({ code, items }))
+    .sort((a, b) => a.code.localeCompare(b.code));
+});
+
+function showZhLine(term: BookmarkTerm): boolean {
+  return Boolean(term.term_zh || term.definition_zh);
+}
+
+onMounted(() => {
+  void load();
+});
+</script>
+
+<template>
+  <section class="page wordbook">
+    <h1>生词本</h1>
+    <p class="muted small">
+      在「词汇表」点击「加入生词本」的单词会出现在这里，同时进入今日复习队列（FSRS 自动安排复习时间）。
+    </p>
+
+    <div class="card">
+      <div class="book-head">
+        <span class="small muted">共 {{ terms.length }} 个生词</span>
+        <RouterLink class="btn ghost small-btn" to="/vocab">← 返回词汇表</RouterLink>
+      </div>
+      <p v-if="loading" class="small muted">正在加载生词本…</p>
+      <p v-if="error" class="badge bad">{{ error }}</p>
+      <p v-if="!loading && !error && terms.length === 0" class="muted small">
+        生词本还是空的。去词汇表点「加入生词本」把想记的词收进来。
+      </p>
+    </div>
+
+    <div v-for="group in groups" :key="group.code" class="card">
+      <h2 class="group-title">{{ group.code }}（{{ group.items.length }}）</h2>
+      <div class="book-grid">
+        <div v-for="term in group.items" :key="term.id" class="card book-card">
+          <div class="book-term">
+            <strong>{{ term.term_en }}</strong>
+            <span v-if="term.ipa" class="ipa">{{ term.ipa }}</span>
+            <span v-if="term.subject_code" class="chip small">{{ term.subject_code }}</span>
+          </div>
+          <p v-if="term.definition_en" class="small">{{ term.definition_en }}</p>
+          <p v-if="showZhLine(term)" class="small muted">
+            {{ term.term_zh }}<span v-if="term.definition_zh"> · {{ term.definition_zh }}</span>
+          </p>
+          <div class="btn-row">
+            <PlayButton :text="term.term_en" :audio-url="term.audio_url" />
+            <button
+              class="btn ghost small-btn"
+              type="button"
+              :disabled="removedIds.has(term.id)"
+              @click="removeTerm(term)"
+            >{{ removedIds.has(term.id) ? '移除中…' : '移出生词本' }}</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="toast" class="toast" :class="{ error: toast.kind === 'error' }" role="status">{{ toast.text }}</div>
+  </section>
+</template>
+
+<style scoped>
+.book-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.group-title {
+  margin: 0 0 10px;
+  font-size: 1.05rem;
+}
+
+.book-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.book-card {
+  margin: 0;
+}
+
+.book-term {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+</style>

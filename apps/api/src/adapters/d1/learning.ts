@@ -446,6 +446,28 @@ export class D1VocabRepository implements VocabRepository {
     );
   }
 
+  async listBookmarks(studentId: string, limit: number): Promise<VocabDueReviewRow[]> {
+    return allRows<VocabDueReviewRow>(
+      this.db,
+      `SELECT vr.*, v.term_en, v.term_zh, v.ipa, v.definition_zh, v.definition_en,
+        v.subject_code, v.audio_r2_key, v.audio_status
+       FROM vocab_reviews vr
+       JOIN vocabulary v ON v.id = vr.vocab_id
+       WHERE vr.student_id = ? AND v.status = 'approved'
+       ORDER BY vr.created_at DESC
+       LIMIT ${Math.max(1, Math.min(limit, 1000))}`,
+      [studentId],
+    );
+  }
+
+  async deleteBookmark(studentId: string, vocabId: string): Promise<void> {
+    await runSql(
+      this.db,
+      'DELETE FROM vocab_reviews WHERE student_id = ? AND vocab_id = ?',
+      [studentId, vocabId],
+    );
+  }
+
   async updateStatus(id: string, status: string, translationStatus: string | null): Promise<void> {
     await runSql(
       this.db,

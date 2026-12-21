@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { api } from '../api';
+import { speak } from '../lib/speech';
+import PlayButton from '../components/PlayButton.vue';
 
 interface SubjectDto {
   id: string;
@@ -15,10 +17,12 @@ interface WordItem {
   term_zh: string | null;
   definition_en: string | null;
   definition_zh: string | null;
+  ipa?: string | null;
   subject_code: string | null;
+  audio_url?: string | null;
 }
 
-type Method = 'match' | 'card';
+type Method = 'card' | 'match';
 
 const subjects = ref<SubjectDto[]>([]);
 const subjectCode = ref('');
@@ -28,7 +32,7 @@ const loading = ref(false);
 const error = ref('');
 
 const MIN_WORDS = 4;
-const MEMORY_PAIRS = 6;
+const MEMORY_PAIRS = 8;
 const CARD_ROUND = 10;
 
 function shuffle<T>(list: T[]): T[] {
@@ -44,33 +48,109 @@ function zhOf(word: WordItem): string {
   return (word.term_zh || word.definition_zh || '').trim();
 }
 
-/** 英文发音：浏览器自带朗读，不可用时静默跳过 */
-function speak(text: string): void {
-  try {
-    if (!('speechSynthesis' in window)) return;
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = 'en-US';
-    utter.rate = 0.95;
-    window.speechSynthesis.speak(utter);
-  } catch {
-    // 忽略发音失败
-  }
+function pronounce(word: WordItem): void {
+  void speak(word.term_en, word.audio_url ?? null, 0.95);
 }
 
-/* ================= 方式 1：翻牌配对 ================= */
-interface MemCard {
+/* ================= 方式 1：卡片速记（翻卡 + 发音 + 拼写检查） ================= */
+const cardDeck = ref<WordItem[]>([]);
+const cardIndex = ref(0);
+const cardFlipped = ref(false);
+const cardKnown = ref<WordItem[]>([]);
+const cardUnknown = ref<WordItem[]>([]);
+const cardDone = ref(false);
+
+const spellOpen = ref(false);
+const spellInput = ref('');
+const spellWrong = ref(false);
+const spellInputEl = ref<HTMLInputElement | null>(null);
+
+const currentCard = computed<WordItem | null>(() => cardDeck.value[cardIndex.value] ?? null);
+const cardProgress = computed(() =>
+  cardDeck.value.length === 0 ? 0 : Math.round((cardIndex.value / cardDeck.value.length) * 100),
+);
+
+function startCards(source?: WordItem[]): void {
+  const pool = source && source.length > 0 ? source : words.value;
+  if (pool.length === 0 && words.value.length < MIN_WORDS) {
+    error.value = `该科目可用词汇不足（至少需要 ${MIN_WORDS} 个带中文释义的词条）`;
+    return;
+  }
+  error.value = '';
+  cardDeck.value = shuffle(pool).slice(0, source ? pool.length : Math.min(CARD_ROUND, pool.length));
+  cardIndex.value = 0;
+  cardFlipped.value = false;
+  cardKnown.value = [];
+  cardUnknown.value = [];
+  cardDone.value = false;
+  spellOpen.value = false;
+  spellInput.value = '';
+  spellWrong.value = false;
+}
+
+function flipCard2(): void {
+  if (!currentCard.value || cardDone.value || spellOpen.value) return;
+  cardFlipped.value = !cardFlipped.value;
+  if (cardFlipped.value) pronounce(currentCard.value);
+}
+
+function advanceCard(known: boolean): void {
+  const card = currentCard.value;
+  if (!card || cardDone.value) return;
+  if (known) cardKnown.value = [...cardKnown.value, card];
+  else cardUnknown.value = [...cardUnknown.value, card];
+  spellOpen.value = false;
+  spellInput.value = '';
+  spellWrong.value = false;
+  if (cardIndex.value + 1 >= cardDeck.value.length) {
+    cardDone.value = true;
+    cardFlipped.value = false;
+    return;
+  }
+  cardIndex.value += 1;
+  cardFlipped.value = false;
+}
+
+async function openSpellCheck(): Promise<void> {
+  if (!currentCard.value || cardDone.value || spellOpen.value) return;
+  cardFlipped.value = true;
+  spellOpen.value = true;
+  spellInput.value = '';
+  spellWrong.value = false;
+  await nextTick();
+  spellInputEl.value?.focus();
+}
+
+function normSpell(text: string): string {
+  return text.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function submitSpell(): void {
+  const card = currentCard.value;
+  if (!card || !spellOpen.value || spellWrong.value) return;
+  if (spellInput.value.trim().length === 0) return;
+  if (normSpell(spellInput.value) === normSpell(card.term_en)) {
+    advanceCard(true);
+    return;
+  }
+  spellWrong.value = true;
+}
+
+/* ================= 方式 2：消消乐配对（英文 + 中文配对消掉） ================= */
+interface MemTile {
   key: string;
   termId: string;
   kind: 'en' | 'zh';
   text: string;
-  open: boolean;
-  done: boolean;
+  word: WordItem;
+  selected: boolean;
+  wrong: boolean;
+  gone: boolean;
 }
 
-const memCards = ref<MemCard[]>([]);
-const memOpen = ref<number[]>([]);
-const memMoves = ref(0);
+const memTiles = ref<MemTile[]>([]);
+const memFirst = ref<number | null>(null);
+const memTries = ref(0);
 const memPairsTotal = ref(0);
 const memPairsDone = ref(0);
 const memSeconds = ref(0);
@@ -94,14 +174,20 @@ function startMemory(): void {
   }
   error.value = '';
   const picked = shuffle(words.value).slice(0, Math.min(MEMORY_PAIRS, words.value.length));
-  const cards: MemCard[] = [];
+  const tiles: MemTile[] = [];
   for (const word of picked) {
-    cards.push({ key: `${word.id}-en`, termId: word.id, kind: 'en', text: word.term_en, open: false, done: false });
-    cards.push({ key: `${word.id}-zh`, termId: word.id, kind: 'zh', text: zhOf(word), open: false, done: false });
+    tiles.push({
+      key: `${word.id}-en`, termId: word.id, kind: 'en', text: word.term_en,
+      word, selected: false, wrong: false, gone: false,
+    });
+    tiles.push({
+      key: `${word.id}-zh`, termId: word.id, kind: 'zh', text: zhOf(word),
+      word, selected: false, wrong: false, gone: false,
+    });
   }
-  memCards.value = shuffle(cards);
-  memOpen.value = [];
-  memMoves.value = 0;
+  memTiles.value = shuffle(tiles);
+  memFirst.value = null;
+  memTries.value = 0;
   memPairsTotal.value = picked.length;
   memPairsDone.value = 0;
   memSeconds.value = 0;
@@ -111,25 +197,35 @@ function startMemory(): void {
   }, 1000);
 }
 
-function flipCard(index: number): void {
+function clickTile(index: number): void {
   if (memLock || memWon.value) return;
-  const card = memCards.value[index];
-  if (!card || card.done || card.open) return;
-  if (card.kind === 'en') speak(card.text);
-  const next = memCards.value.map((item, i) => (i === index ? { ...item, open: true } : item));
-  memCards.value = next;
-  const opened = [...memOpen.value, index];
-  memOpen.value = opened;
-  if (opened.length < 2) return;
-  memMoves.value += 1;
-  const [firstIndex, secondIndex] = opened as [number, number];
-  const first = next[firstIndex]!;
-  const second = next[secondIndex]!;
-  if (first.termId === second.termId) {
-    memCards.value = next.map((item, i) =>
-      i === firstIndex || i === secondIndex ? { ...item, open: true, done: true } : item,
+  const tile = memTiles.value[index];
+  if (!tile || tile.gone) return;
+  // 再次点击已选中的牌：取消选择
+  if (tile.selected) {
+    memTiles.value = memTiles.value.map((item, i) => (i === index ? { ...item, selected: false } : item));
+    if (memFirst.value === index) memFirst.value = null;
+    return;
+  }
+  if (tile.kind === 'en') pronounce(tile.word);
+  if (memFirst.value === null) {
+    memTiles.value = memTiles.value.map((item, i) => (i === index ? { ...item, selected: true } : item));
+    memFirst.value = index;
+    return;
+  }
+  const firstIndex = memFirst.value;
+  const first = memTiles.value[firstIndex];
+  if (!first) {
+    memFirst.value = null;
+    return;
+  }
+  memTries.value += 1;
+  if (first.termId === tile.termId && first.kind !== tile.kind) {
+    // 英文 + 中文配对成功：两张牌消掉
+    memTiles.value = memTiles.value.map((item, i) =>
+      i === firstIndex || i === index ? { ...item, selected: false, gone: true } : item,
     );
-    memOpen.value = [];
+    memFirst.value = null;
     memPairsDone.value += 1;
     if (memPairsDone.value >= memPairsTotal.value) {
       memWon.value = true;
@@ -137,14 +233,18 @@ function flipCard(index: number): void {
     }
     return;
   }
+  // 配对失败：抖动提示后取消选择
   memLock = true;
+  memTiles.value = memTiles.value.map((item, i) =>
+    i === firstIndex || i === index ? { ...item, selected: false, wrong: true } : item,
+  );
   window.setTimeout(() => {
-    memCards.value = memCards.value.map((item, i) =>
-      i === firstIndex || i === secondIndex ? { ...item, open: false } : item,
+    memTiles.value = memTiles.value.map((item) =>
+      item.wrong ? { ...item, wrong: false } : item,
     );
-    memOpen.value = [];
+    memFirst.value = null;
     memLock = false;
-  }, 750);
+  }, 550);
 }
 
 const memTimeLabel = computed(() => {
@@ -153,62 +253,18 @@ const memTimeLabel = computed(() => {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 });
 
-/* ================= 方式 2：卡片速记（翻卡） ================= */
-const cardDeck = ref<WordItem[]>([]);
-const cardIndex = ref(0);
-const cardFlipped = ref(false);
-const cardKnown = ref<WordItem[]>([]);
-const cardUnknown = ref<WordItem[]>([]);
-const cardDone = ref(false);
-
-const currentCard = computed<WordItem | null>(() => cardDeck.value[cardIndex.value] ?? null);
-const cardProgress = computed(() =>
-  cardDeck.value.length === 0 ? 0 : Math.round((cardIndex.value / cardDeck.value.length) * 100),
-);
-
-function startCards(source?: WordItem[]): void {
-  const pool = source && source.length > 0 ? source : words.value;
-  if (pool.length === 0 && words.value.length < MIN_WORDS) {
-    error.value = `该科目可用词汇不足（至少需要 ${MIN_WORDS} 个带中文释义的词条）`;
-    return;
-  }
-  error.value = '';
-  cardDeck.value = shuffle(pool).slice(0, source ? pool.length : Math.min(CARD_ROUND, pool.length));
-  cardIndex.value = 0;
-  cardFlipped.value = false;
-  cardKnown.value = [];
-  cardUnknown.value = [];
-  cardDone.value = false;
-}
-
-function flipCard2(): void {
-  if (!currentCard.value || cardDone.value) return;
-  cardFlipped.value = !cardFlipped.value;
-  if (cardFlipped.value) speak(currentCard.value.term_en);
-}
-
-function markCard(known: boolean): void {
-  const card = currentCard.value;
-  if (!card || cardDone.value) return;
-  if (known) cardKnown.value = [...cardKnown.value, card];
-  else cardUnknown.value = [...cardUnknown.value, card];
-  if (cardIndex.value + 1 >= cardDeck.value.length) {
-    cardDone.value = true;
-    return;
-  }
-  cardIndex.value += 1;
-  cardFlipped.value = false;
-}
-
 /* ================= 数据加载 ================= */
 function resetGames(): void {
   stopMemTimer();
-  memCards.value = [];
+  memTiles.value = [];
+  memFirst.value = null;
   memWon.value = false;
-  memOpen.value = [];
   cardDeck.value = [];
   cardDone.value = false;
   cardFlipped.value = false;
+  spellOpen.value = false;
+  spellInput.value = '';
+  spellWrong.value = false;
   error.value = '';
 }
 
@@ -266,7 +322,7 @@ onUnmounted(() => {
   <section class="page word-memory">
     <h1>单词记忆</h1>
     <p class="muted small">
-      选科目后开始记忆。卡片速记：先看英文回忆中文，点击卡片翻面看释义，再标记「记住了 / 没记住」。翻牌配对：把英文和中文配对消掉。
+      趣味游戏记单词。卡片速记：点击翻面并朗读，点「记住了」必须手工拼写正确才算记住。消消乐配对：点一张英文和对应中文，配对成功就消掉。
     </p>
 
     <div class="card">
@@ -282,7 +338,7 @@ onUnmounted(() => {
         </label>
         <div class="tabs mem-tabs">
           <button class="tab" :class="{ active: method === 'card' }" type="button" @click="method = 'card'">卡片速记</button>
-          <button class="tab" :class="{ active: method === 'match' }" type="button" @click="method = 'match'">翻牌配对</button>
+          <button class="tab" :class="{ active: method === 'match' }" type="button" @click="method = 'match'">消消乐配对</button>
         </div>
         <button
           v-if="method === 'card'"
@@ -317,7 +373,8 @@ onUnmounted(() => {
           <button class="flip-card" :class="{ flipped: cardFlipped }" type="button" @click="flipCard2">
             <span class="flip-face flip-front">
               <strong>{{ currentCard.term_en }}</strong>
-              <em class="small">点击翻面看中文</em>
+              <em v-if="currentCard.ipa" class="small">{{ currentCard.ipa }}</em>
+              <em class="small">🔊 点击卡片翻面并朗读</em>
             </span>
             <span class="flip-face flip-back">
               <strong>{{ zhOf(currentCard) }}</strong>
@@ -326,12 +383,50 @@ onUnmounted(() => {
             </span>
           </button>
         </div>
-        <div class="mem-actions">
+
+        <div v-if="!spellOpen" class="mem-actions">
+          <PlayButton :text="currentCard.term_en" :audio-url="currentCard.audio_url ?? null" />
           <button class="btn ghost" type="button" @click="flipCard2">{{ cardFlipped ? '看英文' : '翻面看中文' }}</button>
-          <button class="btn primary" type="button" @click="markCard(true)">记住了</button>
-          <button class="btn ghost danger" type="button" @click="markCard(false)">没记住</button>
+          <button class="btn primary" type="button" @click="openSpellCheck">记住了（拼写验证）</button>
+          <button class="btn ghost danger" type="button" @click="advanceCard(false)">没记住</button>
         </div>
-        <p class="small muted">点卡片翻面会朗读英文；翻面后按「记住了」或「没记住」进入下一张。</p>
+
+        <div v-else class="spell-panel">
+          <p class="small"><strong>拼写检查</strong>：看中文拼出英文，拼对才算「记住了」。</p>
+          <p class="spell-cue">{{ zhOf(currentCard) }}</p>
+          <div class="spell-row">
+            <input
+              ref="spellInputEl"
+              v-model="spellInput"
+              class="input spell-input"
+              type="text"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              placeholder="请输入英文单词"
+              :disabled="spellWrong"
+              @keyup.enter="spellWrong ? advanceCard(false) : submitSpell()"
+            />
+            <button
+              v-if="!spellWrong"
+              class="btn primary"
+              type="button"
+              :disabled="spellInput.trim().length === 0"
+              @click="submitSpell"
+            >提交拼写</button>
+          </div>
+          <p v-if="spellWrong" class="spell-bad small">
+            拼写不正确，正确答案：<strong>{{ currentCard.term_en }}</strong>
+          </p>
+          <div class="mem-actions">
+            <button v-if="spellWrong" class="btn primary" type="button" @click="advanceCard(false)">
+              知道了，记为没记住并继续
+            </button>
+            <button v-else class="btn ghost" type="button" @click="spellOpen = false; spellInput = ''; spellWrong = false">取消</button>
+          </div>
+        </div>
+
+        <p class="small muted">点击卡片或「发音」按钮会朗读英文；点「记住了」后需拼写正确才计入记住。</p>
       </template>
       <template v-else-if="cardDone">
         <div class="mem-win">
@@ -350,38 +445,41 @@ onUnmounted(() => {
           <button class="btn ghost" type="button" @click="startCards()">再来一轮</button>
         </div>
       </template>
-      <p v-else class="muted small">选科目后点「开始记忆」：一张一张翻卡，记住就打勾。</p>
+      <p v-else class="muted small">选科目后点「开始记忆」：一张一张翻卡，记住就打勾并拼写验证。</p>
     </div>
 
-    <!-- ================= 翻牌配对 ================= -->
+    <!-- ================= 消消乐配对 ================= -->
     <div v-else class="card">
-      <template v-if="memCards.length > 0">
+      <template v-if="memTiles.length > 0">
         <div class="mem-hud">
-          <span>步数 <strong>{{ memMoves }}</strong></span>
-          <span>已配对 <strong>{{ memPairsDone }} / {{ memPairsTotal }}</strong></span>
+          <span>已消除 <strong>{{ memPairsDone }} / {{ memPairsTotal }}</strong></span>
+          <span>尝试次数 <strong>{{ memTries }}</strong></span>
           <span>用时 <strong>{{ memTimeLabel }}</strong></span>
         </div>
         <div v-if="memWon" class="mem-win">
-          🎉 全部配对完成！步数 {{ memMoves }}，用时 {{ memTimeLabel }}
+          🎉 全部消掉了！尝试 {{ memTries }} 次，用时 {{ memTimeLabel }}
           <button class="btn ghost" type="button" @click="startMemory">再玩一局</button>
         </div>
-        <div class="match-grid" :style="{ gridTemplateColumns: `repeat(${Math.min(4, memCards.length)}, minmax(0, 1fr))` }">
+        <div class="match-grid">
           <button
-            v-for="(card, index) in memCards"
-            :key="card.key"
+            v-for="(tile, index) in memTiles"
+            :key="tile.key"
             class="match-card"
-            :class="{ open: card.open, done: card.done, en: card.kind === 'en' }"
+            :class="{
+              en: tile.kind === 'en',
+              zh: tile.kind === 'zh',
+              selected: tile.selected,
+              wrong: tile.wrong,
+              gone: tile.gone,
+            }"
             type="button"
-            :disabled="memWon"
-            @click="flipCard(index)"
-          >
-            <span v-if="card.open">{{ card.text }}</span>
-            <span v-else class="match-back">?</span>
-          </button>
+            :disabled="memWon || tile.gone"
+            @click="clickTile(index)"
+          >{{ tile.text }}</button>
         </div>
-        <p class="small muted">点两张牌，英文和中文释义配对成功就保留；点英文牌会朗读该词。</p>
+        <p class="small muted">点一张英文牌和它对应的中文牌，配成一对就消掉；点错会抖动。点英文牌会朗读该词。</p>
       </template>
-      <p v-else class="muted small">选科目后点「开始游戏」开始翻牌配对。</p>
+      <p v-else class="muted small">选科目后点「开始游戏」：从打乱的英文和中文牌里配对消除。</p>
     </div>
   </section>
 </template>
@@ -493,9 +591,45 @@ onUnmounted(() => {
 .mem-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: center;
   gap: 10px;
   margin-top: 10px;
+}
+
+.spell-panel {
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px dashed var(--brand, #1f5f66);
+  background: #f6fbfa;
+}
+
+.spell-cue {
+  margin: 8px 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--brand, #1f5f66);
+}
+
+.spell-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.spell-input {
+  flex: 1;
+  min-width: 200px;
+  font-size: 1.05rem;
+}
+
+.spell-bad {
+  margin: 10px 0 0;
+  color: #b91c1c;
+  font-weight: 600;
 }
 
 .mem-win {
@@ -516,8 +650,15 @@ onUnmounted(() => {
 
 .match-grid {
   display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
   margin: 8px 0;
+}
+
+@media (max-width: 640px) {
+  .match-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .match-card {
@@ -525,38 +666,51 @@ onUnmounted(() => {
   padding: 8px;
   border-radius: 10px;
   border: 2px solid var(--border);
-  background: var(--brand, #1f5f66);
-  color: #fff;
   font: inherit;
   font-size: 0.95rem;
   font-weight: 600;
   cursor: pointer;
-  transition: transform 0.12s ease, background 0.12s ease;
+  transition: transform 0.15s ease, background 0.15s ease, opacity 0.25s ease, box-shadow 0.15s ease;
   word-break: break-word;
 }
 
-.match-card:hover:not(:disabled) {
-  transform: translateY(-2px);
-}
-
-.match-card.open {
+.match-card.en {
   background: #fff;
-  color: var(--text, #222);
+  color: var(--brand, #1f5f66);
   border-color: var(--brand, #1f5f66);
 }
 
-.match-card.en.open {
-  color: var(--brand, #1f5f66);
+.match-card.zh {
+  background: var(--brand, #1f5f66);
+  color: #fff;
+  border-color: var(--brand, #1f5f66);
 }
 
-.match-card.done {
-  background: #e6f4f1;
-  border-color: #2f9e8f;
-  cursor: default;
+.match-card:hover:not(:disabled):not(.gone) {
+  transform: translateY(-2px);
 }
 
-.match-back {
-  font-size: 1.4rem;
-  opacity: 0.85;
+.match-card.selected {
+  box-shadow: 0 0 0 3px #f59e0b;
+  transform: translateY(-2px);
+}
+
+.match-card.wrong {
+  background: #fdecea;
+  border-color: #d9534f;
+  color: #b91c1c;
+  animation: tile-shake 0.35s ease;
+}
+
+.match-card.gone {
+  opacity: 0;
+  transform: scale(0.4) rotate(8deg);
+  pointer-events: none;
+}
+
+@keyframes tile-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  75% { transform: translateX(4px); }
 }
 </style>

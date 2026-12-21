@@ -74,6 +74,18 @@ const sourcesLoadingId = ref<string | null>(null);
 /** 已提交删除申请、等待管理员审核的词条 id 集合 */
 const pendingDeleteIds = ref<Set<string>>(new Set());
 
+/** 已在生词本里的词条 id 集合 */
+const bookmarkedIds = ref<Set<string>>(new Set());
+
+async function loadBookmarked(): Promise<void> {
+  try {
+    const data = await api<{ vocab: Array<{ id: string }> }>('/vocab/bookmarks');
+    bookmarkedIds.value = new Set((data.vocab ?? []).map((item) => item.id));
+  } catch {
+    // 忽略：不影响词汇表显示
+  }
+}
+
 /** 轻量 toast：底部浮出提示，不弹 confirm/msgbox */
 const toast = ref<{ text: string; kind: 'ok' | 'error' } | null>(null);
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
@@ -147,8 +159,11 @@ function showZhLine(term: VocabTerm): boolean {
 
 function bookmark(term: VocabTerm): Promise<void> {
   return api(`/vocab/${term.id}/bookmark`, { method: 'POST' })
-    .then(() => { message.value = `已加入生词本：${term.term_en}`; })
-    .catch((e) => { message.value = e instanceof Error ? e.message : '加入失败'; });
+    .then(() => {
+      bookmarkedIds.value = new Set(bookmarkedIds.value).add(term.id);
+      showToast(`已加入生词本：${term.term_en}（在「学习训练 → 生词本」查看）`);
+    })
+    .catch((e) => { showToast(e instanceof Error ? e.message : '加入失败', 'error'); });
 }
 
 /** 只有 admin 看到删除按钮（删除审核也只在管理后台） */
@@ -193,6 +208,7 @@ onMounted(() => {
   void loadSubjects();
   void load();
   void loadDueCount();
+  void loadBookmarked();
 });
 </script>
 
@@ -248,6 +264,7 @@ onMounted(() => {
           &nbsp;
           <button class="btn" type="button" :disabled="loading" @click="load">{{ loading ? '加载中…' : '查询' }}</button>
           <button class="btn ghost" type="button" :disabled="terms.length === 0" @click="exportCsv">导出 CSV</button>
+          <RouterLink class="btn ghost" to="/wordbook">🔖 查看生词本</RouterLink>
         </label>
       </div>
       <p v-if="error" class="badge bad">{{ error }}</p>
@@ -277,7 +294,12 @@ onMounted(() => {
         <div class="btn-row">
           <PlayButton :text="term.term_en" :audio-url="term.audio_url" />
           <button class="btn small-btn" type="button" @click="cardTerm = term">🃏 卡片讲解</button>
-          <button class="btn ghost small-btn" type="button" @click="bookmark(term)">加入生词本</button>
+          <button
+            class="btn ghost small-btn"
+            type="button"
+            :disabled="bookmarkedIds.has(term.id)"
+            @click="bookmark(term)"
+          >{{ bookmarkedIds.has(term.id) ? '✅ 已加入生词本' : '加入生词本' }}</button>
           <button
             class="btn ghost small-btn"
             type="button"

@@ -53,6 +53,30 @@ vocabRoutes.get('/vocab', async (c) => {
   return ok({ vocab, total: rows.length });
 });
 
+/** 生词本：当前学生的全部收藏词条（收藏即写入 vocab_reviews 复习队列） */
+vocabRoutes.get('/vocab/bookmarks', async (c) => {
+  const repo = c.get('ports').repositories.vocab;
+  const user = await requireUser(c);
+  const rawLimit = (new URL(c.req.url).searchParams.get('limit') ?? '').trim();
+  const parsedLimit = Number(rawLimit);
+  const limit = rawLimit && Number.isFinite(parsedLimit) ? Math.max(1, Math.min(Math.trunc(parsedLimit), 500)) : 300;
+  const rows = await repo.listBookmarks(user.id, limit);
+  return ok({
+    vocab: rows.map((row) => ({
+      id: row.vocab_id,
+      term_en: row.term_en,
+      term_zh: row.term_zh,
+      ipa: row.ipa,
+      definition_en: row.definition_en,
+      definition_zh: row.definition_zh,
+      subject_code: row.subject_code,
+      audio_url: row.audio_r2_key && row.audio_status === 'ready' ? `/api/v1/vocab/${row.vocab_id}/audio` : null,
+      due_at: row.due_at,
+      created_at: row.created_at,
+    })),
+  });
+});
+
 vocabRoutes.get('/vocab/:id', async (c) => {
   const repo = c.get('ports').repositories.vocab;
   const user = await getSessionUser(c);
@@ -201,6 +225,15 @@ vocabRoutes.post('/vocab/:id/bookmark', async (c) => {
   // 自动建 vocab_reviews，让新词进复习队列（首次 FSRS 初始化，due_at 默认 NULL）
   await repo.findOrCreateReview(user.id, row.id);
   return ok({ vocab_id: row.id, bookmarked: true });
+});
+
+/** 移出生词本（同时移出 FSRS 复习队列） */
+vocabRoutes.delete('/vocab/:id/bookmark', async (c) => {
+  const repo = c.get('ports').repositories.vocab;
+  const user = await requireUser(c);
+  const vocabId = c.req.param('id');
+  await repo.deleteBookmark(user.id, vocabId);
+  return ok({ vocab_id: vocabId, bookmarked: false });
 });
 
 /** 划词 lookup：批量查词匹配 vocabulary 表 + bookmark 状态 */
