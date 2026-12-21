@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { api } from '../api';
 import { speak } from '../lib/speech';
 import PlayButton from '../components/PlayButton.vue';
+import ZumaGame from '../components/ZumaGame.vue';
 
 interface SubjectDto {
   id: string;
@@ -22,7 +23,7 @@ interface WordItem {
   audio_url?: string | null;
 }
 
-type Method = 'card' | 'match';
+type Method = 'card' | 'match' | 'zuma';
 
 const subjects = ref<SubjectDto[]>([]);
 const subjectCode = ref('');
@@ -34,6 +35,7 @@ const error = ref('');
 const MIN_WORDS = 4;
 const MEMORY_PAIRS = 8;
 const CARD_ROUND = 10;
+const SPELL_OK_NEED = 3;
 
 function shuffle<T>(list: T[]): T[] {
   const copy = [...list];
@@ -63,6 +65,7 @@ const cardDone = ref(false);
 const spellOpen = ref(false);
 const spellInput = ref('');
 const spellWrong = ref(false);
+const spellOkCount = ref(0);
 const spellInputEl = ref<HTMLInputElement | null>(null);
 
 const currentCard = computed<WordItem | null>(() => cardDeck.value[cardIndex.value] ?? null);
@@ -86,6 +89,7 @@ function startCards(source?: WordItem[]): void {
   spellOpen.value = false;
   spellInput.value = '';
   spellWrong.value = false;
+  spellOkCount.value = 0;
 }
 
 function flipCard2(): void {
@@ -102,6 +106,7 @@ function advanceCard(known: boolean): void {
   spellOpen.value = false;
   spellInput.value = '';
   spellWrong.value = false;
+  spellOkCount.value = 0;
   if (cardIndex.value + 1 >= cardDeck.value.length) {
     cardDone.value = true;
     cardFlipped.value = false;
@@ -117,6 +122,7 @@ async function openSpellCheck(): Promise<void> {
   spellOpen.value = true;
   spellInput.value = '';
   spellWrong.value = false;
+  spellOkCount.value = 0;
   await nextTick();
   spellInputEl.value?.focus();
 }
@@ -129,11 +135,19 @@ function submitSpell(): void {
   const card = currentCard.value;
   if (!card || !spellOpen.value || spellWrong.value) return;
   if (spellInput.value.trim().length === 0) return;
-  if (normSpell(spellInput.value) === normSpell(card.term_en)) {
-    advanceCard(true);
+  const ok = normSpell(spellInput.value) === normSpell(card.term_en);
+  if (ok) {
+    spellOkCount.value += 1;
+    if (spellOkCount.value >= SPELL_OK_NEED) {
+      advanceCard(true);
+    } else {
+      spellInput.value = '';
+      spellWrong.value = false;
+    }
     return;
   }
   spellWrong.value = true;
+  spellOkCount.value = 0;
 }
 
 /* ================= 方式 2：消消乐配对（英文 + 中文配对消掉） ================= */
@@ -146,6 +160,7 @@ interface MemTile {
   selected: boolean;
   wrong: boolean;
   gone: boolean;
+  layer: number;
 }
 
 const memTiles = ref<MemTile[]>([]);
@@ -157,6 +172,9 @@ const memSeconds = ref(0);
 const memWon = ref(false);
 let memLock = false;
 let memTimer: number | undefined;
+let memAutoTimer: ReturnType<typeof setTimeout> | undefined;
+const MATCH_NEW_MS = 7000;
+const MATCH_MAX_LAYERS = 8;
 
 function stopMemTimer(): void {
   if (memTimer !== undefined) {
@@ -165,36 +183,71 @@ function stopMemTimer(): void {
   }
 }
 
+function clearMatchAutoTimer(): void {
+  if (memAutoTimer) {
+    clearTimeout(memAutoTimer);
+    memAutoTimer = undefined;
+  }
+}
+
+function seedMatchBatch(layerIndex: number): void {
+  const picked = shuffle(words.value).slice(0, Math.min(MEMORY_PAIRS, words.value.length));
+  if (picked.length === 0) return;
+  const tiles: MemTile[] = [];
+  for (const word of picked) {
+    tiles.push({
+      key: `${word.id}-en-${Date.now()}-${layerIndex}`,
+      termId: word.id, kind: 'en', text: word.term_en,
+      word, selected: false, wrong: false, gone: false, layer: layerIndex,
+    });
+    tiles.push({
+      key: `${word.id}-zh-${Date.now()}-${layerIndex}`,
+      termId: word.id, kind: 'zh', text: zhOf(word),
+      word, selected: false, wrong: false, gone: false, layer: layerIndex,
+    });
+  }
+  const combined = [...memTiles.value, ...tiles];
+  combined.sort((a, b) => a.layer - b.layer || (a.key < b.key ? -1 : 1));
+  memTiles.value = shuffle(combined);
+  memPairsTotal.value += picked.length;
+}
+
+function refillMatch(): void {
+  if (memWon.value) return;
+  if (memLayer.value >= MATCH_MAX_LAYERS) {
+    // 层数上限：不再新增，只保留已消除进度提示；不结束游戏
+    return;
+  }
+  seedMatchBatch(memLayer.value + 1);
+  memAutoTimer = setTimeout(() => {
+    refillMatch();
+  }, MATCH_NEW_MS);
+}
+
 function startMemory(): void {
+  clearMatchAutoTimer();
   stopMemTimer();
   memLock = false;
+  memTiles.value = [];
+  memFirst.value = null;
+  memTries.value = 0;
+  memPairsTotal.value = 0;
+  memPairsDone.value = 0;
+  memSeconds.value = 0;
+  memWon.value = false;
   if (words.value.length < MIN_WORDS) {
     error.value = `该科目可用词汇不足（至少需要 ${MIN_WORDS} 个带中文释义的词条）`;
     return;
   }
   error.value = '';
-  const picked = shuffle(words.value).slice(0, Math.min(MEMORY_PAIRS, words.value.length));
-  const tiles: MemTile[] = [];
-  for (const word of picked) {
-    tiles.push({
-      key: `${word.id}-en`, termId: word.id, kind: 'en', text: word.term_en,
-      word, selected: false, wrong: false, gone: false,
-    });
-    tiles.push({
-      key: `${word.id}-zh`, termId: word.id, kind: 'zh', text: zhOf(word),
-      word, selected: false, wrong: false, gone: false,
-    });
-  }
-  memTiles.value = shuffle(tiles);
-  memFirst.value = null;
-  memTries.value = 0;
-  memPairsTotal.value = picked.length;
-  memPairsDone.value = 0;
   memSeconds.value = 0;
-  memWon.value = false;
   memTimer = window.setInterval(() => {
     memSeconds.value += 1;
   }, 1000);
+  seedMatchBatch(1);
+  memAutoTimer = setTimeout(() => {
+    refillMatch();
+  }, MATCH_NEW_MS);
 }
 
 function clickTile(index: number): void {
@@ -229,6 +282,7 @@ function clickTile(index: number): void {
     memPairsDone.value += 1;
     if (memPairsDone.value >= memPairsTotal.value) {
       memWon.value = true;
+      clearMatchAutoTimer();
       stopMemTimer();
     }
     return;
@@ -253,9 +307,26 @@ const memTimeLabel = computed(() => {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 });
 
+const memLayer = computed(() => {
+  // 层数 = 已刷新批次数（每次新组合向上升一层）
+  return memTiles.value.reduce((max, t) => Math.max(max, t.layer), 0) || 1;
+});
+
+function memTileClass(tile: MemTile): Record<string, boolean> {
+  return {
+    en: tile.kind === 'en',
+    zh: tile.kind === 'zh',
+    selected: tile.selected,
+    wrong: tile.wrong,
+    gone: tile.gone,
+    'layer-up': tile.layer > 1,
+  };
+}
+
 /* ================= 数据加载 ================= */
 function resetGames(): void {
   stopMemTimer();
+  clearMatchAutoTimer();
   memTiles.value = [];
   memFirst.value = null;
   memWon.value = false;
@@ -265,6 +336,7 @@ function resetGames(): void {
   spellOpen.value = false;
   spellInput.value = '';
   spellWrong.value = false;
+  spellOkCount.value = 0;
   error.value = '';
 }
 
@@ -315,6 +387,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   stopMemTimer();
+  clearMatchAutoTimer();
 });
 </script>
 
@@ -322,7 +395,7 @@ onUnmounted(() => {
   <section class="page word-memory">
     <h1>单词记忆</h1>
     <p class="muted small">
-      趣味游戏记单词。卡片速记：点击翻面并朗读，点「记住了」必须手工拼写正确才算记住。消消乐配对：点一张英文和对应中文，配对成功就消掉。
+      趣味游戏记单词。卡片速记：点击翻面并朗读，点「记住了」必须连续拼对 {{ SPELL_OK_NEED }} 次才算记住。消消乐配对：点一张英文和对应中文，配对成功就消掉，每隔一段时间自动生成新组合、层层向上升。祖玛消除：炮口是英文单词，球上是中文或英文，打中对应球才消除，打错则球数增加。
     </p>
 
     <div class="card">
@@ -339,6 +412,7 @@ onUnmounted(() => {
         <div class="tabs mem-tabs">
           <button class="tab" :class="{ active: method === 'card' }" type="button" @click="method = 'card'">卡片速记</button>
           <button class="tab" :class="{ active: method === 'match' }" type="button" @click="method = 'match'">消消乐配对</button>
+          <button class="tab" :class="{ active: method === 'zuma' }" type="button" @click="method = 'zuma'">祖玛消除</button>
         </div>
         <button
           v-if="method === 'card'"
@@ -348,12 +422,13 @@ onUnmounted(() => {
           @click="startCards()"
         >开始记忆</button>
         <button
-          v-else
+          v-else-if="method === 'match'"
           class="btn primary"
           type="button"
           :disabled="loading || words.length < MIN_WORDS"
           @click="startMemory"
         >开始游戏</button>
+        <span v-else-if="method === 'zuma'" class="small muted">选好科目后自动开始（祖玛无开始按钮）</span>
       </div>
       <p v-if="loading" class="small muted">正在加载词汇…</p>
       <p v-else-if="subjectCode" class="small muted">本科目可用词条：{{ words.length }} 个（带中文释义）</p>
@@ -392,7 +467,7 @@ onUnmounted(() => {
         </div>
 
         <div v-else class="spell-panel">
-          <p class="small"><strong>拼写检查</strong>：看中文拼出英文，拼对才算「记住了」。</p>
+          <p class="small"><strong>拼写检查</strong>：看中文拼出英文，连续拼对 {{ SPELL_OK_NEED }} 次才算「记住了」。</p>
           <p class="spell-cue">{{ zhOf(currentCard) }}</p>
           <div class="spell-row">
             <input
@@ -416,17 +491,22 @@ onUnmounted(() => {
             >提交拼写</button>
           </div>
           <p v-if="spellWrong" class="spell-bad small">
-            拼写不正确，正确答案：<strong>{{ currentCard.term_en }}</strong>
+            拼写不正确，正确答案：<strong>{{ currentCard.term_en }}</strong>（已累计 {{ spellOkCount }} 次正确，需再对 {{ SPELL_OK_NEED - spellOkCount }} 次）
           </p>
           <div class="mem-actions">
-            <button v-if="spellWrong" class="btn primary" type="button" @click="advanceCard(false)">
-              知道了，记为没记住并继续
+            <button
+              v-if="spellOkCount > 0"
+              class="btn primary"
+              type="button"
+              @click="advanceCard(false)"
+            >
+              知道了，记为没记住并继续（已连续对 {{ spellOkCount }} 次）
             </button>
             <button v-else class="btn ghost" type="button" @click="spellOpen = false; spellInput = ''; spellWrong = false">取消</button>
           </div>
         </div>
 
-        <p class="small muted">点击卡片或「发音」按钮会朗读英文；点「记住了」后需拼写正确才计入记住。</p>
+        <p class="small muted">点击卡片或「发音」按钮会朗读英文；点「记住了」后需连续拼对 {{ SPELL_OK_NEED }} 次才计入记住。</p>
       </template>
       <template v-else-if="cardDone">
         <div class="mem-win">
@@ -449,15 +529,16 @@ onUnmounted(() => {
     </div>
 
     <!-- ================= 消消乐配对 ================= -->
-    <div v-else class="card">
+    <div v-else-if="method === 'match'" class="card">
       <template v-if="memTiles.length > 0">
         <div class="mem-hud">
           <span>已消除 <strong>{{ memPairsDone }} / {{ memPairsTotal }}</strong></span>
           <span>尝试次数 <strong>{{ memTries }}</strong></span>
           <span>用时 <strong>{{ memTimeLabel }}</strong></span>
+          <span>层 <strong>{{ memLayer }}</strong></span>
         </div>
         <div v-if="memWon" class="mem-win">
-          🎉 全部消掉了！尝试 {{ memTries }} 次，用时 {{ memTimeLabel }}
+          🎉 配对完成！尝试 {{ memTries }} 次，用时 {{ memTimeLabel }}
           <button class="btn ghost" type="button" @click="startMemory">再玩一局</button>
         </div>
         <div class="match-grid">
@@ -465,21 +546,20 @@ onUnmounted(() => {
             v-for="(tile, index) in memTiles"
             :key="tile.key"
             class="match-card"
-            :class="{
-              en: tile.kind === 'en',
-              zh: tile.kind === 'zh',
-              selected: tile.selected,
-              wrong: tile.wrong,
-              gone: tile.gone,
-            }"
+            :class="memTileClass(tile)"
             type="button"
             :disabled="memWon || tile.gone"
             @click="clickTile(index)"
           >{{ tile.text }}</button>
         </div>
-        <p class="small muted">点一张英文牌和它对应的中文牌，配成一对就消掉；点错会抖动。点英文牌会朗读该词。</p>
+        <p class="small muted">点一张英文牌和它对应的中文牌，配成一对就消掉；点错会抖动。每隔一段时间自动生成新组合，旧组向上升层。点英文牌会朗读该词。</p>
       </template>
-      <p v-else class="muted small">选科目后点「开始游戏」：从打乱的英文和中文牌里配对消除。</p>
+      <p v-else class="muted small">选好科目后自动开始；每隔一段时间新组合、层层向上升。</p>
+    </div>
+
+    <!-- ================= 祖玛消除 ================= -->
+    <div v-else class="card">
+      <ZumaGame :subject-code="subjectCode" :words="words" />
     </div>
   </section>
 </template>
@@ -706,6 +786,11 @@ onUnmounted(() => {
   opacity: 0;
   transform: scale(0.4) rotate(8deg);
   pointer-events: none;
+}
+
+.match-card.layer-up {
+  border-color: #c25b3b;
+  box-shadow: 0 0 0 2px #c25b3b40;
 }
 
 @keyframes tile-shake {

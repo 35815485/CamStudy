@@ -67,6 +67,14 @@ const correctCount = ref(0);
 const wrongItems = ref<Array<{ word: WordItem; answer: string }>>([]);
 const wrongRemovedCount = ref(0);
 
+/** 错误后显示正确答案，5 秒后自动消失 */
+const wrongReveal = ref(false);
+const wrongRevealTimer = ref<ReturnType<typeof setTimeout> | null>(null);
+
+/** 同一题需要连续答对多少次才允许下一题 */
+const CATCHUP_NEED = 3;
+const catchupCorrect = ref(0);
+
 function shuffle<T>(list: T[]): T[] {
   const copy = [...list];
   for (let i = copy.length - 1; i > 0; i -= 1) {
@@ -245,6 +253,7 @@ function beginQuestions(): void {
   correctCount.value = 0;
   wrongItems.value = [];
   wrongRemovedCount.value = 0;
+  catchupCorrect.value = 0;
   announceQuestion();
 }
 
@@ -266,6 +275,14 @@ function startWrongQuiz(): void {
   beginQuestions();
 }
 
+function clearWrongReveal(): void {
+  if (wrongRevealTimer.value) {
+    clearTimeout(wrongRevealTimer.value);
+    wrongRevealTimer.value = null;
+  }
+  wrongReveal.value = false;
+}
+
 function submitAnswer(value: string | null): void {
   const question = current.value;
   if (!question || feedback.value !== 'idle') return;
@@ -279,12 +296,20 @@ function submitAnswer(value: string | null): void {
   if (isCorrect) {
     correctCount.value += 1;
     feedback.value = 'correct';
+    catchupCorrect.value += 1;
     if (mode.value === 'wrong' && wrongBank.value.some((item) => item.id === question.word.id)) {
       removeWrongWord(question.word.id);
       wrongRemovedCount.value += 1;
     }
   } else {
     feedback.value = 'wrong';
+    wrongReveal.value = true;
+    catchupCorrect.value = 0;
+    if (wrongRevealTimer.value) clearTimeout(wrongRevealTimer.value);
+    wrongRevealTimer.value = setTimeout(() => {
+      wrongReveal.value = false;
+      wrongRevealTimer.value = null;
+    }, 5000);
     wrongItems.value = [...wrongItems.value, { word: question.word, answer: question.answer }];
     addWrongWord(question.word);
   }
@@ -292,6 +317,8 @@ function submitAnswer(value: string | null): void {
 
 function nextQuestion(): void {
   if (feedback.value === 'idle') return;
+  if (catchupCorrect.value > 0 && catchupCorrect.value < CATCHUP_NEED) return;
+  clearWrongReveal();
   if (qIndex.value + 1 >= questions.value.length) {
     phase.value = 'result';
     return;
@@ -300,6 +327,7 @@ function nextQuestion(): void {
   input.value = '';
   selected.value = null;
   feedback.value = 'idle';
+  catchupCorrect.value = 0;
   announceQuestion();
 }
 
@@ -307,7 +335,7 @@ function onEnter(): void {
   if (phase.value !== 'quiz') return;
   if (feedback.value === 'idle') {
     if (current.value?.type === 'spell') submitAnswer(input.value);
-  } else {
+  } else if (feedback.value === 'correct' && catchupCorrect.value >= CATCHUP_NEED) {
     nextQuestion();
   }
 }
@@ -319,6 +347,8 @@ function backToSetup(): void {
   input.value = '';
   selected.value = null;
   feedback.value = 'idle';
+  clearWrongReveal();
+  catchupCorrect.value = 0;
 }
 
 /* ================= 数据加载 ================= */
@@ -521,7 +551,7 @@ onMounted(() => {
             wrong: feedback === 'wrong' && option === selected,
           }"
           type="button"
-          :disabled="feedback !== 'idle'"
+          :disabled="feedback !== 'idle' || wrongReveal"
           @click="submitAnswer(option)"
         >{{ option }}</button>
       </div>
@@ -530,7 +560,24 @@ onMounted(() => {
         <p class="small" :class="feedback === 'correct' ? 'quiz-ok' : 'quiz-bad'">
           {{ feedback === 'correct' ? '答对了！' : `答错了，正确答案：${current.answer}` }}
         </p>
-        <button class="btn primary" type="button" @click="nextQuestion">
+        <p v-if="wrongReveal" class="small quiz-bad">
+          答错显示正确答案，{{ 5 }} 秒后消失；再连续答对 {{ CATCHUP_NEED }} 次才可进入下一题（已连续对 {{ catchupCorrect }} 次）
+        </p>
+        <button
+          v-if="feedback === 'correct' && catchupCorrect < CATCHUP_NEED"
+          class="btn ghost"
+          type="button"
+          :disabled="input.trim().length === 0"
+          @click="submitAnswer(input)"
+        >
+          再答对 {{ CATCHUP_NEED - catchupCorrect }} 次继续
+        </button>
+        <button
+          v-else
+          class="btn primary"
+          type="button"
+          @click="nextQuestion"
+        >
           {{ qIndex + 1 >= questions.length ? '查看结果' : '下一题' }}
         </button>
       </div>
