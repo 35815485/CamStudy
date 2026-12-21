@@ -31,6 +31,9 @@ const ROW_H = 58;
 const NEW_BUNDLE_MS = 8000;
 const MAX_BALLS = 120;
 
+const running = ref(false);
+const paused = ref(false);
+
 type BallKind = 'en' | 'zh';
 
 interface Ball {
@@ -57,6 +60,7 @@ const score = ref(0);
 const missCount = ref(0);
 const layer = ref(0);
 const ended = ref(false);
+const gameOver = ref(false);
 const roundLabel = ref('');
 
 let animFrame: number | undefined;
@@ -65,6 +69,7 @@ const newBundleMs = ref(NEW_BUNDLE_MS);
 let timerArmed = false;
 let bundledCount = 0;
 let missCooldown = 0;
+let memAutoTimerZuma: ReturnType<typeof setTimeout> | undefined;
 
 function zhOf(w: WordItem): string {
   return (w.term_zh || w.definition_zh || '').trim();
@@ -116,33 +121,78 @@ function layoutBallsHorizontal(current: Ball[]): Ball[] {
   });
 }
 
+function resetGameState(): void {
+  balls.value = [];
+  barrelWord.value = null;
+  barrelDir.value = 'right';
+  barrelX.value = stageW.value / 2;
+  barrelY.value = stageH.value - 120;
+  tip.value = 'idle';
+  tipTimer.value = 0;
+  score.value = 0;
+  missCount.value = 0;
+  layer.value = 1;
+  ended.value = false;
+  gameOver.value = false;
+  roundLabel.value = '';
+  bundledCount = 0;
+  timerArmed = false;
+  missCooldown = 0;
+  lastTime = performance.now();
+}
+
 function startGame(): void {
   if (words.value.length < MIN_WORDS) {
     error.value = `该科目可用词汇不足（至少需要 ${MIN_WORDS} 个带中文释义的词条）`;
     return;
   }
+  if (gameOver.value) {
+    resetGameState();
+  }
   error.value = '';
+  running.value = true;
+  paused.value = false;
+  if (ended.value) {
+    ended.value = false;
+  }
   bundleNew();
   barrelWord.value = pickBarrelWord();
-  barrelDir.value = 'right';
-  barrelX.value = stageW.value / 2;
-  barrelY.value = stageH.value - 120;
   tip.value = 'idle';
-  score.value = 0;
-  missCount.value = 0;
-  layer.value = 1;
-  ended.value = false;
-  roundLabel.value = `第 1 轮 · 第 1 组`;
-  bundledCount = 0;
-  timerArmed = false;
-  missCooldown = 0;
   lastTime = performance.now();
   if (animFrame) cancelAnimationFrame(animFrame);
   animFrame = requestAnimationFrame(tick);
 }
 
+function pauseGame(): void {
+  if (!running.value || ended.value) return;
+  paused.value = true;
+}
+
+function resumeGame(): void {
+  if (!running.value || !paused.value || ended.value) return;
+  paused.value = false;
+  lastTime = performance.now();
+  if (animFrame) cancelAnimationFrame(animFrame);
+  animFrame = requestAnimationFrame(tick);
+}
+
+function endGame(): void {
+  running.value = false;
+  paused.value = false;
+  ended.value = true;
+  gameOver.value = true;
+  if (animFrame) cancelAnimationFrame(animFrame);
+  animFrame = undefined;
+  if (memAutoTimerZuma) {
+    clearTimeout(memAutoTimerZuma);
+    memAutoTimerZuma = undefined;
+  }
+  balls.value = [];
+  barrelWord.value = null;
+}
+
 function bundleNew(): void {
-  if (ended.value) return;
+  if (!running.value || paused.value || ended.value) return;
   const pool = shuffle(words.value).slice(0, Math.min(8, words.value.length));
   if (pool.length === 0) return;
   const newBalls: Ball[] = [];
@@ -169,31 +219,34 @@ function bundleNew(): void {
 }
 
 function tick(now: number): void {
+  if (!running.value || ended.value) {
+    animFrame = undefined;
+    return;
+  }
   const dt = Math.min(50, now - lastTime);
   lastTime = now;
 
   if (missCooldown > 0) missCooldown = Math.max(0, missCooldown - dt);
 
-  if (!timerArmed && bundledCount > 0) {
-    if (dt > 0) {
-      newBundleMs.value -= dt;
-      if (newBundleMs.value <= 0) {
-        newBundleMs.value = NEW_BUNDLE_MS;
-        bundleNew();
+  if (!paused.value) {
+    if (!timerArmed && bundledCount > 0) {
+      if (dt > 0) {
+        newBundleMs.value -= dt;
+        if (newBundleMs.value <= 0) {
+          newBundleMs.value = NEW_BUNDLE_MS;
+          bundleNew();
+        }
       }
     }
-  }
 
-  if (missCooldown > 0) {
-    animFrame = requestAnimationFrame(tick);
-    return;
-  }
-
-  const barrelSpeed = 320;
-  if (barrelDir.value === 'right') {
-    barrelX.value = Math.min(stageW.value - BALL_RADIUS - 10, barrelX.value + barrelSpeed * (dt / 1000));
-  } else {
-    barrelX.value = Math.max(BALL_RADIUS + 10, barrelX.value - barrelSpeed * (dt / 1000));
+    if (missCooldown <= 0) {
+      const barrelSpeed = 320;
+      if (barrelDir.value === 'right') {
+        barrelX.value = Math.min(stageW.value - BALL_RADIUS - 10, barrelX.value + barrelSpeed * (dt / 1000));
+      } else {
+        barrelX.value = Math.max(BALL_RADIUS + 10, barrelX.value - barrelSpeed * (dt / 1000));
+      }
+    }
   }
 
   balls.value = balls.value.map((b) => ({ ...b }));
@@ -201,7 +254,7 @@ function tick(now: number): void {
 }
 
 function fire(): void {
-  if (ended.value) return;
+  if (!running.value || paused.value || ended.value) return;
   if (!barrelWord.value) return;
 
   const target = findBestHit();
@@ -300,7 +353,7 @@ function doMiss(hitBall: Ball | null): void {
 }
 
 function onCanvasMouse(e: MouseEvent): void {
-  if (ended.value) return;
+  if (!running.value || ended.value) return;
   const rect = (e.currentTarget as HTMLCanvasElement).getBoundingClientRect();
   const x = e.clientX - rect.left;
   const y = e.clientY - rect.top;
@@ -309,7 +362,7 @@ function onCanvasMouse(e: MouseEvent): void {
 }
 
 function onCanvasClick(e: MouseEvent): void {
-  if (ended.value) return;
+  if (!running.value || ended.value) return;
   const rect = (e.currentTarget as HTMLCanvasElement).getBoundingClientRect();
   const x = e.clientX - rect.left;
   fire();
@@ -459,6 +512,18 @@ async function loadTerms(): Promise<void> {
   }
 }
 
+function setZumaAutoTimer(): void {
+  if (memAutoTimerZuma) {
+    clearTimeout(memAutoTimerZuma);
+    memAutoTimerZuma = undefined;
+  }
+  memAutoTimerZuma = setTimeout(() => {
+    if (!running.value || paused.value || ended.value) return;
+    bundleNew();
+    setZumaAutoTimer();
+  }, NEW_BUNDLE_MS);
+}
+
 watch(subjectCode, () => {
   void loadTerms();
 });
@@ -483,6 +548,10 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (animFrame) cancelAnimationFrame(animFrame);
+  if (memAutoTimerZuma) {
+    clearTimeout(memAutoTimerZuma);
+    memAutoTimerZuma = undefined;
+  }
 });
 </script>
 
@@ -491,7 +560,7 @@ onUnmounted(() => {
     <div class="zuma-bar">
       <div>
         <span class="zuma-title">🌀 祖玛消除</span>
-        <span v-if="subjectCode" class="zuma-sub small muted">科目已选，游戏自动进行 — 炮口单词打中对应球才消除，打错则球数增加。</span>
+        <span v-if="subjectCode" class="zuma-sub small muted">炮口单词打中对应球才消除，打错则球数增加。</span>
       </div>
     </div>
 
@@ -518,23 +587,59 @@ onUnmounted(() => {
           <div><strong>{{ score }}</strong><span class="small muted">得分</span></div>
           <div><strong class="zuma-miss">{{ missCount }}</strong><span class="small muted">错（球增）</span></div>
           <div><strong>{{ bundledCount }}</strong><span class="small muted">组</span></div>
-          <button
-            v-if="ended"
-            class="btn primary"
-            type="button"
-            @click="startGame"
-          >再来一局</button>
+          <div class="zuma-controls">
+            <button
+              v-if="!running && !gameOver"
+              class="btn primary"
+              type="button"
+              :disabled="loading || words.length < MIN_WORDS"
+              @click="startGame"
+            >开始</button>
+            <button
+              v-else-if="running && !ended && !paused"
+              class="btn ghost"
+              type="button"
+              @click="pauseGame"
+            >暂停</button>
+            <button
+              v-else-if="running && paused && !ended"
+              class="btn ghost"
+              type="button"
+              @click="resumeGame"
+            >继续</button>
+            <button
+              v-if="running || ended"
+              class="btn ghost danger"
+              type="button"
+              @click="endGame"
+            >结束</button>
+            <button
+              v-if="gameOver"
+              class="btn primary"
+              type="button"
+              :disabled="loading || words.length < MIN_WORDS"
+              @click="startGame"
+            >重新开始</button>
+          </div>
         </div>
         <p v-if="error" class="badge bad">{{ error }}</p>
       </div>
 
       <div id="zuma-stage" class="zuma-stage" @mousemove="onCanvasMouse" @click="onCanvasClick">
         <canvas></canvas>
-        <div v-if="!subjectCode || words.length < MIN_WORDS" class="zuma-hint">
-          <span v-if="words.length < MIN_WORDS && subjectCode" class="small muted">
+        <div v-if="!subjectCode" class="zuma-hint">
+          <span class="small muted">选好上方科目后点开始。</span>
+        </div>
+        <div v-else-if="words.length < MIN_WORDS" class="zuma-hint">
+          <span class="small muted">
             该科目可用词汇不足（至少需要 {{ MIN_WORDS }} 个带中文释义的词条）
           </span>
-          <span v-else class="small muted">选好科目后自动开始；鼠标左右控制炮口方向，点击发射。</span>
+        </div>
+        <div v-else-if="ended && gameOver" class="zuma-hint">
+          <span class="small muted">游戏已结束，得点右侧「重新开始」</span>
+        </div>
+        <div v-else-if="paused" class="zuma-hint">
+          <span class="small muted">已暂停</span>
         </div>
       </div>
     </div>

@@ -32,6 +32,12 @@ const words = ref<WordItem[]>([]);
 const loading = ref(false);
 const error = ref('');
 
+// 卡片速记控制
+const cardRunning = ref(false);
+// 消消乐控制
+const matchRunning = ref(false);
+const matchPaused = ref(false);
+
 const MIN_WORDS = 4;
 const MEMORY_PAIRS = 8;
 const CARD_ROUND = 10;
@@ -80,7 +86,32 @@ function startCards(source?: WordItem[]): void {
     return;
   }
   error.value = '';
+  cardRunning.value = true;
   cardDeck.value = shuffle(pool).slice(0, source ? pool.length : Math.min(CARD_ROUND, pool.length));
+  cardIndex.value = 0;
+  cardFlipped.value = false;
+  cardKnown.value = [];
+  cardUnknown.value = [];
+  cardDone.value = false;
+  spellOpen.value = false;
+  spellInput.value = '';
+  spellWrong.value = false;
+  spellOkCount.value = 0;
+}
+
+function pauseCards(): void {
+  if (!cardRunning.value || cardDone.value) return;
+  if (spellOpen.value) {
+    spellOpen.value = false;
+    spellInput.value = '';
+    spellWrong.value = false;
+    spellOkCount.value = 0;
+  }
+}
+
+function endCards(): void {
+  cardRunning.value = false;
+  cardDeck.value = [];
   cardIndex.value = 0;
   cardFlipped.value = false;
   cardKnown.value = [];
@@ -100,7 +131,7 @@ function flipCard2(): void {
 
 function advanceCard(known: boolean): void {
   const card = currentCard.value;
-  if (!card || cardDone.value) return;
+  if (!card || cardDone.value || !cardRunning.value) return;
   if (known) cardKnown.value = [...cardKnown.value, card];
   else cardUnknown.value = [...cardUnknown.value, card];
   spellOpen.value = false;
@@ -117,7 +148,7 @@ function advanceCard(known: boolean): void {
 }
 
 async function openSpellCheck(): Promise<void> {
-  if (!currentCard.value || cardDone.value || spellOpen.value) return;
+  if (!currentCard.value || cardDone.value || spellOpen.value || !cardRunning.value) return;
   cardFlipped.value = true;
   spellOpen.value = true;
   spellInput.value = '';
@@ -133,7 +164,7 @@ function normSpell(text: string): string {
 
 function submitSpell(): void {
   const card = currentCard.value;
-  if (!card || !spellOpen.value || spellWrong.value) return;
+  if (!card || !spellOpen.value || spellWrong.value || !cardRunning.value) return;
   if (spellInput.value.trim().length === 0) return;
   const ok = normSpell(spellInput.value) === normSpell(card.term_en);
   if (ok) {
@@ -227,6 +258,8 @@ function refillMatch(): void {
 function startMemory(): void {
   clearMatchAutoTimer();
   stopMemTimer();
+  matchRunning.value = false;
+  matchPaused.value = false;
   memLock = false;
   memTiles.value = [];
   memFirst.value = null;
@@ -240,6 +273,8 @@ function startMemory(): void {
     return;
   }
   error.value = '';
+  matchRunning.value = true;
+  matchPaused.value = false;
   memSeconds.value = 0;
   memTimer = window.setInterval(() => {
     memSeconds.value += 1;
@@ -250,8 +285,32 @@ function startMemory(): void {
   }, MATCH_NEW_MS);
 }
 
+function pauseMatch(): void {
+  if (!matchRunning.value || memWon.value) return;
+  matchPaused.value = true;
+  clearMatchAutoTimer();
+}
+
+function resumeMatch(): void {
+  if (!matchRunning.value || !matchPaused.value || memWon.value) return;
+  matchPaused.value = false;
+  memAutoTimer = setTimeout(() => {
+    refillMatch();
+  }, MATCH_NEW_MS);
+}
+
+function endMatch(): void {
+  matchRunning.value = false;
+  matchPaused.value = false;
+  clearMatchAutoTimer();
+  stopMemTimer();
+  memTiles.value = [];
+  memFirst.value = null;
+  memWon.value = false;
+}
+
 function clickTile(index: number): void {
-  if (memLock || memWon.value) return;
+  if (!matchRunning.value || memLock || memWon.value || matchPaused.value) return;
   const tile = memTiles.value[index];
   if (!tile || tile.gone) return;
   // 再次点击已选中的牌：取消选择
@@ -327,9 +386,12 @@ function memTileClass(tile: MemTile): Record<string, boolean> {
 function resetGames(): void {
   stopMemTimer();
   clearMatchAutoTimer();
+  matchRunning.value = false;
+  matchPaused.value = false;
   memTiles.value = [];
   memFirst.value = null;
   memWon.value = false;
+  cardRunning.value = false;
   cardDeck.value = [];
   cardDone.value = false;
   cardFlipped.value = false;
@@ -414,21 +476,6 @@ onUnmounted(() => {
           <button class="tab" :class="{ active: method === 'match' }" type="button" @click="method = 'match'">消消乐配对</button>
           <button class="tab" :class="{ active: method === 'zuma' }" type="button" @click="method = 'zuma'">祖玛消除</button>
         </div>
-        <button
-          v-if="method === 'card'"
-          class="btn primary"
-          type="button"
-          :disabled="loading || words.length < MIN_WORDS"
-          @click="startCards()"
-        >开始记忆</button>
-        <button
-          v-else-if="method === 'match'"
-          class="btn primary"
-          type="button"
-          :disabled="loading || words.length < MIN_WORDS"
-          @click="startMemory"
-        >开始游戏</button>
-        <span v-else-if="method === 'zuma'" class="small muted">选好科目后自动开始（祖玛无开始按钮）</span>
       </div>
       <p v-if="loading" class="small muted">正在加载词汇…</p>
       <p v-else-if="subjectCode" class="small muted">本科目可用词条：{{ words.length }} 个（带中文释义）</p>
@@ -437,6 +484,27 @@ onUnmounted(() => {
 
     <!-- ================= 卡片速记 ================= -->
     <div v-if="method === 'card'" class="card">
+      <div v-if="cardDeck.length === 0 && !cardDone" class="mem-actions">
+        <button
+          class="btn primary"
+          type="button"
+          :disabled="loading || words.length < MIN_WORDS"
+          @click="startCards()"
+        >开始</button>
+        <span v-if="words.length < MIN_WORDS && subjectCode" class="small muted">
+          该科目可用词汇不足（至少需要 {{ MIN_WORDS }} 个带中文释义的词条）
+        </span>
+      </div>
+      <div v-else-if="cardDone" class="mem-actions">
+        <button v-if="cardUnknown.length > 0" class="btn primary" type="button" @click="startCards(cardUnknown)">只练没记住的（{{ cardUnknown.length }}）</button>
+        <button class="btn ghost" type="button" @click="startCards()">再来一轮</button>
+        <button class="btn ghost danger" type="button" @click="endCards">结束</button>
+      </div>
+      <div v-else class="mem-actions">
+        <button v-if="!cardRunning" class="btn primary" type="button" @click="startCards()" :disabled="loading || words.length < MIN_WORDS">开始</button>
+        <button v-else-if="cardRunning && !spellOpen && !cardDone" class="btn ghost" type="button" @click="pauseCards">暂停</button>
+        <button class="btn ghost danger" type="button" @click="endCards">结束</button>
+      </div>
       <template v-if="cardDeck.length > 0 && !cardDone && currentCard">
         <div class="mem-hud">
           <span>进度 <strong>{{ cardIndex + 1 }} / {{ cardDeck.length }}</strong></span>
@@ -463,7 +531,12 @@ onUnmounted(() => {
           <PlayButton :text="currentCard.term_en" :audio-url="currentCard.audio_url ?? null" />
           <button class="btn ghost" type="button" @click="flipCard2">{{ cardFlipped ? '看英文' : '翻面看中文' }}</button>
           <button class="btn primary" type="button" @click="openSpellCheck">记住了（拼写验证）</button>
-          <button class="btn ghost danger" type="button" @click="advanceCard(false)">没记住</button>
+          <button
+            v-if="cardRunning"
+            class="btn ghost danger"
+            type="button"
+            @click="advanceCard(false)"
+          >没记住</button>
         </div>
 
         <div v-else class="spell-panel">
@@ -495,7 +568,7 @@ onUnmounted(() => {
           </p>
           <div class="mem-actions">
             <button
-              v-if="spellOkCount > 0"
+              v-if="spellOkCount > 0 && cardRunning"
               class="btn primary"
               type="button"
               @click="advanceCard(false)"
@@ -520,16 +593,53 @@ onUnmounted(() => {
             </li>
           </ul>
         </div>
-        <div class="mem-actions">
-          <button v-if="cardUnknown.length > 0" class="btn primary" type="button" @click="startCards(cardUnknown)">只练没记住的（{{ cardUnknown.length }}）</button>
-          <button class="btn ghost" type="button" @click="startCards()">再来一轮</button>
-        </div>
       </template>
-      <p v-else class="muted small">选科目后点「开始记忆」：一张一张翻卡，记住就打勾并拼写验证。</p>
+      <p v-else class="muted small">选科目后点「开始」：一张一张翻卡，记住就打勾并拼写验证。</p>
     </div>
 
     <!-- ================= 消消乐配对 ================= -->
     <div v-else-if="method === 'match'" class="card">
+      <div v-if="memTiles.length === 0 && !memWon" class="mem-actions">
+        <button
+          class="btn primary"
+          type="button"
+          :disabled="loading || words.length < MIN_WORDS"
+          @click="startMemory"
+        >开始</button>
+        <span v-if="words.length < MIN_WORDS && subjectCode" class="small muted">
+          该科目可用词汇不足（至少需要 {{ MIN_WORDS }} 个带中文释义的词条）
+        </span>
+      </div>
+      <div v-else-if="!matchRunning && !memWon && memTiles.length > 0" class="mem-actions">
+        <span class="small muted">游戏已结束或无牌面，可点开始重来。</span>
+      </div>
+      <div v-else class="mem-actions">
+        <button
+          v-if="!matchRunning && !memWon"
+          class="btn primary"
+          type="button"
+          :disabled="loading || words.length < MIN_WORDS"
+          @click="startMemory"
+        >开始</button>
+        <button
+          v-else-if="matchRunning && !memWon && !matchPaused"
+          class="btn ghost"
+          type="button"
+          @click="pauseMatch"
+        >暂停</button>
+        <button
+          v-else-if="matchRunning && !memWon && matchPaused"
+          class="btn ghost"
+          type="button"
+          @click="resumeMatch"
+        >继续</button>
+        <button
+          v-if="matchRunning || memWon"
+          class="btn ghost danger"
+          type="button"
+          @click="endMatch"
+        >结束</button>
+      </div>
       <template v-if="memTiles.length > 0">
         <div class="mem-hud">
           <span>已消除 <strong>{{ memPairsDone }} / {{ memPairsTotal }}</strong></span>
@@ -540,6 +650,7 @@ onUnmounted(() => {
         <div v-if="memWon" class="mem-win">
           🎉 配对完成！尝试 {{ memTries }} 次，用时 {{ memTimeLabel }}
           <button class="btn ghost" type="button" @click="startMemory">再玩一局</button>
+          <button class="btn ghost danger" type="button" @click="endMatch">结束</button>
         </div>
         <div class="match-grid">
           <button
@@ -554,7 +665,7 @@ onUnmounted(() => {
         </div>
         <p class="small muted">点一张英文牌和它对应的中文牌，配成一对就消掉；点错会抖动。每隔一段时间自动生成新组合，旧组向上升层。点英文牌会朗读该词。</p>
       </template>
-      <p v-else class="muted small">选好科目后自动开始；每隔一段时间新组合、层层向上升。</p>
+      <p v-else class="muted small">选好科目后点「开始」；每隔一段时间新组合、层层向上升。</p>
     </div>
 
     <!-- ================= 祖玛消除 ================= -->
