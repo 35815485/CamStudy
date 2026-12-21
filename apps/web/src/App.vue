@@ -80,7 +80,7 @@ onMounted(() => {
                 to="/word-train"
                 :class="{ 'router-link-active': menuActive.vocab }"
               >
-                📘 词汇训练 <span class="caret">▾</span>
+                📘 词汇学习 <span class="caret">▾</span>
               </RouterLink>
               <div v-if="openMenu.vocab" class="dropdown">
                 <RouterLink to="/vocab" @click="leaveMenu('vocab')">📖 词汇表</RouterLink>
@@ -100,7 +100,7 @@ onMounted(() => {
                 to="/practice"
                 :class="{ 'router-link-active': menuActive.study }"
               >
-                ✏️ 习题训练 <span class="caret">▾</span>
+                ✏️ 习题学习 <span class="caret">▾</span>
               </RouterLink>
               <div v-if="openMenu.study" class="dropdown">
                 <RouterLink to="/practice" @click="leaveMenu('study')">📝 练习题</RouterLink>
@@ -118,7 +118,7 @@ onMounted(() => {
                 to="/experiments"
                 :class="{ 'router-link-active': menuActive.interact }"
               >
-                🎮 互动训练 <span class="caret">▾</span>
+                🎮 互动学习 <span class="caret">▾</span>
               </RouterLink>
               <div v-if="openMenu.interact" class="dropdown">
                 <RouterLink to="/experiments" @click="leaveMenu('interact')">🧪 实验技能</RouterLink>
