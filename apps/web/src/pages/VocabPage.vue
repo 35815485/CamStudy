@@ -161,7 +161,7 @@ function bookmark(term: VocabTerm): Promise<void> {
   return api(`/vocab/${term.id}/bookmark`, { method: 'POST' })
     .then(() => {
       bookmarkedIds.value = new Set(bookmarkedIds.value).add(term.id);
-      showToast(`已加入生词本：${term.term_en}（在「学习训练 → 生词本」查看）`);
+      showToast(`已加入生词本：${term.term_en}（在「习题训练 → 词汇表」查看）`);
     })
     .catch((e) => { showToast(e instanceof Error ? e.message : '加入失败', 'error'); });
 }
