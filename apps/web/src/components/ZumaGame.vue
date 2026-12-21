@@ -552,28 +552,45 @@ watch(subjectCode, () => {
   void loadTerms();
 });
 
+let zumaResizeObserver: ResizeObserver | undefined;
+
 onMounted(() => {
   void loadTerms();
   const canvas = document.querySelector<HTMLCanvasElement>('#zuma-stage canvas');
   if (canvas) {
+    let lastW = 0;
+    let lastH = 0;
     const syncSize = () => {
       const r = canvas.getBoundingClientRect();
-      stageW.value = Math.floor(r.width);
-      stageH.value = Math.floor(r.height);
-      if (stageW.value > 0 && stageH.value > 0) {
-        canvas.width = Math.floor(stageW.value);
-        canvas.height = Math.floor(stageH.value);
+      const w = Math.floor(r.width);
+      const h = Math.floor(r.height);
+      if (w > 0 && h > 0) {
+        lastW = w;
+        lastH = h;
+        stageW.value = w;
+        stageH.value = h;
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+      } else if (lastW > 0 && lastH > 0) {
+        stageW.value = lastW;
+        stageH.value = lastH;
       }
     };
-    const ro = new ResizeObserver(() => syncSize());
-    ro.observe(canvas);
+    zumaResizeObserver = new ResizeObserver(() => syncSize());
+    zumaResizeObserver.observe(canvas);
     syncSize();
-    ro.disconnect();
+    requestAnimationFrame(() => syncSize());
   }
   animFrame = requestAnimationFrame(renderLoop);
 });
 
 onUnmounted(() => {
+  if (zumaResizeObserver) {
+    zumaResizeObserver.disconnect();
+    zumaResizeObserver = undefined;
+  }
   if (animFrame) cancelAnimationFrame(animFrame);
   if (memAutoTimerZuma) {
     clearTimeout(memAutoTimerZuma);
