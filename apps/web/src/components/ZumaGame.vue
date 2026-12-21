@@ -29,7 +29,7 @@ const words = ref<WordItem[]>([]);
 const loading = ref(false);
 const error = ref('');
 
-const MIN_WORDS = 6;
+const MIN_WORDS = 4;
 const BALL_RADIUS = 26;
 const LANE_TOP = 40;
 const LANE_H = 360;
