@@ -27,8 +27,8 @@ function leaveMenu(key: string) {
 /** 二级菜单当前是否激活（决定一级菜单高亮） */
 const menuActive = {
   exam: computed(() => ['/subjects', '/command-words', '/grade-boundaries'].includes(route.path)),
-  study: computed(() => ['/vocab', '/practice', '/errors'].includes(route.path)),
-  interact: computed(() => ['/experiments', '/h5p'].includes(route.path)),
+  study: computed(() => ['/vocab', '/practice', '/past-papers', '/errors'].includes(route.path)),
+  interact: computed(() => ['/word-game', '/experiments', '/h5p'].includes(route.path)),
 };
 
 onMounted(() => {
@@ -83,7 +83,8 @@ onMounted(() => {
               </RouterLink>
               <div v-if="openMenu.study" class="dropdown">
                 <RouterLink to="/vocab" @click="leaveMenu('study')">📖 词汇表</RouterLink>
-                <RouterLink to="/practice" @click="leaveMenu('study')">✍️ 练习题库</RouterLink>
+                <RouterLink to="/practice" @click="leaveMenu('study')">✍️ 练习题</RouterLink>
+                <RouterLink to="/past-papers" @click="leaveMenu('study')">📄 历届真题</RouterLink>
                 <RouterLink to="/errors" @click="leaveMenu('study')">❌ 错题本</RouterLink>
               </div>
             </div>
@@ -101,6 +102,7 @@ onMounted(() => {
                 🎮 互动训练 <span class="caret">▾</span>
               </RouterLink>
               <div v-if="openMenu.interact" class="dropdown">
+                <RouterLink to="/word-game" @click="leaveMenu('interact')">🧠 单词记忆/单词考核</RouterLink>
                 <RouterLink to="/experiments" @click="leaveMenu('interact')">🧪 实验技能</RouterLink>
                 <RouterLink to="/h5p" @click="leaveMenu('interact')">🎯 H5P 互动</RouterLink>
               </div>
