@@ -25,6 +25,7 @@ interface VocabTerm {
   definition_en: string | null;
   definition_zh: string | null;
   subject_code: string | null;
+  category?: string | null;
   translation_status: string;
   status: string;
   audio_status: string;
@@ -266,6 +267,7 @@ onMounted(() => {
           <strong>{{ term.term_en }}</strong>
           <span v-if="term.ipa" class="ipa">{{ term.ipa }}</span>
           <span v-if="term.subject_code" class="chip small">{{ term.subject_code }}</span>
+          <span v-if="term.category" class="chip small">{{ term.category }}</span>
           <span v-if="term.translation_status === 'machine'" class="badge warn">参考译文</span>
         </div>
         <p v-if="showEn(langMode) && term.definition_en" class="small">{{ term.definition_en }}</p>

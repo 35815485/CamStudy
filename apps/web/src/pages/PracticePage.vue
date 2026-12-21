@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
-import { useRoute } from 'vue-router';
 import { api } from '../api';
 import { langMode, showEn, showZh } from '../lib/i18n';
 import BilingualText from '../components/BilingualText.vue';
@@ -38,7 +37,6 @@ interface QuestionItem {
   paper_type: string | null;
   tier: string | null;
   status: string;
-  source_type: string | null;
 }
 
 interface AnswerDetail {
@@ -59,10 +57,6 @@ interface AnswerDetail {
 
 type Step = 'config' | 'answer' | 'result';
 const OBJECTIVE = ['single_choice', 'multiple_choice', 'true_false'];
-
-/** 历届真题页复用本页：/past-papers 只显示 source_type=past_paper 的题目 */
-const route = useRoute();
-const pastPaperOnly = computed(() => route.path === '/past-papers');
 
 const step = ref<Step>('config');
 const subjects = ref<SubjectDto[]>([]);
@@ -145,7 +139,6 @@ async function loadQuestions(): Promise<void> {
     const data = await api<{ questions: QuestionItem[] }>(`/questions?${query.toString()}`);
     // 学生端/游客只返回 approved；管理员可见 pending 用于自测前审核
     let rows = data.questions ?? [];
-    if (pastPaperOnly.value) rows = rows.filter((row) => row.source_type === 'past_paper');
     if (examMode.value === 'paper_sim' && currentCombo.value) {
       const papers = new Set(currentCombo.value.papers);
       rows = rows.filter((row) => row.paper_type && papers.has(row.paper_type));
@@ -155,9 +148,8 @@ async function loadQuestions(): Promise<void> {
     selectedIds.value = rows.slice(0, 5).map((item) => item.id);
     resetAnswers();
     if (rows.length === 0) {
-      error.value = pastPaperOnly.value
-        ? '该科目暂无历届真题（需管理员先导入并审核通过）'
-        : examMode.value === 'paper_sim'
+      error.value =
+        examMode.value === 'paper_sim'
           ? '该卷组暂无可用题目（需管理员先审核通过对应试卷的题目）'
           : '该科目暂无可用题目（需管理员先在后台审核通过）';
     }
@@ -396,9 +388,8 @@ onUnmounted(() => stopTimer());
 
 <template>
   <section class="page">
-    <h1>{{ pastPaperOnly ? '历届真题' : '练习题' }}</h1>
-    <p v-if="pastPaperOnly" class="muted small">历届真题：选科目并加载题目（只显示标记为「真题」的题目）→ 勾选题目 → 作答 → 客观题即时判分。</p>
-    <p v-else class="muted small">Topic 练习：选科目与题目 → 作答 → 客观题即时判分（服务端判分）。计时模考按合法卷组抽题，倒计时到点自动提交并标记超时。</p>
+    <h1>练习题</h1>
+    <p class="muted small">Topic 练习：选科目与题目 → 作答 → 客观题即时判分（服务端判分）。计时模考按合法卷组抽题，倒计时到点自动提交并标记超时。</p>
     <p v-if="error" class="badge bad">{{ error }}</p>
 
     <div v-if="step === 'config'" class="card">

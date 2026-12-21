@@ -236,6 +236,8 @@ export interface VocabRow {
   status: string;
   audio_r2_key: string | null;
   audio_status: string;
+  /** 自定义分类（管理后台导入词汇时创建，可空） */
+  category?: string | null;
 }
 
 export interface VocabSourceRow {
@@ -259,6 +261,8 @@ export interface VocabInsertRecord {
   translationStatus: string;
   status: string;
   audioStatus: string;
+  /** 自定义分类，可空 */
+  category?: string | null;
 }
 
 export interface VocabReviewRow {
@@ -295,6 +299,8 @@ export interface VocabRepository {
   }): Promise<VocabRow[]>;
   findById(id: string): Promise<VocabRow | null>;
   listSources(vocabId: string): Promise<VocabSourceRow[]>;
+  /** 已有自定义分类列表（去重） */
+  listCategories(): Promise<string[]>;
   findAudioMeta(id: string): Promise<{ status: string; audio_r2_key: string | null } | null>;
   findApprovedId(id: string): Promise<{ id: string } | null>;
   createBookmark(id: string, studentId: string, vocabId: string): Promise<void>;

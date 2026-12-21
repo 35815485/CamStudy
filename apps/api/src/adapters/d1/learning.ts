@@ -417,6 +417,14 @@ export class D1VocabRepository implements VocabRepository {
     );
   }
 
+  async listCategories(): Promise<string[]> {
+    const rows = await allRows<{ category: string }>(
+      this.db,
+      "SELECT DISTINCT category FROM vocabulary WHERE category IS NOT NULL AND category <> '' ORDER BY category LIMIT 200",
+    );
+    return rows.map((row) => row.category);
+  }
+
   findAudioMeta(id: string): Promise<{ status: string; audio_r2_key: string | null } | null> {
     return firstRow<{ status: string; audio_r2_key: string | null }>(
       this.db,
@@ -451,27 +459,40 @@ export class D1VocabRepository implements VocabRepository {
   }
 
   async insert(record: VocabInsertRecord): Promise<void> {
-    await runSql(
-      this.db,
-      `INSERT INTO vocabulary (id, term_en, term_zh, ipa, pos, definition_en, definition_zh, subject_code, qualification,
+    const baseValues = [
+      record.id,
+      record.termEn,
+      record.termZh,
+      record.ipa,
+      record.pos,
+      record.definitionEn,
+      record.definitionZh,
+      record.subjectCode,
+      record.qualification,
+      record.sourceType,
+      record.translationStatus,
+      record.status,
+      record.audioStatus,
+    ];
+    const baseSql = `INSERT INTO vocabulary (id, term_en, term_zh, ipa, pos, definition_en, definition_zh, subject_code, qualification,
         source_type, translation_status, status, audio_status)
-       VALUES (?,?,?,?,?,?,?,?,?, ?, ?, ?, ?)`,
-      [
-        record.id,
-        record.termEn,
-        record.termZh,
-        record.ipa,
-        record.pos,
-        record.definitionEn,
-        record.definitionZh,
-        record.subjectCode,
-        record.qualification,
-        record.sourceType,
-        record.translationStatus,
-        record.status,
-        record.audioStatus,
-      ],
-    );
+       VALUES (?,?,?,?,?,?,?,?,?, ?, ?, ?, ?)`;
+    try {
+      await runSql(
+        this.db,
+        `INSERT INTO vocabulary (id, term_en, term_zh, ipa, pos, definition_en, definition_zh, subject_code, qualification,
+          source_type, translation_status, status, audio_status, category)
+         VALUES (?,?,?,?,?,?,?,?,?, ?, ?, ?, ?, ?)`,
+        [...baseValues, record.category ?? null],
+      );
+    } catch (error) {
+      // 未执行 0019 迁移（缺 category 列）时退回旧字段插入，避免阻断提取/导入
+      if (/no such column/i.test(error instanceof Error ? error.message : String(error))) {
+        await runSql(this.db, baseSql, baseValues);
+        return;
+      }
+      throw error;
+    }
   }
 
   async insertSource(record: {

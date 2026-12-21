@@ -25,6 +25,7 @@ function mapVocab(row: VocabRow) {
     translation_status: row.translation_status,
     status: row.status,
     audio_status: row.audio_status,
+    category: row.category ?? null,
     audio_url: row.audio_r2_key && row.audio_status === 'ready' ? `/api/v1/vocab/${row.id}/audio` : null,
   };
 }
@@ -422,6 +423,7 @@ vocabRoutes.post('/admin/vocab/extract', async (c) => {
         translationStatus: 'machine',
         status: 'pending',
         audioStatus: 'none',
+        category: null,
       });
       await ports.repositories.vocab.insertSource({
         id: `vs_${randomHex(8)}`,
@@ -789,6 +791,96 @@ vocabRoutes.post('/admin/vocab/:id/delete-reject', async (c) => {
     .bind(row.id).run();
 
   return ok({ vocab_id: id, rejected: true });
+});
+
+/** 已有自定义词汇分类列表 */
+vocabRoutes.get('/admin/vocab/categories', async (c) => {
+  await requireRole(c, ['admin']);
+  const categories = await c.get('ports').repositories.vocab.listCategories();
+  return ok({ categories });
+});
+
+/** 自定义导入词汇：管理后台粘贴/解析后的词条，可新建分类；默认进待校对（pending） */
+vocabRoutes.post('/admin/vocab/import', async (c) => {
+  await requireRole(c, ['admin']);
+  const ports = c.get('ports');
+  const body = (await c.req.json()) as {
+    category?: unknown;
+    subject_code?: unknown;
+    status?: unknown;
+    items?: unknown;
+  };
+  const category = typeof body.category === 'string' ? body.category.trim().slice(0, 60) : '';
+  if (!category) throw new ApiError('VALIDATION_FAIL', '请填写或选择导入分类');
+  const subjectCode = typeof body.subject_code === 'string' && body.subject_code.trim() ? body.subject_code.trim() : null;
+  const status = body.status === 'approved' ? 'approved' : 'pending';
+  if (!Array.isArray(body.items)) throw new ApiError('VALIDATION_FAIL', 'items 必须是数组');
+  if (body.items.length === 0) throw new ApiError('VALIDATION_FAIL', '没有可导入的词条');
+  if (body.items.length > 2000) throw new ApiError('VALIDATION_FAIL', '单次最多导入 2000 条');
+
+  const repo = ports.repositories.vocab;
+  let created = 0;
+  let skippedExisting = 0;
+  let skippedInvalid = 0;
+  const seen = new Set<string>();
+  const prefix = subjectCode ? subjectCode : 'custom';
+
+  for (const raw of body.items) {
+    if (typeof raw !== 'object' || raw === null) {
+      skippedInvalid += 1;
+      continue;
+    }
+    const item = raw as Record<string, unknown>;
+    const termEn = typeof item.term_en === 'string' ? item.term_en.trim().replace(/\s+/g, ' ') : '';
+    if (!termEn || termEn.length > 120) {
+      skippedInvalid += 1;
+      continue;
+    }
+    const key = termEn.toLowerCase();
+    if (seen.has(key)) {
+      skippedExisting += 1;
+      continue;
+    }
+    seen.add(key);
+    const termZh = typeof item.term_zh === 'string' && item.term_zh.trim() ? item.term_zh.trim().slice(0, 300) : null;
+    const definitionEn = typeof item.definition_en === 'string' && item.definition_en.trim() ? item.definition_en.trim().slice(0, 1000) : null;
+    const definitionZh = typeof item.definition_zh === 'string' && item.definition_zh.trim() ? item.definition_zh.trim().slice(0, 1000) : null;
+    const ipa = typeof item.ipa === 'string' && item.ipa.trim() ? item.ipa.trim().slice(0, 120) : null;
+    const pos = typeof item.pos === 'string' && item.pos.trim() ? item.pos.trim().slice(0, 40) : null;
+
+    const existing = await repo.findExistingTerm(termEn);
+    if (existing) {
+      skippedExisting += 1;
+      continue;
+    }
+    const id = `v_${prefix}_${randomHex(6)}`;
+    await repo.insert({
+      id,
+      termEn,
+      termZh,
+      ipa,
+      pos,
+      definitionEn,
+      definitionZh,
+      subjectCode,
+      qualification: null,
+      sourceType: 'custom_import',
+      translationStatus: termZh ? 'human' : 'machine',
+      status: status === 'approved' ? 'approved' : 'pending',
+      audioStatus: 'none',
+      category,
+    });
+    created += 1;
+  }
+
+  return ok({
+    category,
+    subject_code: subjectCode,
+    status,
+    created,
+    skipped_existing: skippedExisting,
+    skipped_invalid: skippedInvalid,
+  });
 });
 
 // ========== Admin 清理端点 ==========
