@@ -80,18 +80,18 @@ onMounted(() => {
   <section class="page wordbook">
     <h1>生词本</h1>
     <p class="muted small">
-      在「词汇表」点击「加入生词本」的单词会出现在这里，同时进入今日复习队列（FSRS 自动安排复习时间）。
+      在「词汇训练」的词汇表点「加入生词本」的单词会出现在这里，同时进入今日复习队列（FSRS 自动安排复习时间）。
     </p>
 
     <div class="card">
       <div class="book-head">
         <span class="small muted">共 {{ terms.length }} 个生词</span>
-        <RouterLink class="btn ghost small-btn" to="/vocab">← 返回词汇表</RouterLink>
+        <RouterLink class="btn ghost small-btn" to="/vocab">← 返回词汇训练</RouterLink>
       </div>
       <p v-if="loading" class="small muted">正在加载生词本…</p>
       <p v-if="error" class="badge bad">{{ error }}</p>
       <p v-if="!loading && !error && terms.length === 0" class="muted small">
-        生词本还是空的。去词汇表点「加入生词本」把想记的词收进来。
+        生词本还是空的。去词汇训练的词汇表点「加入生词本」把想记的词收进来。
       </p>
     </div>
 
