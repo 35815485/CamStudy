@@ -556,15 +556,18 @@ onMounted(() => {
   void loadTerms();
   const canvas = document.querySelector<HTMLCanvasElement>('#zuma-stage canvas');
   if (canvas) {
-    const ro = new ResizeObserver(() => {
+    const syncSize = () => {
       const r = canvas.getBoundingClientRect();
       stageW.value = Math.floor(r.width);
       stageH.value = Math.floor(r.height);
-    });
+      if (stageW.value > 0 && stageH.value > 0) {
+        canvas.width = Math.floor(stageW.value);
+        canvas.height = Math.floor(stageH.value);
+      }
+    };
+    const ro = new ResizeObserver(() => syncSize());
     ro.observe(canvas);
-    const r = canvas.getBoundingClientRect();
-    stageW.value = Math.floor(r.width);
-    stageH.value = Math.floor(r.height);
+    syncSize();
     ro.disconnect();
   }
   animFrame = requestAnimationFrame(renderLoop);
@@ -667,7 +670,7 @@ onUnmounted(() => {
 
 <style scoped>
 .zuma {
-  max-width: 920px;
+  width: 100%;
   margin: 0 auto;
 }
 
@@ -737,11 +740,13 @@ onUnmounted(() => {
 
 .zuma-stage {
   position: relative;
+  width: 100%;
+  min-width: 320px;
   background: #dfe7ea;
   border-radius: 14px;
   overflow: hidden;
   aspect-ratio: 16 / 9;
-  min-height: 320px;
+  min-height: 360px;
   border: 1px solid var(--border);
 }
 
