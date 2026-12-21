@@ -813,6 +813,30 @@ function toggleVocabSelectAll(): void {
   vocabSelected.value = next;
 }
 
+/** 批量通过待校对词条：逐个调状态接口，结果用 toast 提示 */
+async function approveSelectedVocab(): Promise<void> {
+  const ids = vocabSelectedIds.value;
+  if (ids.length === 0) return;
+  await withActionBusy('vocab-approve-selected', async () => {
+    let done = 0;
+    let failed = 0;
+    let firstError = '';
+    for (const id of ids) {
+      try {
+        await api(`/admin/vocab/${id}/status`, { method: 'PATCH', json: { status: 'approved', translation_status: 'human' } });
+        done += 1;
+      } catch (e) {
+        failed += 1;
+        if (!firstError) firstError = e instanceof Error ? e.message : '通过失败';
+      }
+    }
+    vocabSelected.value = {};
+    await loadVocab();
+    if (failed > 0) showToast(`已通过 ${done} 个词条，${failed} 个失败${firstError ? `：${firstError}` : ''}。`, 'error');
+    else showToast(`已通过 ${done} 个词条。`);
+  });
+}
+
 /** 批量删除待校对词条：逐个调用删除接口，结果用 toast 提示 */
 async function deleteSelectedVocab(): Promise<void> {
   const ids = vocabSelectedIds.value;
@@ -820,17 +844,19 @@ async function deleteSelectedVocab(): Promise<void> {
   await withActionBusy('vocab-delete-selected', async () => {
     let done = 0;
     let failed = 0;
+    let firstError = '';
     for (const id of ids) {
       try {
         await api(`/admin/vocab/${id}`, { method: 'DELETE' });
         done += 1;
-      } catch {
+      } catch (e) {
         failed += 1;
+        if (!firstError) firstError = e instanceof Error ? e.message : '删除失败';
       }
     }
     vocabSelected.value = {};
     await loadVocab();
-    if (failed > 0) showToast(`已删除 ${done} 个词条，${failed} 个失败。`, 'error');
+    if (failed > 0) showToast(`已删除 ${done} 个词条，${failed} 个失败${firstError ? `：${firstError}` : ''}。`, 'error');
     else showToast(`已删除 ${done} 个词条。`);
   });
 }
@@ -880,14 +906,6 @@ async function deleteSelectedDeleteRequests(): Promise<void> {
     await loadVocab();
     if (failed > 0) showToast(`已删除 ${done} 个词条，${failed} 个失败。`, 'error');
     else showToast(`已删除 ${done} 个词条。`);
-  });
-}
-
-async function reviewVocab(id: string, status: 'approved' | 'rejected'): Promise<void> {
-  await guard(async () => {
-    await api(`/admin/vocab/${id}/status`, { method: 'PATCH', json: { status, translation_status: 'human' } });
-    message.value = `词条 ${id} 已${status === 'approved' ? '通过' : '驳回'}`;
-    await loadVocab();
   });
 }
 
@@ -2334,7 +2352,7 @@ onMounted(() => {
       <div class="card">
         <button class="card-toggle" type="button" @click="toggleSection('a-drafts')">
           <span>{{ expandedSections['a-drafts'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">AI 批改 · 人工确认（{{ aiDrafts.length }}）</span>
+          <span class="card-toggle-title">AI 批改（{{ aiDrafts.length }}）</span>
         </button>
         <template v-if="expandedSections['a-drafts']">
         <p class="small muted">
@@ -2342,7 +2360,7 @@ onMounted(() => {
           弱模型不参与主观评分（AI_SCORE_UNAVAILABLE）。
         </p>
         <div class="btn-row">
-          <button class="btn ghost" type="button" @click="loadAiDrafts">刷新待确认</button>
+          <button class="btn ghost" type="button" @click="loadAiDrafts">刷新人工确认</button>
         </div>
         <p v-if="aiDrafts.length === 0" class="muted small">暂无待确认的 AI 建议分。</p>
         <div v-for="draft in aiDrafts" :key="draft.id" class="draft-item">
@@ -2401,6 +2419,9 @@ onMounted(() => {
           <button class="btn" type="button" @click="toggleVocabSelectAll">
             {{ vocabAllSelected ? '取消全选' : '全选' }}
           </button>
+          <button class="btn primary" type="button" :disabled="vocabSelectedIds.length === 0 || isActionBusy('vocab-approve-selected')" @click="approveSelectedVocab">
+            {{ isActionBusy('vocab-approve-selected') ? '通过中…' : `通过所选（${vocabSelectedIds.length}）` }}
+          </button>
           <button class="btn ghost danger" type="button" :disabled="vocabSelectedIds.length === 0 || isActionBusy('vocab-delete-selected')" @click="deleteSelectedVocab">
             {{ isActionBusy('vocab-delete-selected') ? '删除中…' : `删除所选（${vocabSelectedIds.length}）` }}
           </button>
@@ -2419,10 +2440,6 @@ onMounted(() => {
           <ul v-if="item.sources?.length" class="small muted vocab-examples">
             <li v-for="(src, i) in item.sources" :key="i">〔{{ src.source_type }}〕{{ src.excerpt_en }}</li>
           </ul>
-          <div class="btn-row">
-            <button class="btn primary" type="button" @click="reviewVocab(item.id, 'approved')">通过</button>
-            <button class="btn ghost" type="button" @click="reviewVocab(item.id, 'rejected')">驳回</button>
-          </div>
         </div>
         </template>
       </div>
