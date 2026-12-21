@@ -27,7 +27,8 @@ function leaveMenu(key: string) {
 /** 二级菜单当前是否激活（决定一级菜单高亮） */
 const menuActive = {
   exam: computed(() => ['/subjects', '/command-words', '/grade-boundaries'].includes(route.path)),
-  study: computed(() => ['/vocab', '/wordbook', '/word-train', '/practice', '/errors', '/word-quiz', '/word-memory'].includes(route.path)),
+  study: computed(() => ['/practice', '/errors'].includes(route.path)),
+  vocab: computed(() => ['/word-train', '/vocab', '/wordbook', '/word-quiz', '/word-memory'].includes(route.path)),
   interact: computed(() => ['/experiments', '/h5p'].includes(route.path)),
 };
 
@@ -69,7 +70,27 @@ onMounted(() => {
               </div>
             </div>
 
-            <!-- ===== 一级：习题训练（二级：词汇训练 / 词汇表 / 生词本 / 单词记忆 / 单词考核 / 练习题 / 错题本）===== -->
+            <!-- ===== 一级：词汇训练（二级：词汇表 / 生词本 / 单词记忆 / 单词考核）===== -->
+            <div
+              class="nav-item has-dropdown"
+              @mouseenter="enterMenu('vocab')"
+              @mouseleave="leaveMenu('vocab')"
+            >
+              <RouterLink
+                to="/word-train"
+                :class="{ 'router-link-active': menuActive.vocab }"
+              >
+                📘 词汇训练 <span class="caret">▾</span>
+              </RouterLink>
+              <div v-if="openMenu.vocab" class="dropdown">
+                <RouterLink to="/vocab" @click="leaveMenu('vocab')">📖 词汇表</RouterLink>
+                <RouterLink to="/wordbook" @click="leaveMenu('vocab')">🔖 生词本</RouterLink>
+                <RouterLink to="/word-memory" @click="leaveMenu('vocab')">🏆 单词记忆</RouterLink>
+                <RouterLink to="/word-quiz" @click="leaveMenu('vocab')">✍️ 单词考核</RouterLink>
+              </div>
+            </div>
+
+            <!-- ===== 一级：习题训练（二级：练习题 / 错题本）===== -->
             <div
               class="nav-item has-dropdown"
               @mouseenter="enterMenu('study')"
@@ -82,13 +103,8 @@ onMounted(() => {
                 ✏️ 习题训练 <span class="caret">▾</span>
               </RouterLink>
               <div v-if="openMenu.study" class="dropdown">
-                <RouterLink to="/word-train" @click="leaveMenu('study')">📘 词汇训练</RouterLink>
-                <RouterLink to="/vocab" @click="leaveMenu('study')">📖 词汇表</RouterLink>
-                <RouterLink to="/wordbook" @click="leaveMenu('study')">🔖 生词本</RouterLink>
-                <RouterLink to="/word-memory" @click="leaveMenu('study')">🏆 单词记忆</RouterLink>
-                <RouterLink to="/word-quiz" @click="leaveMenu('study')">✍️ 单词考核</RouterLink>
-                <RouterLink to="/errors" @click="leaveMenu('study')">❌ 练习题</RouterLink>
-                <RouterLink to="/vocab" @click="leaveMenu('study')">❌ 错题本</RouterLink>
+                <RouterLink to="/practice" @click="leaveMenu('study')">📝 练习题</RouterLink>
+                <RouterLink to="/errors" @click="leaveMenu('study')">❌ 错题本</RouterLink>
               </div>
             </div>
 
