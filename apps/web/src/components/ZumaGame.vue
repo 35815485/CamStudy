@@ -592,60 +592,58 @@ onUnmounted(() => {
     </div>
 
     <div class="zuma-field">
-      <div class="zuma-side">
-        
+      <div class="zuma-bar-top">
         <div class="zuma-current-subject small">
           当前科目：<strong>{{ subjectCode || '未选择' }}</strong>
-          <span class="muted">（{{ words.length }} 个词条，点下方开始）</span>
+          <span class="muted">（{{ words.length }} 个词条）</span>
         </div>
         <div class="zuma-look">
           <span class="small">炮口单词：</span>
           <strong v-if="barrelWord">{{ barrelWord.term_en }}</strong>
           <span v-else class="muted">未开始</span>
-          <p v-if="barrelWord" class="small muted">{{ zhOf(barrelWord) }}</p>
-          <p class="small muted">点击球阵或空白发射；球上是中文/英文，炮口是英文，打中同一词条的球才消除。</p>
+          <span v-if="barrelWord" class="small muted">{{ zhOf(barrelWord) }}</span>
         </div>
         <div class="zuma-scores">
           <div><strong>{{ score }}</strong><span class="small muted">得分</span></div>
           <div><strong class="zuma-miss">{{ missCount }}</strong><span class="small muted">错（球增）</span></div>
           <div><strong>{{ bundledCount }}</strong><span class="small muted">组</span></div>
-          <div class="zuma-controls">
-            <button
-              v-if="!running && !gameOver"
-              class="btn primary"
-              type="button"
-              :disabled="loading || words.length < MIN_WORDS"
-              @click="startGame"
-            >开始</button>
-            <button
-              v-else-if="running && !ended && !paused"
-              class="btn ghost"
-              type="button"
-              @click="pauseGame"
-            >暂停</button>
-            <button
-              v-else-if="running && paused && !ended"
-              class="btn ghost"
-              type="button"
-              @click="resumeGame"
-            >继续</button>
-            <button
-              v-if="running || ended"
-              class="btn ghost danger"
-              type="button"
-              @click="endGame"
-            >结束</button>
-            <button
-              v-if="gameOver"
-              class="btn primary"
-              type="button"
-              :disabled="loading || words.length < MIN_WORDS"
-              @click="startGame"
-            >重新开始</button>
-          </div>
         </div>
-        <p v-if="error" class="badge bad">{{ error }}</p>
+        <div class="zuma-controls">
+          <button
+            v-if="!running && !gameOver"
+            class="btn primary"
+            type="button"
+            :disabled="loading || words.length < MIN_WORDS"
+            @click="startGame"
+          >开始</button>
+          <button
+            v-else-if="running && !ended && !paused"
+            class="btn ghost"
+            type="button"
+            @click="pauseGame"
+          >暂停</button>
+          <button
+            v-else-if="running && paused && !ended"
+            class="btn ghost"
+            type="button"
+            @click="resumeGame"
+          >继续</button>
+          <button
+            v-if="running || ended"
+            class="btn ghost danger"
+            type="button"
+            @click="endGame"
+          >结束</button>
+          <button
+            v-if="gameOver"
+            class="btn primary"
+            type="button"
+            :disabled="loading || words.length < MIN_WORDS"
+            @click="startGame"
+          >重新开始</button>
+        </div>
       </div>
+      <p v-if="error" class="badge bad">{{ error }}</p>
 
       <div id="zuma-stage" class="zuma-stage" @mousemove="onCanvasMouse" @click="onCanvasClick">
         <canvas></canvas>
@@ -683,16 +681,36 @@ onUnmounted(() => {
 }
 
 .zuma-field {
-  display: grid;
-  grid-template-columns: 240px 1fr;
-  gap: 16px;
-  align-items: start;
-}
-
-.zuma-side {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
+}
+
+.zuma-bar-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #f3f6f7;
+  border: 1px solid var(--border);
+}
+
+.zuma-bar-top .zuma-look {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  font-size: 0.9rem;
+}
+
+.zuma-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
 }
 
 .zuma-field-label {
