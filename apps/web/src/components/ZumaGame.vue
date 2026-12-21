@@ -18,7 +18,13 @@ interface WordItem {
   audio_url?: string | null;
 }
 
-const subjectCode = ref('');
+const props = defineProps<{
+  subjectCode: string;
+  words: WordItem[];
+}>();
+
+const subjectCode = ref(props.subjectCode ?? '');
+const localWords = ref<WordItem[]>([]);
 const words = ref<WordItem[]>([]);
 const loading = ref(false);
 const error = ref('');
@@ -497,6 +503,15 @@ watch([stageW, stageH], () => {
 });
 
 async function loadTerms(): Promise<void> {
+  if (props.words && props.words.length > 0) {
+    words.value = props.words.filter((item) => item.term_en && zhOf(item));
+    loading.value = false;
+    return;
+  }
+  if (!subjectCode.value) {
+    words.value = [];
+    return;
+  }
   if (!subjectCode.value) {
     words.value = [];
     return;
@@ -527,6 +542,11 @@ function setZumaAutoTimer(): void {
     setZumaAutoTimer();
   }, NEW_BUNDLE_MS);
 }
+
+watch(() => props.subjectCode, (v) => {
+  subjectCode.value = v ?? '';
+  void loadTerms();
+});
 
 watch(subjectCode, () => {
   void loadTerms();
