@@ -267,7 +267,7 @@ const buildTabs = [
   { key: 'combos' as const, label: '待发布卷组' },
 ];
 /** 科目建档子页签：大纲知识点提取 / 补充知识点提取 / 待发布清单 / 管理知识点 */
-const buildMode = ref<'main' | 'import' | 'drafts' | 'outline'>('main');
+const buildMode = ref<'index' | 'main' | 'import' | 'drafts' | 'outline'>('main');
 const buildUnits = ref<EditableUnit[]>([]);
 /** 大纲知识点清单：单元默认折叠；点击行选中后，用公共按钮编辑/删除 */
 const buildUnitOpen = ref<Record<number, boolean>>({});
@@ -810,16 +810,40 @@ const manageGroups = computed(() => [
 const vocabSearch = ref('');
 const vocabStatusFilter = ref<'' | 'pending' | 'approved' | 'rejected'>('');
 function filteredVocab(items: VocabItem[]): VocabItem[] {
-  const q = vocabSearch.value.trim().toLowerCase();
+  const tokens = vocabSearch.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return items.filter((item) => {
     if (vocabStatusFilter.value && item.status !== vocabStatusFilter.value) return false;
-    if (!q) return true;
-    return (
-      item.term_en.toLowerCase().includes(q) ||
-      (item.term_zh ?? '').toLowerCase().includes(q) ||
-      (item.category ?? '').toLowerCase().includes(q)
-    );
+    if (tokens.length === 0) return true;
+    const hay = [
+      item.subject_code ?? '',
+      item.term_en,
+      item.term_zh ?? '',
+      item.category ?? '',
+      item.definition_zh ?? '',
+    ]
+      .join(' ')
+      .toLowerCase();
+    return tokens.every((t) => hay.includes(t));
   });
+}
+/** 科目代码显示名：代码 + 英文名（有索引/科目表时） */
+function vocabSubjectLabel(code: string): string {
+  if (!code) return '未绑定科目';
+  const hit = subjectCodeOptions.value.find((o) => o.code === code);
+  return hit?.label ? `${code} · ${hit.label}` : code;
+}
+/** 按科目代码分组显示（只显示筛选后的前 200 条） */
+function vocabGroups(items: VocabItem[]): Array<{ code: string; label: string; items: VocabItem[] }> {
+  const map = new Map<string, VocabItem[]>();
+  for (const item of filteredVocab(items).slice(0, 200)) {
+    const code = item.subject_code ?? '';
+    const list = map.get(code);
+    if (list) list.push(item);
+    else map.set(code, [item]);
+  }
+  return [...map.entries()]
+    .sort(([a], [b]) => (a || 'zzzz').localeCompare(b || 'zzzz'))
+    .map(([code, list]) => ({ code, label: vocabSubjectLabel(code), items: list }));
 }
 function setVocabTab(next: 'extract' | 'import' | 'terms' | 'words'): void {
   vocabTab.value = next;
@@ -2223,12 +2247,15 @@ onMounted(() => {
     </template>
 
     <template v-if="tab === 'build'">
+      <div class="tabs build-tabs">
+        <button class="tab" :class="{ active: buildMode === 'main' }" type="button" @click="buildMode = 'main'">大纲知识点提取</button>
+        <button class="tab" :class="{ active: buildMode === 'import' }" type="button" @click="buildMode = 'import'">补充知识点提取</button>
+        <button class="tab" :class="{ active: buildMode === 'drafts' }" type="button" @click="buildMode = 'drafts'">待发布清单（{{ loDrafts.length }}）</button>
+        <button class="tab" :class="{ active: buildMode === 'outline' }" type="button" @click="buildMode = 'outline'">管理知识点</button>
+        <button class="tab" :class="{ active: buildMode === 'index' }" type="button" @click="buildMode = 'index'">代码索引</button>
+      </div>
       <div class="card">
-        <button class="card-toggle" type="button" @click="toggleSection('build-index')">
-          <span>{{ expandedSections['build-index'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">代码索引</span>
-        </button>
-        <template v-if="expandedSections['build-index']">
+        <template v-if="buildMode === 'index'">
           <p class="small muted">抓取 sitemap 建立代码索引（只建索引，不抓内容，不抓真题）。</p>
           <div class="btn-row">
             <input v-model="buildIndexUrl" class="input flex-1" type="url" aria-label="sitemap URL" placeholder="https://www.cambridgeinternational.org/sitemap_seo.xml" />
@@ -2237,15 +2264,6 @@ onMounted(() => {
           <p v-if="busyFor('build-index')" class="small card-busy" role="status">{{ busyFor('build-index') }}</p>
           <p v-if="lastResult('build-index')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('build-index') }">{{ lastResult('build-index') }}</p>
         </template>
-      </div>
-
-      <div class="tabs">
-        <button class="tab" :class="{ active: buildMode === 'main' }" type="button" @click="buildMode = 'main'">大纲知识点提取</button>
-        <button class="tab" :class="{ active: buildMode === 'import' }" type="button" @click="buildMode = 'import'">补充知识点提取</button>
-        <button class="tab" :class="{ active: buildMode === 'drafts' }" type="button" @click="buildMode = 'drafts'">待发布清单（{{ loDrafts.length }}）</button>
-        <button class="tab" :class="{ active: buildMode === 'outline' }" type="button" @click="buildMode = 'outline'">管理知识点</button>
-      </div>
-      <div class="card">
         <template v-if="buildMode === 'main'">
         <p class="small muted">
           输入代码 → 索引命中 → 抓主页 → 取 syllabus PDF（只存 R2，不搬运正文）→ 浏览器 pdf.js 按版面坐标解析 → 生成草稿 →
@@ -2784,7 +2802,7 @@ onMounted(() => {
             <strong>全部{{ group.label }}（{{ group.items.length }}）</strong>
           </div>
           <div class="btn-row">
-            <input v-model="vocabSearch" class="input flex-1" placeholder="搜索英文、中文或分类" />
+            <input v-model="vocabSearch" class="input flex-1" placeholder="搜索科目代码 + 英文，可组合，如 0620 atom" />
             <select v-model="vocabStatusFilter" class="input manage-status">
               <option value="">全部状态</option>
               <option value="pending">待校对</option>
@@ -2796,48 +2814,54 @@ onMounted(() => {
           <p v-else class="small muted">
             共 {{ filteredVocab(group.items).length }} 条，显示前 {{ Math.min(200, filteredVocab(group.items).length) }} 条（用搜索缩小范围）。
           </p>
-          <div v-for="item in filteredVocab(group.items).slice(0, 200)" :key="item.id" class="draft-item">
-            <div class="small muted">
-              {{ item.id }} · {{ item.subject_code ?? '—' }} · {{ item.category ?? '未分类' }} ·
-              <span class="badge" :class="item.status === 'approved' ? 'ok' : 'warn'">{{ item.status }}</span>
+          <template v-for="sg in vocabGroups(group.items)" :key="sg.code || 'none'">
+            <div class="vocab-group-head">
+              <strong>{{ sg.label }}</strong>
+              <span class="small muted">（{{ sg.items.length }} 条）</span>
             </div>
-            <p class="small">
-              <strong>{{ item.term_en }}</strong> · {{ item.term_zh ?? '（无中文）' }}
-              <span v-if="item.definition_zh" class="muted"> · {{ item.definition_zh }}</span>
-            </p>
-            <div class="btn-row">
-              <button v-if="item.status !== 'approved'" class="btn primary" type="button" :disabled="isActionBusy(`vocab-status-${item.id}`)" @click="setVocabStatus(item, 'approved')">通过</button>
-              <button class="btn ghost" type="button" @click="startEditVocab(item)">编辑</button>
-              <button class="btn ghost danger" type="button" :disabled="isActionBusy(`vocab-del-${item.id}`)" @click="deleteVocabItem(item)">
-                {{ isActionBusy(`vocab-del-${item.id}`) ? '删除中…' : '删除' }}
-              </button>
-            </div>
-            <div v-if="editingVocabId === item.id && item.status !== 'pending'" class="card vocab-edit">
-              <div class="form-grid">
-                <label>英文词<input v-model="vocabEdit.term_en" class="input" /></label>
-                <label>中文释义<input v-model="vocabEdit.term_zh" class="input" /></label>
-                <label>音标<input v-model="vocabEdit.ipa" class="input" /></label>
-                <label>词性<input v-model="vocabEdit.pos" class="input" /></label>
-                <label>科目代码<input v-model="vocabEdit.subject_code" class="input" /></label>
-                <label>分类<input v-model="vocabEdit.category" class="input" /></label>
+            <div v-for="item in sg.items" :key="item.id" class="draft-item">
+              <div class="small muted">
+                {{ item.id }} · {{ item.subject_code ?? '—' }} · {{ item.category ?? '未分类' }} ·
+                <span class="badge" :class="item.status === 'approved' ? 'ok' : 'warn'">{{ item.status }}</span>
               </div>
-              <label class="block">英文解释<textarea v-model="vocabEdit.definition_en" class="input textarea" /></label>
-              <label class="block">中文解释<textarea v-model="vocabEdit.definition_zh" class="input textarea" /></label>
+              <p class="small">
+                <strong>{{ item.term_en }}</strong> · {{ item.term_zh ?? '（无中文）' }}
+                <span v-if="item.definition_zh" class="muted"> · {{ item.definition_zh }}</span>
+              </p>
               <div class="btn-row">
-                <label class="small">状态
-                  <select v-model="vocabEdit.status" class="input inline">
-                    <option value="pending">待校对</option>
-                    <option value="approved">已通过</option>
-                    <option value="rejected">已驳回</option>
-                  </select>
-                </label>
-                <button class="btn primary" type="button" :disabled="isActionBusy(`vocab-edit-${item.id}`)" @click="saveEditVocab(item)">
-                  {{ isActionBusy(`vocab-edit-${item.id}`) ? '保存中…' : '保存' }}
+                <button v-if="item.status !== 'approved'" class="btn primary" type="button" :disabled="isActionBusy(`vocab-status-${item.id}`)" @click="setVocabStatus(item, 'approved')">通过</button>
+                <button class="btn ghost" type="button" @click="startEditVocab(item)">编辑</button>
+                <button class="btn ghost danger" type="button" :disabled="isActionBusy(`vocab-del-${item.id}`)" @click="deleteVocabItem(item)">
+                  {{ isActionBusy(`vocab-del-${item.id}`) ? '删除中…' : '删除' }}
                 </button>
-                <button class="btn ghost" type="button" @click="cancelEditVocab">取消</button>
+              </div>
+              <div v-if="editingVocabId === item.id && item.status !== 'pending'" class="card vocab-edit">
+                <div class="form-grid">
+                  <label>英文词<input v-model="vocabEdit.term_en" class="input" /></label>
+                  <label>中文释义<input v-model="vocabEdit.term_zh" class="input" /></label>
+                  <label>音标<input v-model="vocabEdit.ipa" class="input" /></label>
+                  <label>词性<input v-model="vocabEdit.pos" class="input" /></label>
+                  <label>科目代码<input v-model="vocabEdit.subject_code" class="input" /></label>
+                  <label>分类<input v-model="vocabEdit.category" class="input" /></label>
+                </div>
+                <label class="block">英文解释<textarea v-model="vocabEdit.definition_en" class="input textarea" /></label>
+                <label class="block">中文解释<textarea v-model="vocabEdit.definition_zh" class="input textarea" /></label>
+                <div class="btn-row">
+                  <label class="small">状态
+                    <select v-model="vocabEdit.status" class="input inline">
+                      <option value="pending">待校对</option>
+                      <option value="approved">已通过</option>
+                      <option value="rejected">已驳回</option>
+                    </select>
+                  </label>
+                  <button class="btn primary" type="button" :disabled="isActionBusy(`vocab-edit-${item.id}`)" @click="saveEditVocab(item)">
+                    {{ isActionBusy(`vocab-edit-${item.id}`) ? '保存中…' : '保存' }}
+                  </button>
+                  <button class="btn ghost" type="button" @click="cancelEditVocab">取消</button>
+                </div>
               </div>
             </div>
-          </div>
+          </template>
         </div>
 
         <div class="card">
@@ -3017,6 +3041,15 @@ onMounted(() => {
 .vocab-edit {
   margin-top: 8px;
   padding: 10px 12px;
+}
+
+.vocab-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin: 12px 0 4px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid #d9e2e8;
 }
 
 .vocab-examples {
