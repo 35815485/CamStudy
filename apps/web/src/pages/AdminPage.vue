@@ -41,7 +41,12 @@ interface VocabItem {
   id: string;
   term_en: string;
   term_zh: string | null;
+  ipa?: string | null;
+  pos?: string | null;
+  definition_en?: string | null;
+  definition_zh?: string | null;
   subject_code: string | null;
+  source_type?: string | null;
   category?: string | null;
   status: string;
   translation_status: string;
@@ -176,7 +181,10 @@ function subjectOptionsWith(current: string): Array<{ code: string; label: strin
 }
 const pendingQuestions = ref<AdminQuestion[]>([]);
 const drafts = ref<DraftItem[]>([]);
-const pendingVocab = ref<VocabItem[]>([]);
+/** 管理后台「词汇管理」下的子页签 */
+const vocabTab = ref<'extract' | 'import' | 'terms' | 'words'>('terms');
+const allVocab = ref<VocabItem[]>([]);
+const pendingVocab = computed(() => allVocab.value.filter((item) => item.status === 'pending'));
 /** 待删除词条（学生/管理员申请删除，admin 审核：真删或驳回） */
 const pendingDeleteRequests = ref<Array<{
   proposal_id: string;
@@ -184,6 +192,8 @@ const pendingDeleteRequests = ref<Array<{
   term_en: string;
   term_zh: string | null;
   subject_code: string | null;
+  source_type?: string | null;
+  category?: string | null;
   proposer_name: string | null;
   created_at: string;
 }>>([]);
@@ -762,13 +772,62 @@ async function reviewDraft(draft: DraftItem, action: 'approve' | 'reject'): Prom
 async function loadVocab(): Promise<void> {
   void loadVocabCategories();
   await guard(async () => {
-    const [pending, requests] = await Promise.all([
-      api<{ vocab: VocabItem[] }>('/vocab?status=pending'),
+    const [all, requests] = await Promise.all([
+      api<{ vocab: VocabItem[] }>('/vocab?limit=2000'),
       api<{ requests: typeof pendingDeleteRequests.value }>('/admin/vocab/delete-requests'),
     ]);
-    pendingVocab.value = pending.vocab ?? [];
+    allVocab.value = all.vocab ?? [];
     pendingDeleteRequests.value = requests.requests ?? [];
   });
+}
+
+/* ================= 术语 / 词汇管理（区分科目抽取术语与自定义导入词汇） ================= */
+/** 有自定义分类或自定义导入来源的算「词汇」，其余科目抽取/划词词条算「术语」 */
+function isWordItem(item: { source_type?: string | null; category?: string | null }): boolean {
+  return item.source_type === 'custom_import' || Boolean((item.category ?? '').trim());
+}
+const termItems = computed(() => allVocab.value.filter((item) => !isWordItem(item)));
+const wordItems = computed(() => allVocab.value.filter((item) => isWordItem(item)));
+const termDeleteRequests = computed(() => pendingDeleteRequests.value.filter((item) => !isWordItem(item)));
+const wordDeleteRequests = computed(() => pendingDeleteRequests.value.filter((item) => isWordItem(item)));
+const manageGroups = computed(() => [
+  {
+    key: 'terms' as const,
+    label: '术语',
+    items: termItems.value,
+    pending: termItems.value.filter((item) => item.status === 'pending'),
+    requests: termDeleteRequests.value,
+  },
+  {
+    key: 'words' as const,
+    label: '词汇',
+    items: wordItems.value,
+    pending: wordItems.value.filter((item) => item.status === 'pending'),
+    requests: wordDeleteRequests.value,
+  },
+]);
+
+const vocabSearch = ref('');
+const vocabStatusFilter = ref<'' | 'pending' | 'approved' | 'rejected'>('');
+function filteredVocab(items: VocabItem[]): VocabItem[] {
+  const q = vocabSearch.value.trim().toLowerCase();
+  return items.filter((item) => {
+    if (vocabStatusFilter.value && item.status !== vocabStatusFilter.value) return false;
+    if (!q) return true;
+    return (
+      item.term_en.toLowerCase().includes(q) ||
+      (item.term_zh ?? '').toLowerCase().includes(q) ||
+      (item.category ?? '').toLowerCase().includes(q)
+    );
+  });
+}
+function setVocabTab(next: 'extract' | 'import' | 'terms' | 'words'): void {
+  vocabTab.value = next;
+  vocabSelected.value = {};
+  deleteRequestSelected.value = {};
+  editingVocabId.value = null;
+  vocabSearch.value = '';
+  vocabStatusFilter.value = '';
 }
 
 /* ================= 自定义导入词汇（TXT / CSV / PDF / 图片 OCR） ================= */
@@ -899,19 +958,19 @@ const vocabSelected = ref<Record<string, boolean>>({});
 function toggleVocabSelect(id: string): void {
   vocabSelected.value = { ...vocabSelected.value, [id]: !vocabSelected.value[id] };
 }
-const vocabSelectedIds = computed(() =>
-  Object.keys(vocabSelected.value).filter((id) => vocabSelected.value[id]),
-);
-const vocabAllSelected = computed(
-  () => pendingVocab.value.length > 0 && pendingVocab.value.every((item) => vocabSelected.value[item.id]),
-);
-function toggleVocabSelectAll(): void {
-  if (vocabAllSelected.value) {
+function vocabSelectedIdsFor(list: VocabItem[]): string[] {
+  return list.filter((item) => vocabSelected.value[item.id]).map((item) => item.id);
+}
+function vocabAllSelectedFor(list: VocabItem[]): boolean {
+  return list.length > 0 && list.every((item) => vocabSelected.value[item.id]);
+}
+function toggleVocabSelectAll(list: VocabItem[]): void {
+  if (vocabAllSelectedFor(list)) {
     vocabSelected.value = {};
     return;
   }
   const next: Record<string, boolean> = {};
-  for (const item of pendingVocab.value) next[item.id] = true;
+  for (const item of list) next[item.id] = true;
   vocabSelected.value = next;
 }
 
@@ -919,8 +978,8 @@ function toggleVocabSelectAll(): void {
 const VOCAB_BATCH_CALL = 200;
 
 /** 批量通过待校对词条：走批量接口一次处理一批，结果用 toast 提示 */
-async function approveSelectedVocab(): Promise<void> {
-  const ids = vocabSelectedIds.value;
+async function approveSelectedVocab(list: VocabItem[]): Promise<void> {
+  const ids = vocabSelectedIdsFor(list);
   if (ids.length === 0) return;
   await withActionBusy('vocab-approve-selected', async () => {
     let done = 0;
@@ -944,8 +1003,8 @@ async function approveSelectedVocab(): Promise<void> {
 }
 
 /** 批量删除待校对词条：走批量删除接口一次处理一批，结果用 toast 提示 */
-async function deleteSelectedVocab(): Promise<void> {
-  const ids = vocabSelectedIds.value;
+async function deleteSelectedVocab(list: VocabItem[]): Promise<void> {
+  const ids = vocabSelectedIdsFor(list);
   if (ids.length === 0) return;
   await withActionBusy('vocab-delete-selected', async () => {
     let done = 0;
@@ -968,6 +1027,82 @@ async function deleteSelectedVocab(): Promise<void> {
   });
 }
 
+/** 单条通过 / 退回待校对 */
+async function setVocabStatus(item: VocabItem, status: 'approved' | 'pending'): Promise<void> {
+  await withActionBusy(`vocab-status-${item.id}`, async () => {
+    try {
+      await api('/admin/vocab/batch-status', {
+        method: 'POST',
+        json: { ids: [item.id], status, translation_status: status === 'approved' ? 'human' : undefined },
+      });
+      await loadVocab();
+      showToast(status === 'approved' ? `已通过词条：${item.term_en}` : `已退回待校对：${item.term_en}`);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : '操作失败', 'error');
+    }
+  });
+}
+
+/** 单条删除词条 */
+async function deleteVocabItem(item: VocabItem): Promise<void> {
+  await withActionBusy(`vocab-del-${item.id}`, async () => {
+    try {
+      await api(`/admin/vocab/${item.id}`, { method: 'DELETE' });
+      await loadVocab();
+      showToast(`已删除词条：${item.term_en}`);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : '删除失败', 'error');
+    }
+  });
+}
+
+/** 编辑词条 */
+const editingVocabId = ref<string | null>(null);
+const vocabEdit = reactive({
+  term_en: '',
+  term_zh: '',
+  ipa: '',
+  pos: '',
+  definition_en: '',
+  definition_zh: '',
+  subject_code: '',
+  category: '',
+  status: 'pending',
+});
+function startEditVocab(item: VocabItem): void {
+  editingVocabId.value = item.id;
+  Object.assign(vocabEdit, {
+    term_en: item.term_en ?? '',
+    term_zh: item.term_zh ?? '',
+    ipa: item.ipa ?? '',
+    pos: item.pos ?? '',
+    definition_en: item.definition_en ?? '',
+    definition_zh: item.definition_zh ?? '',
+    subject_code: item.subject_code ?? '',
+    category: item.category ?? '',
+    status: item.status,
+  });
+}
+function cancelEditVocab(): void {
+  editingVocabId.value = null;
+}
+async function saveEditVocab(item: VocabItem): Promise<void> {
+  if (!vocabEdit.term_en.trim()) {
+    showToast('英文词不能为空。', 'error');
+    return;
+  }
+  await withActionBusy(`vocab-edit-${item.id}`, async () => {
+    try {
+      await api(`/admin/vocab/${item.id}`, { method: 'PATCH', json: { ...vocabEdit } });
+      editingVocabId.value = null;
+      await loadVocab();
+      showToast(`已保存词条：${vocabEdit.term_en}`);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : '保存失败', 'error');
+    }
+  });
+}
+
 /** 待删除词条多选（按 vocab_id） */
 const deleteRequestSelected = ref<Record<string, boolean>>({});
 function toggleDeleteRequestSelect(vocabId: string): void {
@@ -976,27 +1111,29 @@ function toggleDeleteRequestSelect(vocabId: string): void {
     [vocabId]: !deleteRequestSelected.value[vocabId],
   };
 }
-const deleteRequestSelectedIds = computed(() =>
-  Object.keys(deleteRequestSelected.value).filter((id) => deleteRequestSelected.value[id]),
-);
-const deleteRequestAllSelected = computed(
-  () =>
-    pendingDeleteRequests.value.length > 0 &&
-    pendingDeleteRequests.value.every((request) => deleteRequestSelected.value[request.vocab_id]),
-);
-function toggleDeleteRequestSelectAll(): void {
-  if (deleteRequestAllSelected.value) {
+function deleteRequestSelectedIdsFor(list: typeof pendingDeleteRequests.value): string[] {
+  return list
+    .filter((request) => deleteRequestSelected.value[request.vocab_id])
+    .map((request) => request.vocab_id);
+}
+function deleteRequestAllSelectedFor(list: typeof pendingDeleteRequests.value): boolean {
+  return (
+    list.length > 0 && list.every((request) => deleteRequestSelected.value[request.vocab_id])
+  );
+}
+function toggleDeleteRequestSelectAll(list: typeof pendingDeleteRequests.value): void {
+  if (deleteRequestAllSelectedFor(list)) {
     deleteRequestSelected.value = {};
     return;
   }
   const next: Record<string, boolean> = {};
-  for (const request of pendingDeleteRequests.value) next[request.vocab_id] = true;
+  for (const request of list) next[request.vocab_id] = true;
   deleteRequestSelected.value = next;
 }
 
 /** 批量删除待删除词条：走批量删除接口硬删，结果用 toast 提示 */
-async function deleteSelectedDeleteRequests(): Promise<void> {
-  const ids = deleteRequestSelectedIds.value;
+async function deleteSelectedDeleteRequests(list: typeof pendingDeleteRequests.value): Promise<void> {
+  const ids = deleteRequestSelectedIdsFor(list);
   if (ids.length === 0) return;
   await withActionBusy('request-delete-selected', async () => {
     let done = 0;
@@ -2485,13 +2622,16 @@ onMounted(() => {
     </template>
 
     <template v-if="tab === 'vocab'">
-      <!-- 提取术语 + 待校对词条 -->
+      <div class="tabs vocab-tabs">
+        <button class="tab" :class="{ active: vocabTab === 'extract' }" type="button" @click="setVocabTab('extract')">导入术语</button>
+        <button class="tab" :class="{ active: vocabTab === 'import' }" type="button" @click="setVocabTab('import')">导入词汇</button>
+        <button class="tab" :class="{ active: vocabTab === 'terms' }" type="button" @click="setVocabTab('terms')">术语管理（{{ termItems.length }}）</button>
+        <button class="tab" :class="{ active: vocabTab === 'words' }" type="button" @click="setVocabTab('words')">词汇管理（{{ wordItems.length }}）</button>
+      </div>
+
+      <template v-if="vocabTab === 'extract'">
       <div class="card">
-        <button class="card-toggle" type="button" @click="toggleSection('v-extract')">
-          <span>{{ expandedSections['v-extract'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">提取术语</span>
-        </button>
-        <template v-if="expandedSections['v-extract']">
+        <strong>提取术语</strong>
         <div class="build-import-row">
           <label class="build-combo-field">
             科目代码
@@ -2508,15 +2648,13 @@ onMounted(() => {
         <p class="small muted">填 HTML 页面地址，不是 PDF。填了只抓取该网页文本抽取术语；留空则扫描该科目的大纲与题目。</p>
         <p v-if="busyFor('v-extract')" class="small card-busy" role="status">{{ busyFor('v-extract') }}</p>
         <p v-if="lastResult('v-extract')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('v-extract') }">{{ lastResult('v-extract') }}</p>
-        <p class="small muted">新增词条是 pending，需要到下方「待校对词条」点「通过」才对页面上线；新增例句挂在对应词条的出处里。</p>
-        </template>
+        <p class="small muted">新增词条是 pending，需要到「术语管理」点「通过」才对页面上线；新增例句挂在对应词条的出处里。</p>
       </div>
+      </template>
+
+      <template v-if="vocabTab === 'import'">
       <div class="card">
-        <button class="card-toggle" type="button" @click="toggleSection('v-import')">
-          <span>{{ expandedSections['v-import'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">自定义导入词汇</span>
-        </button>
-        <template v-if="expandedSections['v-import']">
+        <strong>自定义导入词汇</strong>
           <p class="small muted">
             支持 TXT / CSV / PDF / 图片 OCR。支持两种写法：① 每行一条：英文,中文释义（或 Tab 分隔；CSV 可带表头 term_en,term_zh,definition_en,definition_zh,ipa）；② PDF 词表：英文 中文 或 英文 / 中文，多对用 / 隔开（如 base / collector / 基极 / 集电极 会拆成两条）；中文后面的英文解释会存为英文释义。页码、页眉、纯英文段落会自动跳过。导入会分批发送，不限总条数。导入分类可直接输入新名称。
           </p>
@@ -2568,82 +2706,178 @@ onMounted(() => {
             <button class="btn primary" type="button" :disabled="vocabImportBusy" @click="importVocab">{{ vocabImportBusy ? '导入中…' : '导入词汇' }}</button>
           </div>
           <p v-if="vocabImportResult" class="small" :class="vocabImportResult.includes('失败') ? 'card-result-error' : 'card-result'">{{ vocabImportResult }}</p>
-        </template>
       </div>
-      <div class="card">
-        <button class="card-toggle" type="button" @click="toggleSection('v-pending')">
-          <span>{{ expandedSections['v-pending'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">待校对词条（{{ pendingVocab.length }}）</span>
-        </button>
-        <template v-if="expandedSections['v-pending']">
-        <p v-if="pendingVocab.length === 0" class="muted small">没有待校对词条。</p>
-        <div v-else class="btn-row">
-          <button class="btn" type="button" @click="toggleVocabSelectAll">
-            {{ vocabAllSelected ? '取消全选' : '全选' }}
-          </button>
-          <button class="btn primary" type="button" :disabled="vocabSelectedIds.length === 0 || isActionBusy('vocab-approve-selected')" @click="approveSelectedVocab">
-            {{ isActionBusy('vocab-approve-selected') ? '通过中…' : `通过所选（${vocabSelectedIds.length}）` }}
-          </button>
-          <button class="btn ghost danger" type="button" :disabled="vocabSelectedIds.length === 0 || isActionBusy('vocab-delete-selected')" @click="deleteSelectedVocab">
-            {{ isActionBusy('vocab-delete-selected') ? '删除中…' : `删除所选（${vocabSelectedIds.length}）` }}
-          </button>
-        </div>
-        <div v-for="item in pendingVocab" :key="item.id" class="draft-item">
-          <div class="small muted">
-            <input
-              type="checkbox"
-              :checked="!!vocabSelected[item.id]"
-              :aria-label="`选择词条 ${item.id}`"
-              @change="toggleVocabSelect(item.id)"
-            />
-            {{ item.id }} · {{ item.subject_code ?? '—' }} · {{ item.translation_status }}<span v-if="item.category"> · {{ item.category }}</span>
-          </div>
-          <p class="small"><strong>{{ item.term_en }}</strong> · {{ item.term_zh }}</p>
-          <ul v-if="item.sources?.length" class="small muted vocab-examples">
-            <li v-for="(src, i) in item.sources" :key="i">〔{{ src.source_type }}〕{{ src.excerpt_en }}</li>
-          </ul>
-        </div>
-        </template>
-      </div>
+      </template>
 
-      <!-- 待删除词条：来自词汇表的删除申请，由 admin 审核 -->
-      <div class="card">
-        <button class="card-toggle" type="button" @click="toggleSection('v-delete')">
-          <span>{{ expandedSections['v-delete'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">待删除词条（{{ pendingDeleteRequests.length }}）</span>
-        </button>
-        <template v-if="expandedSections['v-delete']">
-        <p class="small muted">学生在词汇表点删除后先进这里，不真的删。点「删除」才会硬删（一并清理复习记录、例句来源与申请关联），点「驳回」则词条保留。</p>
-        <p v-if="pendingDeleteRequests.length === 0" class="muted small">没有待删除词条。</p>
-        <div v-else class="btn-row">
-          <button class="btn" type="button" @click="toggleDeleteRequestSelectAll">
-            {{ deleteRequestAllSelected ? '取消全选' : '全选' }}
-          </button>
-          <button class="btn ghost danger" type="button" :disabled="deleteRequestSelectedIds.length === 0 || isActionBusy('request-delete-selected')" @click="deleteSelectedDeleteRequests">
-            {{ isActionBusy('request-delete-selected') ? '删除中…' : `删除所选（${deleteRequestSelectedIds.length}）` }}
-          </button>
+      <template v-for="group in manageGroups" :key="group.key">
+        <template v-if="vocabTab === group.key">
+        <div class="card">
+          <div class="manage-head">
+            <strong>审核 · 待校对{{ group.label }}（{{ group.pending.length }}）</strong>
+            <button class="btn ghost" type="button" @click="loadVocab">刷新</button>
+          </div>
+          <p v-if="group.pending.length === 0" class="muted small">没有待校对{{ group.label }}。</p>
+          <template v-else>
+            <div class="btn-row">
+              <button class="btn" type="button" @click="toggleVocabSelectAll(group.pending)">
+                {{ vocabAllSelectedFor(group.pending) ? '取消全选' : '全选' }}
+              </button>
+              <button class="btn primary" type="button" :disabled="vocabSelectedIdsFor(group.pending).length === 0 || isActionBusy('vocab-approve-selected')" @click="approveSelectedVocab(group.pending)">
+                {{ isActionBusy('vocab-approve-selected') ? '通过中…' : `通过所选（${vocabSelectedIdsFor(group.pending).length}）` }}
+              </button>
+              <button class="btn ghost danger" type="button" :disabled="vocabSelectedIdsFor(group.pending).length === 0 || isActionBusy('vocab-delete-selected')" @click="deleteSelectedVocab(group.pending)">
+                {{ isActionBusy('vocab-delete-selected') ? '删除中…' : `删除所选（${vocabSelectedIdsFor(group.pending).length}）` }}
+              </button>
+            </div>
+            <div v-for="item in group.pending" :key="item.id" class="draft-item">
+              <div class="small muted">
+                <input
+                  type="checkbox"
+                  :checked="!!vocabSelected[item.id]"
+                  :aria-label="`选择词条 ${item.id}`"
+                  @change="toggleVocabSelect(item.id)"
+                />
+                {{ item.id }} · {{ item.subject_code ?? '—' }} · {{ item.translation_status }}<span v-if="item.category"> · {{ item.category }}</span>
+              </div>
+              <p class="small"><strong>{{ item.term_en }}</strong> · {{ item.term_zh }}</p>
+              <ul v-if="item.sources?.length" class="small muted vocab-examples">
+                <li v-for="(src, i) in item.sources" :key="i">〔{{ src.source_type }}〕{{ src.excerpt_en }}</li>
+              </ul>
+              <div class="btn-row">
+                <button class="btn primary" type="button" :disabled="isActionBusy(`vocab-status-${item.id}`)" @click="setVocabStatus(item, 'approved')">通过</button>
+                <button class="btn ghost" type="button" @click="startEditVocab(item)">编辑</button>
+                <button class="btn ghost danger" type="button" :disabled="isActionBusy(`vocab-del-${item.id}`)" @click="deleteVocabItem(item)">
+                  {{ isActionBusy(`vocab-del-${item.id}`) ? '删除中…' : '删除' }}
+                </button>
+              </div>
+              <div v-if="editingVocabId === item.id" class="card vocab-edit">
+                <div class="form-grid">
+                  <label>英文词<input v-model="vocabEdit.term_en" class="input" /></label>
+                  <label>中文释义<input v-model="vocabEdit.term_zh" class="input" /></label>
+                  <label>音标<input v-model="vocabEdit.ipa" class="input" /></label>
+                  <label>词性<input v-model="vocabEdit.pos" class="input" /></label>
+                  <label>科目代码<input v-model="vocabEdit.subject_code" class="input" /></label>
+                  <label>分类<input v-model="vocabEdit.category" class="input" /></label>
+                </div>
+                <label class="block">英文解释<textarea v-model="vocabEdit.definition_en" class="input textarea" /></label>
+                <label class="block">中文解释<textarea v-model="vocabEdit.definition_zh" class="input textarea" /></label>
+                <div class="btn-row">
+                  <label class="small">状态
+                    <select v-model="vocabEdit.status" class="input inline">
+                      <option value="pending">待校对</option>
+                      <option value="approved">已通过</option>
+                      <option value="rejected">已驳回</option>
+                    </select>
+                  </label>
+                  <button class="btn primary" type="button" :disabled="isActionBusy(`vocab-edit-${item.id}`)" @click="saveEditVocab(item)">
+                    {{ isActionBusy(`vocab-edit-${item.id}`) ? '保存中…' : '保存' }}
+                  </button>
+                  <button class="btn ghost" type="button" @click="cancelEditVocab">取消</button>
+                </div>
+              </div>
+            </div>
+          </template>
         </div>
-        <div v-for="request in pendingDeleteRequests" :key="request.proposal_id" class="draft-item">
-          <div class="small muted">
-            <input
-              type="checkbox"
-              :checked="!!deleteRequestSelected[request.vocab_id]"
-              :aria-label="`选择词条 ${request.vocab_id}`"
-              @change="toggleDeleteRequestSelect(request.vocab_id)"
-            />
-            {{ request.vocab_id }} · {{ request.subject_code ?? '—' }} · 申请于 {{ request.created_at }}
-            <span v-if="request.proposer_name"> · {{ request.proposer_name }}</span>
+
+        <div class="card">
+          <div class="manage-head">
+            <strong>全部{{ group.label }}（{{ group.items.length }}）</strong>
           </div>
-          <p class="small"><strong>{{ request.term_en }}</strong> · {{ request.term_zh ?? '—' }}</p>
           <div class="btn-row">
-            <button class="btn ghost danger" type="button" :disabled="isActionBusy(`request-del-${request.vocab_id}`)" @click="approveDeleteRequest(request)">
-              {{ isActionBusy(`request-del-${request.vocab_id}`) ? '删除中…' : '删除' }}
-            </button>
-            <button class="btn ghost" type="button" @click="rejectDeleteRequest(request)">驳回</button>
+            <input v-model="vocabSearch" class="input flex-1" placeholder="搜索英文、中文或分类" />
+            <select v-model="vocabStatusFilter" class="input manage-status">
+              <option value="">全部状态</option>
+              <option value="pending">待校对</option>
+              <option value="approved">已通过</option>
+              <option value="rejected">已驳回</option>
+            </select>
           </div>
+          <p v-if="filteredVocab(group.items).length === 0" class="muted small">没有匹配的{{ group.label }}。</p>
+          <p v-else class="small muted">
+            共 {{ filteredVocab(group.items).length }} 条，显示前 {{ Math.min(200, filteredVocab(group.items).length) }} 条（用搜索缩小范围）。
+          </p>
+          <div v-for="item in filteredVocab(group.items).slice(0, 200)" :key="item.id" class="draft-item">
+            <div class="small muted">
+              {{ item.id }} · {{ item.subject_code ?? '—' }} · {{ item.category ?? '未分类' }} ·
+              <span class="badge" :class="item.status === 'approved' ? 'ok' : 'warn'">{{ item.status }}</span>
+            </div>
+            <p class="small">
+              <strong>{{ item.term_en }}</strong> · {{ item.term_zh ?? '（无中文）' }}
+              <span v-if="item.definition_zh" class="muted"> · {{ item.definition_zh }}</span>
+            </p>
+            <div class="btn-row">
+              <button v-if="item.status !== 'approved'" class="btn primary" type="button" :disabled="isActionBusy(`vocab-status-${item.id}`)" @click="setVocabStatus(item, 'approved')">通过</button>
+              <button class="btn ghost" type="button" @click="startEditVocab(item)">编辑</button>
+              <button class="btn ghost danger" type="button" :disabled="isActionBusy(`vocab-del-${item.id}`)" @click="deleteVocabItem(item)">
+                {{ isActionBusy(`vocab-del-${item.id}`) ? '删除中…' : '删除' }}
+              </button>
+            </div>
+            <div v-if="editingVocabId === item.id && item.status !== 'pending'" class="card vocab-edit">
+              <div class="form-grid">
+                <label>英文词<input v-model="vocabEdit.term_en" class="input" /></label>
+                <label>中文释义<input v-model="vocabEdit.term_zh" class="input" /></label>
+                <label>音标<input v-model="vocabEdit.ipa" class="input" /></label>
+                <label>词性<input v-model="vocabEdit.pos" class="input" /></label>
+                <label>科目代码<input v-model="vocabEdit.subject_code" class="input" /></label>
+                <label>分类<input v-model="vocabEdit.category" class="input" /></label>
+              </div>
+              <label class="block">英文解释<textarea v-model="vocabEdit.definition_en" class="input textarea" /></label>
+              <label class="block">中文解释<textarea v-model="vocabEdit.definition_zh" class="input textarea" /></label>
+              <div class="btn-row">
+                <label class="small">状态
+                  <select v-model="vocabEdit.status" class="input inline">
+                    <option value="pending">待校对</option>
+                    <option value="approved">已通过</option>
+                    <option value="rejected">已驳回</option>
+                  </select>
+                </label>
+                <button class="btn primary" type="button" :disabled="isActionBusy(`vocab-edit-${item.id}`)" @click="saveEditVocab(item)">
+                  {{ isActionBusy(`vocab-edit-${item.id}`) ? '保存中…' : '保存' }}
+                </button>
+                <button class="btn ghost" type="button" @click="cancelEditVocab">取消</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="manage-head">
+            <strong>待删除申请（{{ group.requests.length }}）</strong>
+          </div>
+          <p class="small muted">学生在词汇表点删除后先进这里，不真的删。点「删除」才会硬删（一并清理复习记录、例句来源与申请关联），点「驳回」则词条保留。</p>
+          <p v-if="group.requests.length === 0" class="muted small">没有待删除{{ group.label }}。</p>
+          <template v-else>
+            <div class="btn-row">
+              <button class="btn" type="button" @click="toggleDeleteRequestSelectAll(group.requests)">
+                {{ deleteRequestAllSelectedFor(group.requests) ? '取消全选' : '全选' }}
+              </button>
+              <button class="btn ghost danger" type="button" :disabled="deleteRequestSelectedIdsFor(group.requests).length === 0 || isActionBusy('request-delete-selected')" @click="deleteSelectedDeleteRequests(group.requests)">
+                {{ isActionBusy('request-delete-selected') ? '删除中…' : `删除所选（${deleteRequestSelectedIdsFor(group.requests).length}）` }}
+              </button>
+            </div>
+            <div v-for="request in group.requests" :key="request.proposal_id" class="draft-item">
+              <div class="small muted">
+                <input
+                  type="checkbox"
+                  :checked="!!deleteRequestSelected[request.vocab_id]"
+                  :aria-label="`选择词条 ${request.vocab_id}`"
+                  @change="toggleDeleteRequestSelect(request.vocab_id)"
+                />
+                {{ request.vocab_id }} · {{ request.subject_code ?? '—' }} · 申请于 {{ request.created_at }}
+                <span v-if="request.proposer_name"> · {{ request.proposer_name }}</span>
+              </div>
+              <p class="small"><strong>{{ request.term_en }}</strong> · {{ request.term_zh ?? '—' }}</p>
+              <div class="btn-row">
+                <button class="btn ghost danger" type="button" :disabled="isActionBusy(`request-del-${request.vocab_id}`)" @click="approveDeleteRequest(request)">
+                  {{ isActionBusy(`request-del-${request.vocab_id}`) ? '删除中…' : '删除' }}
+                </button>
+                <button class="btn ghost" type="button" @click="rejectDeleteRequest(request)">驳回</button>
+              </div>
+            </div>
+          </template>
         </div>
         </template>
-      </div>
+      </template>
     </template>
 
     <template v-if="tab === 'llm'">
@@ -2760,6 +2994,29 @@ onMounted(() => {
 
 .card-toggle-title {
   display: inline;
+}
+
+.vocab-tabs {
+  margin: 10px 0 12px;
+  flex-wrap: wrap;
+}
+
+.manage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.manage-status {
+  width: 140px;
+  flex: 0 0 auto;
+}
+
+.vocab-edit {
+  margin-top: 8px;
+  padding: 10px 12px;
 }
 
 .vocab-examples {

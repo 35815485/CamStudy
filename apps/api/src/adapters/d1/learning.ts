@@ -476,6 +476,36 @@ export class D1VocabRepository implements VocabRepository {
     );
   }
 
+  async updateFields(id: string, patch: {
+    termEn?: string;
+    termZh?: string | null;
+    ipa?: string | null;
+    pos?: string | null;
+    definitionEn?: string | null;
+    definitionZh?: string | null;
+    subjectCode?: string | null;
+    category?: string | null;
+    status?: string;
+  }): Promise<void> {
+    const fields: string[] = [];
+    const bindings: unknown[] = [];
+    if (patch.termEn !== undefined) { fields.push('term_en = ?'); bindings.push(patch.termEn); }
+    if (patch.termZh !== undefined) { fields.push('term_zh = ?'); bindings.push(patch.termZh); }
+    if (patch.ipa !== undefined) { fields.push('ipa = ?'); bindings.push(patch.ipa); }
+    if (patch.pos !== undefined) { fields.push('pos = ?'); bindings.push(patch.pos); }
+    if (patch.definitionEn !== undefined) { fields.push('definition_en = ?'); bindings.push(patch.definitionEn); }
+    if (patch.definitionZh !== undefined) { fields.push('definition_zh = ?'); bindings.push(patch.definitionZh); }
+    if (patch.subjectCode !== undefined) { fields.push('subject_code = ?'); bindings.push(patch.subjectCode); }
+    if (patch.category !== undefined) { fields.push('category = ?'); bindings.push(patch.category); }
+    if (patch.status !== undefined) { fields.push('status = ?'); bindings.push(patch.status); }
+    if (fields.length === 0) return;
+    await runSql(
+      this.db,
+      `UPDATE vocabulary SET ${fields.join(', ')}, updated_at = datetime('now') WHERE id = ?`,
+      [...bindings, id],
+    );
+  }
+
   findExistingTerm(termEn: string): Promise<{ id: string } | null> {
     return firstRow<{ id: string }>(this.db, 'SELECT id FROM vocabulary WHERE lower(term_en) = lower(?)', [termEn]);
   }

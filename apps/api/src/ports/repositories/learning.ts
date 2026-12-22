@@ -310,6 +310,18 @@ export interface VocabRepository {
   /** 从生词本移除（同时移出复习队列） */
   deleteBookmark(studentId: string, vocabId: string): Promise<void>;
   updateStatus(id: string, status: string, translationStatus: string | null): Promise<void>;
+  /** 管理后台编辑词条字段（只更新传入的字段） */
+  updateFields(id: string, patch: {
+    termEn?: string;
+    termZh?: string | null;
+    ipa?: string | null;
+    pos?: string | null;
+    definitionEn?: string | null;
+    definitionZh?: string | null;
+    subjectCode?: string | null;
+    category?: string | null;
+    status?: string;
+  }): Promise<void>;
   findExistingTerm(termEn: string): Promise<{ id: string } | null>;
   insert(record: VocabInsertRecord): Promise<void>;
   insertSource(record: { id: string; vocabId: string; sourceType: string; sourceId: string; excerptEn: string }): Promise<void>;

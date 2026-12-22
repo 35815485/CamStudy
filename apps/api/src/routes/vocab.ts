@@ -25,6 +25,7 @@ function mapVocab(row: VocabRow) {
     translation_status: row.translation_status,
     status: row.status,
     audio_status: row.audio_status,
+    source_type: row.source_type ?? null,
     category: row.category ?? null,
     audio_url: row.audio_r2_key && row.audio_status === 'ready' ? `/api/v1/vocab/${row.id}/audio` : null,
   };
@@ -341,6 +342,57 @@ vocabRoutes.patch('/admin/vocab/:id/status', async (c) => {
   if (!row) throw new ApiError('NOT_FOUND', '词条不存在');
   await repo.updateStatus(row.id, input.status, input.translation_status ?? null);
   return ok({ id: row.id, status: input.status });
+});
+
+/** 管理后台编辑词条：英文词、中文释义、音标、词性、中英解释、科目、分类、状态 */
+vocabRoutes.patch('/admin/vocab/:id', async (c) => {
+  await requireRole(c, ['admin']);
+  const repo = c.get('ports').repositories.vocab;
+  const id = c.req.param('id');
+  const row = await repo.findById(id);
+  if (!row) throw new ApiError('NOT_FOUND', '词条不存在');
+
+  const body = (await c.req.json()) as Record<string, unknown>;
+  const clean = (value: unknown, max: number): string | null => {
+    if (typeof value !== 'string') return null;
+    const text = value.trim().slice(0, max);
+    return text.length > 0 ? text : null;
+  };
+  const patch: {
+    termEn?: string;
+    termZh?: string | null;
+    ipa?: string | null;
+    pos?: string | null;
+    definitionEn?: string | null;
+    definitionZh?: string | null;
+    subjectCode?: string | null;
+    category?: string | null;
+    status?: string;
+  } = {};
+
+  if ('term_en' in body) {
+    const termEn = typeof body.term_en === 'string' ? body.term_en.trim().replace(/\s+/g, ' ').slice(0, 120) : '';
+    if (!termEn) throw new ApiError('VALIDATION_FAIL', '英文词不能为空');
+    if (termEn.toLowerCase() !== row.term_en.toLowerCase()) {
+      const duplicate = await repo.findExistingTerm(termEn);
+      if (duplicate && duplicate.id !== id) throw new ApiError('VALIDATION_FAIL', `词条已存在：${termEn}`);
+    }
+    patch.termEn = termEn;
+  }
+  if ('term_zh' in body) patch.termZh = clean(body.term_zh, 300);
+  if ('ipa' in body) patch.ipa = clean(body.ipa, 120);
+  if ('pos' in body) patch.pos = clean(body.pos, 40);
+  if ('definition_en' in body) patch.definitionEn = clean(body.definition_en, 1000);
+  if ('definition_zh' in body) patch.definitionZh = clean(body.definition_zh, 1000);
+  if ('subject_code' in body) patch.subjectCode = clean(body.subject_code, 20);
+  if ('category' in body) patch.category = clean(body.category, 60);
+  if ('status' in body && (body.status === 'pending' || body.status === 'approved' || body.status === 'rejected')) {
+    patch.status = body.status;
+  }
+
+  await repo.updateFields(id, patch);
+  const updated = await repo.findById(id);
+  return ok({ vocab: updated ? mapVocab(updated) : null });
 });
 
 /** 从 LO / 题干抽取术语，产出 pending 词条；重复（忽略大小写）不新建 */
@@ -800,7 +852,7 @@ vocabRoutes.get('/admin/vocab/delete-requests', async (c) => {
   const rows = await allRows(
     c.env.DB,
     `SELECT p.id AS proposal_id, p.target_vocab_id AS vocab_id, p.proposer_name, p.created_at,
-            v.term_en, v.term_zh, v.subject_code, v.translation_status
+            v.term_en, v.term_zh, v.subject_code, v.translation_status, v.source_type, v.category
      FROM vocab_proposals p
      JOIN vocabulary v ON v.id = p.target_vocab_id
      WHERE p.note='delete_request' AND p.status='pending' AND p.target_vocab_id IS NOT NULL
