@@ -192,10 +192,13 @@ interface MemTile {
   wrong: boolean;
   gone: boolean;
   layer: number;
+  slot: number;
 }
 
+const MATCH_SLOTS = 16; // 4 列 x 4 行，固定棋盘
+
 const memTiles = ref<MemTile[]>([]);
-const memFirst = ref<number | null>(null);
+const memFirst = ref<string | null>(null);
 const memTries = ref(0);
 const memPairsTotal = ref(0);
 const memPairsDone = ref(0);
@@ -221,25 +224,37 @@ function clearMatchAutoTimer(): void {
   }
 }
 
+function freeMatchSlots(): number[] {
+  const used = new Set(memTiles.value.filter((t) => !t.gone).map((t) => t.slot));
+  const free: number[] = [];
+  for (let i = 0; i < MATCH_SLOTS; i += 1) if (!used.has(i)) free.push(i);
+  return shuffle(free);
+}
+
 function seedMatchBatch(layerIndex: number): void {
-  const picked = shuffle(words.value).slice(0, Math.min(MEMORY_PAIRS, words.value.length));
-  if (picked.length === 0) return;
+  // 清掉上一轮已经消掉的牌，只保留还在场上的牌（位置不变）
+  memTiles.value = memTiles.value.filter((t) => !t.gone);
+  const free = freeMatchSlots();
+  const pairCount = Math.min(MEMORY_PAIRS, Math.floor(free.length / 2), words.value.length);
+  if (pairCount <= 0) return;
+  const picked = shuffle(words.value).slice(0, pairCount);
   const tiles: MemTile[] = [];
+  let cursor = 0;
   for (const word of picked) {
+    const enSlot = free[cursor++]!;
+    const zhSlot = free[cursor++]!;
     tiles.push({
       key: `${word.id}-en-${Date.now()}-${layerIndex}`,
       termId: word.id, kind: 'en', text: word.term_en,
-      word, selected: false, wrong: false, gone: false, layer: layerIndex,
+      word, selected: false, wrong: false, gone: false, layer: layerIndex, slot: enSlot,
     });
     tiles.push({
       key: `${word.id}-zh-${Date.now()}-${layerIndex}`,
       termId: word.id, kind: 'zh', text: zhOf(word),
-      word, selected: false, wrong: false, gone: false, layer: layerIndex,
+      word, selected: false, wrong: false, gone: false, layer: layerIndex, slot: zhSlot,
     });
   }
-  const combined = [...memTiles.value, ...tiles];
-  combined.sort((a, b) => a.layer - b.layer || (a.key < b.key ? -1 : 1));
-  memTiles.value = shuffle(combined);
+  memTiles.value = [...memTiles.value, ...tiles];
   memPairsTotal.value += picked.length;
 }
 
@@ -309,33 +324,41 @@ function endMatch(): void {
   memWon.value = false;
 }
 
-function clickTile(index: number): void {
+function tileAtSlot(slot: number): MemTile | null {
+  return memTiles.value.find((t) => t.slot === slot && !t.gone) ?? null;
+}
+
+function clickTile(slot: number): void {
   if (!matchRunning.value || memLock || memWon.value || matchPaused.value) return;
-  const tile = memTiles.value[index];
-  if (!tile || tile.gone) return;
+  const tile = tileAtSlot(slot);
+  if (!tile) return;
   // 再次点击已选中的牌：取消选择
   if (tile.selected) {
-    memTiles.value = memTiles.value.map((item, i) => (i === index ? { ...item, selected: false } : item));
-    if (memFirst.value === index) memFirst.value = null;
+    memTiles.value = memTiles.value.map((item) =>
+      item.key === tile.key ? { ...item, selected: false } : item,
+    );
+    if (memFirst.value === tile.key) memFirst.value = null;
     return;
   }
   if (tile.kind === 'en') pronounce(tile.word);
   if (memFirst.value === null) {
-    memTiles.value = memTiles.value.map((item, i) => (i === index ? { ...item, selected: true } : item));
-    memFirst.value = index;
+    memTiles.value = memTiles.value.map((item) =>
+      item.key === tile.key ? { ...item, selected: true } : item,
+    );
+    memFirst.value = tile.key;
     return;
   }
-  const firstIndex = memFirst.value;
-  const first = memTiles.value[firstIndex];
+  const first = memTiles.value.find((t) => t.key === memFirst.value && !t.gone) ?? null;
   if (!first) {
     memFirst.value = null;
     return;
   }
   memTries.value += 1;
   if (first.termId === tile.termId && first.kind !== tile.kind) {
-    // 英文 + 中文配对成功：两张牌消掉
-    memTiles.value = memTiles.value.map((item, i) =>
-      i === firstIndex || i === index ? { ...item, selected: false, gone: true } : item,
+    // 配成一对：两张牌消掉，格子空出来
+    const keys = new Set([first.key, tile.key]);
+    memTiles.value = memTiles.value.map((item) =>
+      keys.has(item.key) ? { ...item, selected: false, gone: true } : item,
     );
     memFirst.value = null;
     memPairsDone.value += 1;
@@ -348,8 +371,9 @@ function clickTile(index: number): void {
   }
   // 配对失败：抖动提示后取消选择
   memLock = true;
-  memTiles.value = memTiles.value.map((item, i) =>
-    i === firstIndex || i === index ? { ...item, selected: false, wrong: true } : item,
+  const wrongKeys = new Set([first.key, tile.key]);
+  memTiles.value = memTiles.value.map((item) =>
+    wrongKeys.has(item.key) ? { ...item, selected: false, wrong: true } : item,
   );
   window.setTimeout(() => {
     memTiles.value = memTiles.value.map((item) =>
@@ -359,6 +383,18 @@ function clickTile(index: number): void {
     memLock = false;
   }, 550);
 }
+
+/**
+ * 固定棋盘格：每格最多一张牌；空出来的格子保持空位
+ * 新牌只会补进空格，已经在场上的牌位置不变
+ */
+const memSlots = computed<(MemTile | null)[]>(() => {
+  const slots: (MemTile | null)[] = Array(MATCH_SLOTS).fill(null);
+  for (const t of memTiles.value) {
+    if (t.slot >= 0 && t.slot < MATCH_SLOTS) slots[t.slot] = t;
+  }
+  return slots;
+});
 
 const memTimeLabel = computed(() => {
   const m = Math.floor(memSeconds.value / 60);
@@ -673,20 +709,23 @@ onUnmounted(() => {
             <button class="btn ghost" type="button" @click="startMemory">再玩一局</button>
             <button class="btn ghost danger" type="button" @click="endMatch">结束</button>
           </div>
-          <div class="match-grid">
-            <button
-              v-for="(tile, index) in memTiles"
-              :key="tile.key"
-              class="match-card"
-              :class="memTileClass(tile)"
-              :style="memTileStyle(tile)"
-              type="button"
-              :disabled="memWon || tile.gone"
-              @click="clickTile(index)"
-            >
-              <span class="tile-badge">{{ tile.kind === 'en' ? 'EN' : '中' }}</span>
-              <span class="tile-text">{{ tile.text }}</span>
-            </button>
+          <div class="match-grid" :class="{ selecting: memFirst !== null }">
+            <template v-for="(tile, slotIndex) in memSlots" :key="slotIndex">
+              <button
+                v-if="tile"
+                class="match-card"
+                :class="memTileClass(tile)"
+                :style="memTileStyle(tile)"
+                type="button"
+                :disabled="memWon || tile.gone"
+                @click="clickTile(slotIndex)"
+              >
+                <span class="tile-badge">{{ tile.kind === 'en' ? 'EN' : '中' }}</span>
+                <span v-if="tile.selected" class="tile-check" aria-hidden="true">✓</span>
+                <span class="tile-text">{{ tile.text }}</span>
+              </button>
+              <div v-else class="match-empty" aria-hidden="true"></div>
+            </template>
           </div>
         </div>
         <p class="small muted">点一张英文牌和它对应的中文牌，配成一对就消掉；点错会抖动。每隔一段时间自动生成新组合，旧组向上升层。点英文牌会朗读该词。</p>
@@ -926,16 +965,25 @@ onUnmounted(() => {
 .match-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  padding: 12px;
+  grid-template-rows: repeat(4, 68px);
+  gap: 10px;
+  padding: 10px;
   border-radius: 16px;
   background: rgba(9, 22, 56, 0.42);
   box-shadow: inset 0 4px 12px rgba(0, 0, 0, 0.35);
 }
 
+.match-empty {
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.28);
+}
+
 @media (max-width: 640px) {
   .match-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(4, 58px);
+    gap: 7px;
+    padding: 7px;
   }
 }
 
@@ -944,19 +992,28 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 88px;
-  padding: 18px 8px 10px;
-  border-radius: 16px;
+  width: 100%;
+  height: 100%;
+  padding: 12px 4px 4px;
+  border-radius: 12px;
   border: none;
   font: inherit;
-  font-size: 0.98rem;
+  font-size: 0.86rem;
   font-weight: 800;
-  line-height: 1.2;
+  line-height: 1.15;
   cursor: pointer;
   word-break: break-word;
   overflow: hidden;
   transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease, opacity 0.25s ease;
   user-select: none;
+  animation: tile-drop 0.4s cubic-bezier(0.22, 0.9, 0.3, 1.15);
+}
+
+@media (max-width: 640px) {
+  .match-card {
+    font-size: 0.7rem;
+    padding: 10px 2px 2px;
+  }
 }
 
 .match-card .tile-text {
@@ -968,8 +1025,8 @@ onUnmounted(() => {
 
 .match-card .tile-badge {
   position: absolute;
-  top: 6px;
-  left: 8px;
+  top: 4px;
+  left: 6px;
   z-index: 1;
   padding: 1px 6px;
   border-radius: 999px;
@@ -1022,9 +1079,38 @@ onUnmounted(() => {
 }
 
 .match-card.selected {
-  transform: translateY(-3px) scale(1.03);
-  box-shadow: 0 0 0 4px #ffd54a, 0 0 22px 4px rgba(255, 213, 74, 0.75),
-    0 8px 0 rgba(0, 0, 0, 0.3);
+  transform: translateY(-3px) scale(1.06);
+  outline: 3px solid #ffe14d;
+  outline-offset: 2px;
+  box-shadow: 0 0 22px 6px rgba(255, 213, 74, 0.85), 0 8px 0 rgba(0, 0, 0, 0.3);
+  z-index: 2;
+}
+
+.match-card .tile-check {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  z-index: 2;
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: #ffe14d;
+  color: #5a3a00;
+  font-size: 0.72rem;
+  font-weight: 900;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+/* 有牌被选中时，其他牌变暗，一眼看出已选 / 未选 */
+.match-grid.selecting .match-card:not(.selected):not(.gone) {
+  filter: brightness(0.62) saturate(0.7);
+}
+
+.match-grid.selecting .match-card:not(.selected):not(.gone):hover {
+  filter: brightness(0.9) saturate(0.9);
 }
 
 .match-card.wrong {
@@ -1042,6 +1128,11 @@ onUnmounted(() => {
 .match-card.layer-up {
   outline: 2px solid rgba(255, 255, 255, 0.35);
   outline-offset: -2px;
+}
+
+@keyframes tile-drop {
+  0% { transform: translateY(-150px) scale(0.9); opacity: 0.25; }
+  100% { transform: translateY(0) scale(1); opacity: 1; }
 }
 
 @keyframes tile-shake {
