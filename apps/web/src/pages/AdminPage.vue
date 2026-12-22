@@ -207,6 +207,279 @@ const importSubject = ref('');
 const importKind = ref<'practice' | 'past_paper'>('practice');
 /** 导入题库子页签：PDF / 图片 OCR / Excel / 网址解析 / 待发布草稿 */
 const importMode = ref<'pdf' | 'ocr' | 'excel' | 'url' | 'drafts'>('pdf');
+//** 题库管理子页签：new/import/paper/review */
+const questionTab = ref<string>('review');
+const isQuestionTab = (v: string): boolean => (questionTab.value as any) === v;
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 //** 待发布题目多选 */
 const questionSelected = ref<Record<string, boolean>>({});
 const uploadJobId = ref('');
@@ -523,6 +796,108 @@ const pendingQuestionsBySubject = computed(() => {
   }
   return [...map.values()].sort((a, b) => a.code.localeCompare(b.code));
 });
+
+/** 审核管理当前选中的学科（'all' 表示全部） */
+const questionSubjectTab = ref<string>('all');
+function questionSubjectFor(): string {
+  return questionSubjectTab.value;
+}
+function questionsForTab(): AdminQuestion[] {
+  if (questionSubjectTab.value === 'all') return pendingQuestions.value;
+  return pendingQuestions.value.filter((q) => q.subject_id === questionSubjectTab.value);
+}
+function toggleQuestionSubjectSelectAll(): void {
+  const list = questionsForTab();
+  if (list.length === 0) return;
+  const all = list.every((q) => questionSelected.value[q.id]);
+  const next = { ...questionSelected.value };
+  for (const q of list) {
+    if (all) delete next[q.id];
+    else next[q.id] = true;
+  }
+  questionSelected.value = next;
+}
+function questionSubjectAllSelected(): boolean {
+  const list = questionsForTab();
+  return list.length > 0 && list.every((q) => questionSelected.value[q.id]);
+}
+function questionSubjectSelectedCount(): number {
+  return questionsForTab().filter((q) => questionSelected.value[q.id]).length;
+}
+function questionSubjectTotal(): number {
+  return questionsForTab().length;
+}
+
+/** 编辑题目（PATCH /questions/:id） */
+const editingQuestionId = ref<string | null>(null);
+const editQuestion = ref({
+  qualification: '',
+  tier: '' as '' | 'CORE' | 'EXTENDED',
+  paper_type: '',
+  question_type: '',
+  stem_en: '',
+  stem_zh: '',
+  options: '',
+  correct_answer: '',
+  marks_max: 1,
+  grading_mode: 'mark_points' as 'mark_points' | 'rubric',
+  rubric_key: '',
+  mark_scheme: '',
+});
+function startEditQuestion(question: AdminQuestion): void {
+  const opts = (question as unknown as { options_en_json?: string[] }).options_en_json;
+  const ms = (question as unknown as { mark_scheme_en_json?: Array<{ point_en: string }> }).mark_scheme_en_json;
+  editingQuestionId.value = question.id;
+  editQuestion.value = {
+    qualification: question.qualification,
+    tier: (question.tier as '' | 'CORE' | 'EXTENDED') || '',
+    paper_type: question.paper_type ?? '',
+    question_type: question.question_type,
+    stem_en: question.stem_en,
+    stem_zh: question.stem_zh,
+    options: (opts ?? []).join('\n'),
+    correct_answer: (question as unknown as { correct_answer?: string }).correct_answer ?? '',
+    marks_max: question.marks_max,
+    grading_mode: (question.grading_mode as 'mark_points' | 'rubric') || 'mark_points',
+    rubric_key: (question as unknown as { rubric_key?: string }).rubric_key ?? '',
+    mark_scheme: (ms ?? []).map((p) => p.point_en).join('\n'),
+  };
+}
+function cancelEditQuestion(): void {
+  editingQuestionId.value = null;
+}
+async function saveEditQuestion(question: AdminQuestion): Promise<void> {
+  await guard(async () => {
+    const subject = subjects.value.find((item) => item.id === question.subject_id);
+    const options = splitLines(editQuestion.value.options);
+    const markScheme = splitLines(editQuestion.value.mark_scheme).map((point) => ({ point_en: point, point_zh: point, marks: 1 }));
+    const payload: Record<string, unknown> = {
+      qualification: editQuestion.value.qualification,
+      tier: subject?.has_tier ? editQuestion.value.tier || 'EXTENDED' : null,
+      paper_type: editQuestion.value.paper_type,
+      question_type: editQuestion.value.question_type,
+      stem_en: editQuestion.value.stem_en,
+      stem_zh: editQuestion.value.stem_zh || editQuestion.value.stem_en,
+      marks_max: Number(editQuestion.value.marks_max),
+      grading_mode: editQuestion.value.grading_mode,
+    };
+    if (editQuestion.value.grading_mode === 'rubric') {
+      payload.rubric_key = editQuestion.value.rubric_key;
+    } else {
+      payload.mark_scheme_en_json = markScheme;
+      payload.mark_scheme_zh_json = markScheme;
+    }
+    if (options.length > 0) {
+      payload.options_en_json = options;
+      payload.options_zh_json = options;
+      payload.correct_answer = editQuestion.value.correct_answer;
+    }
+    await api(`/questions/${question.id}`, { method: 'PATCH', json: payload });
+    editingQuestionId.value = null;
+    message.value = `题目 ${question.id} 已保存`;
+    await loadQuestions();
+  });
+}
 
 /** 批量通过/驳回：逐个调状态接口，结果用 toast 提示 */
 async function reviewSelectedQuestions(status: 'approved' | 'rejected'): Promise<void> {
@@ -848,6 +1223,7 @@ function vocabGroups(items: VocabItem[]): Array<{ code: string; label: string; i
 function setVocabTab(next: 'extract' | 'import' | 'terms' | 'words'): void {
   vocabTab.value = next;
   vocabSelected.value = {};
+  vocabSubjectTab.value = { terms: 'all', words: 'all' };
   deleteRequestSelected.value = {};
   editingVocabId.value = null;
   vocabSearch.value = '';
@@ -996,6 +1372,65 @@ function toggleVocabSelectAll(list: VocabItem[]): void {
   const next: Record<string, boolean> = {};
   for (const item of list) next[item.id] = true;
   vocabSelected.value = next;
+}
+
+/** 词汇管理各卡片的学科页签：group.key -> 当前学科代码（'all' 表示全部） */
+const vocabSubjectTab = ref<Record<string, string>>({ terms: 'all', words: 'all' });
+/** 取某卡片当前选中的学科（缺省全部） */
+function vocabSubjectFor(groupKey: string): string {
+  return vocabSubjectTab.value[groupKey] ?? 'all';
+}
+/** 列表里出现的学科代码（去重、排序），用于生成学科 tabs */
+function subjectCodesFor(list: Array<{ subject_code: string | null }>): string[] {
+  const set = new Set<string>();
+  for (const item of list) {
+    if (item.subject_code) set.add(item.subject_code);
+  }
+  return [...set].sort((a, b) => a.localeCompare(b));
+}
+/** 按当前学科页签过滤列表 */
+function filterByVocabSubject(list: VocabItem[], groupKey: string): VocabItem[] {
+  const code = vocabSubjectFor(groupKey);
+  if (code === 'all') return list;
+  return list.filter((item) => (item.subject_code ?? '') === code);
+}
+/** 按当前学科页签过滤删除申请列表 */
+function filterRequestsBySubject(
+  list: typeof pendingDeleteRequests.value,
+  groupKey: string,
+): typeof pendingDeleteRequests.value {
+  const code = vocabSubjectFor(groupKey);
+  if (code === 'all') return list;
+  return list.filter((request) => (request.subject_code ?? '') === code);
+}
+/** 当前学科下全选/取消全选（词条） */
+function toggleSubjectVocabSelectAll(list: VocabItem[], groupKey: string): void {
+  const subList = filterByVocabSubject(list, groupKey);
+  if (subList.length === 0) return;
+  const allSelected = subList.every((item) => vocabSelected.value[item.id]);
+  if (allSelected) {
+    vocabSelected.value = {};
+    return;
+  }
+  const next: Record<string, boolean> = {};
+  for (const item of subList) next[item.id] = true;
+  vocabSelected.value = next;
+}
+/** 当前学科下全选/取消全选（删除申请） */
+function toggleSubjectDeleteRequestSelectAll(
+  list: typeof pendingDeleteRequests.value,
+  groupKey: string,
+): void {
+  const subList = filterRequestsBySubject(list, groupKey);
+  if (subList.length === 0) return;
+  const allSelected = subList.every((request) => deleteRequestSelected.value[request.vocab_id]);
+  if (allSelected) {
+    deleteRequestSelected.value = {};
+    return;
+  }
+  const next: Record<string, boolean> = {};
+  for (const request of subList) next[request.vocab_id] = true;
+  deleteRequestSelected.value = next;
 }
 
 /** 批量接口每次最多带的词条数（后端按 50 条一段写库） */
@@ -1941,6 +2376,14 @@ onMounted(() => {
     <p v-if="error" class="badge bad">{{ error }}</p>
 
     <template v-if="tab === 'questions'">
+      <div class="tabs question-tabs">
+        <button class="tab" :class="{ active: questionTab === 'new' }" type="button" @click="questionTab = 'new'">新建题目</button>
+        <button class="tab" :class="{ active: questionTab === 'import' }" type="button" @click="questionTab = 'import'">导入题库</button>
+        <button class="tab" :class="{ active: questionTab === 'paper' }" type="button" @click="questionTab = 'paper'">真题抓取</button>
+        <button class="tab" :class="{ active: questionTab === 'review' }" type="button" @click="questionTab = 'review'">审核管理（{{ pendingQuestions.length }}）</button>
+      </div>
+
+      <div v-if="isQuestionTab('new')">
       <div class="card">
         <button class="card-toggle" type="button" @click="toggleSection('q-new')">
           <span>{{ expandedSections['q-new'] ? '▾' : '▸' }}</span>
@@ -2032,6 +2475,11 @@ onMounted(() => {
         </template>
       </div>
 
+      </div>
+
+      <!-- 新建题目 TAB 结束 -->
+
+      <div v-if="isQuestionTab('import')">
       <div class="card">
         <button class="card-toggle" type="button" @click="toggleSection('q-import')">
           <span>{{ expandedSections['q-import'] ? '▾' : '▸' }}</span>
@@ -2126,7 +2574,11 @@ onMounted(() => {
           </template>
         </template>
       </div>
+      </div>
 
+      <!-- 导入题库 TAB 结束 -->
+
+      <div v-if="isQuestionTab('paper')">
       <div class="card">
         <button class="card-toggle" type="button" @click="toggleSection('p-fetch')">
           <span>{{ expandedSections['p-fetch'] ? '▾' : '▸' }}</span>
@@ -2191,25 +2643,44 @@ onMounted(() => {
         </template>
       </div>
 
+      <!-- 抓取留痕 TAB 结束 -->
+      </div>
+
+      <!-- 审核管理 TAB 开始 -->
+      <div v-if="isQuestionTab('review')">
       <div class="card">
         <button class="card-toggle" type="button" @click="toggleSection('q-pending')">
           <span>{{ expandedSections['q-pending'] ? '▾' : '▸' }}</span>
           <span class="card-toggle-title">审核题目（{{ pendingQuestions.length }}）</span>
         </button>
         <template v-if="expandedSections['q-pending']">
-          <p v-if="pendingQuestions.length === 0" class="muted small">没有待审核题目。</p>
-          <div v-else class="btn-row">
-            <button class="btn" type="button" @click="toggleQuestionSelectAll">
-              {{ questionAllSelected ? '取消全选' : '全选' }}
-            </button>
-            <button class="btn primary" type="button" :disabled="questionSelectedIds.length === 0" @click="reviewSelectedQuestions('approved')">
-              通过所选（{{ questionSelectedIds.length }}）
-            </button>
-            <button class="btn ghost" type="button" :disabled="questionSelectedIds.length === 0 || isActionBusy('q-reject')" @click="reviewSelectedQuestions('rejected')">
-              {{ isActionBusy('q-reject') ? '删除中…' : `删除所选（${questionSelectedIds.length}）` }}
+          <div class="tabs question-subject-tabs">
+            <button class="tab" type="button" :class="{ active: questionSubjectFor() === 'all' }" @click="questionSubjectTab = 'all'">全部学科（{{ pendingQuestions.length }}）</button>
+            <button
+              v-for="group in pendingQuestionsBySubject"
+              :key="group.subjectId"
+              class="tab"
+              type="button"
+              :class="{ active: questionSubjectFor() === group.subjectId }"
+              @click="questionSubjectTab = group.subjectId"
+            >
+              {{ group.code }}（{{ group.questions.length }}）
             </button>
           </div>
-          <div v-for="group in pendingQuestionsBySubject" :key="group.subjectId" class="card" style="margin-top: 0.5rem;">
+          <p v-if="questionSubjectTotal() === 0" class="muted small">没有待审核题目。</p>
+          <template v-else>
+          <div class="btn-row">
+            <button class="btn" type="button" @click="toggleQuestionSubjectSelectAll">
+              {{ questionSubjectAllSelected() ? '取消全选' : '全选' }}
+            </button>
+            <button class="btn primary" type="button" :disabled="questionSubjectSelectedCount() === 0" @click="reviewSelectedQuestions('approved')">
+              通过所选（{{ questionSubjectSelectedCount() }}）
+            </button>
+            <button class="btn ghost" type="button" :disabled="questionSubjectSelectedCount() === 0 || isActionBusy('q-reject')" @click="reviewSelectedQuestions('rejected')">
+              {{ isActionBusy('q-reject') ? '删除中…' : `删除所选（${questionSubjectSelectedCount()}）` }}
+            </button>
+          </div>
+          <div v-for="group in pendingQuestionsBySubject.filter((g) => questionSubjectFor() === 'all' || g.subjectId === questionSubjectFor())" :key="group.subjectId" class="card" style="margin-top: 0.5rem;">
             <button class="card-toggle" type="button" @click="togglePendingSubject(group.subjectId)">
               <span>{{ pendingSubjectExpanded[group.subjectId] ? '▾' : '▸' }}</span>
               <span class="card-toggle-title">{{ group.code }}（{{ group.questions.length }}）</span>
@@ -2238,21 +2709,56 @@ onMounted(() => {
                 <div class="btn-row">
                   <button class="btn primary" type="button" @click="reviewQuestion(question.id, 'approved')">通过</button>
                   <button class="btn ghost" type="button" @click="reviewQuestion(question.id, 'rejected')">驳回</button>
+                  <button class="btn ghost" type="button" @click="startEditQuestion(question)">编辑</button>
+                </div>
+                <div v-if="editingQuestionId === question.id" class="card vocab-edit">
+                  <div class="form-grid">
+                    <label>资格<input v-model="editQuestion.qualification" class="input" /></label>
+                    <label>Tier
+                      <select v-model="editQuestion.tier" class="input">
+                        <option value="">无 / 默认</option>
+                        <option value="CORE">Core</option>
+                        <option value="EXTENDED">Extended</option>
+                      </select>
+                    </label>
+                    <label>试卷<input v-model="editQuestion.paper_type" class="input" /></label>
+                    <label>题型<input v-model="editQuestion.question_type" class="input" /></label>
+                    <label>满分<input v-model.number="editQuestion.marks_max" class="input" type="number" min="1" /></label>
+                    <label>判分方式
+                      <select v-model="editQuestion.grading_mode" class="input">
+                        <option value="mark_points">得分点</option>
+                        <option value="rubric">Rubric</option>
+                      </select>
+                    </label>
+                    <label v-if="editQuestion.grading_mode === 'rubric'">Rubric Key<input v-model="editQuestion.rubric_key" class="input" /></label>
+                    <label>正确答案<input v-model="editQuestion.correct_answer" class="input" placeholder="如 B" /></label>
+                  </div>
+                  <label class="block">英文题干<textarea v-model="editQuestion.stem_en" class="input textarea" /></label>
+                  <label class="block">中文题干<textarea v-model="editQuestion.stem_zh" class="input textarea" /></label>
+                  <label class="block">选项（每行一个）<textarea v-model="editQuestion.options" class="input textarea" placeholder="A. ...&#10;B. ..." /></label>
+                  <label v-if="editQuestion.grading_mode !== 'rubric'" class="block">得分点（每行一个）<textarea v-model="editQuestion.mark_scheme" class="input textarea" /></label>
+                  <div class="btn-row">
+                    <button class="btn primary" type="button" @click="saveEditQuestion(question)">保存</button>
+                    <button class="btn ghost" type="button" @click="cancelEditQuestion">取消</button>
+                  </div>
                 </div>
               </div>
             </template>
           </div>
+          </template>
         </template>
+      </div>
+      <!-- 审核管理 TAB 结束 -->
       </div>
     </template>
 
     <template v-if="tab === 'build'">
       <div class="tabs build-tabs">
+        <button class="tab" :class="{ active: buildMode === 'index' }" type="button" @click="buildMode = 'index'">代码索引</button>
         <button class="tab" :class="{ active: buildMode === 'main' }" type="button" @click="buildMode = 'main'">大纲知识点提取</button>
         <button class="tab" :class="{ active: buildMode === 'import' }" type="button" @click="buildMode = 'import'">补充知识点提取</button>
         <button class="tab" :class="{ active: buildMode === 'drafts' }" type="button" @click="buildMode = 'drafts'">待发布清单（{{ loDrafts.length }}）</button>
         <button class="tab" :class="{ active: buildMode === 'outline' }" type="button" @click="buildMode = 'outline'">管理知识点</button>
-        <button class="tab" :class="{ active: buildMode === 'index' }" type="button" @click="buildMode = 'index'">代码索引</button>
       </div>
       <div class="card">
         <template v-if="buildMode === 'index'">
@@ -2731,23 +3237,36 @@ onMounted(() => {
         <template v-if="vocabTab === group.key">
         <div class="card">
           <div class="manage-head">
-            <strong>审核 · 待校对{{ group.label }}（{{ group.pending.length }}）</strong>
+            <strong>审核 · 待校对{{ group.label }}（{{ filterByVocabSubject(group.pending, group.key).length }}）</strong>
             <button class="btn ghost" type="button" @click="loadVocab">刷新</button>
           </div>
-          <p v-if="group.pending.length === 0" class="muted small">没有待校对{{ group.label }}。</p>
+          <div class="tabs vocab-subject-tabs">
+            <button class="tab" type="button" :class="{ active: vocabSubjectFor(group.key) === 'all' }" @click="vocabSubjectTab[group.key] = 'all'">全部学科</button>
+            <button
+              v-for="code in subjectCodesFor(group.pending)"
+              :key="code"
+              class="tab"
+              type="button"
+              :class="{ active: vocabSubjectFor(group.key) === code }"
+              @click="vocabSubjectTab[group.key] = code"
+            >
+              {{ vocabSubjectLabel(code) }}（{{ group.pending.filter((it) => (it.subject_code ?? '') === code).length }}）
+            </button>
+          </div>
+          <p v-if="filterByVocabSubject(group.pending, group.key).length === 0" class="muted small">没有待校对{{ group.label }}。</p>
           <template v-else>
             <div class="btn-row">
-              <button class="btn" type="button" @click="toggleVocabSelectAll(group.pending)">
-                {{ vocabAllSelectedFor(group.pending) ? '取消全选' : '全选' }}
+              <button class="btn" type="button" @click="toggleSubjectVocabSelectAll(group.pending, group.key)">
+                {{ filterByVocabSubject(group.pending, group.key).length > 0 && filterByVocabSubject(group.pending, group.key).every((it) => vocabSelected[it.id]) ? '取消全选' : '全选' }}
               </button>
-              <button class="btn primary" type="button" :disabled="vocabSelectedIdsFor(group.pending).length === 0 || isActionBusy('vocab-approve-selected')" @click="approveSelectedVocab(group.pending)">
-                {{ isActionBusy('vocab-approve-selected') ? '通过中…' : `通过所选（${vocabSelectedIdsFor(group.pending).length}）` }}
+              <button class="btn primary" type="button" :disabled="vocabSelectedIdsFor(filterByVocabSubject(group.pending, group.key)).length === 0 || isActionBusy('vocab-approve-selected')" @click="approveSelectedVocab(filterByVocabSubject(group.pending, group.key))">
+                {{ isActionBusy('vocab-approve-selected') ? '通过中…' : `通过所选（${vocabSelectedIdsFor(filterByVocabSubject(group.pending, group.key)).length}）` }}
               </button>
-              <button class="btn ghost danger" type="button" :disabled="vocabSelectedIdsFor(group.pending).length === 0 || isActionBusy('vocab-delete-selected')" @click="deleteSelectedVocab(group.pending)">
-                {{ isActionBusy('vocab-delete-selected') ? '删除中…' : `删除所选（${vocabSelectedIdsFor(group.pending).length}）` }}
+              <button class="btn ghost danger" type="button" :disabled="vocabSelectedIdsFor(filterByVocabSubject(group.pending, group.key)).length === 0 || isActionBusy('vocab-delete-selected')" @click="deleteSelectedVocab(filterByVocabSubject(group.pending, group.key))">
+                {{ isActionBusy('vocab-delete-selected') ? '删除中…' : `删除所选（${vocabSelectedIdsFor(filterByVocabSubject(group.pending, group.key)).length}）` }}
               </button>
             </div>
-            <div v-for="item in group.pending" :key="item.id" class="draft-item">
+            <div v-for="item in filterByVocabSubject(group.pending, group.key)" :key="item.id" class="draft-item">
               <div class="small muted">
                 <input
                   type="checkbox"
@@ -2810,11 +3329,24 @@ onMounted(() => {
               <option value="rejected">已驳回</option>
             </select>
           </div>
+          <div class="tabs vocab-subject-tabs">
+            <button class="tab" type="button" :class="{ active: vocabSubjectFor(group.key) === 'all' }" @click="vocabSubjectTab[group.key] = 'all'">全部学科</button>
+            <button
+              v-for="code in subjectCodesFor(filteredVocab(group.items))"
+              :key="code"
+              class="tab"
+              type="button"
+              :class="{ active: vocabSubjectFor(group.key) === code }"
+              @click="vocabSubjectTab[group.key] = code"
+            >
+              {{ vocabSubjectLabel(code) }}（{{ filteredVocab(group.items).filter((it) => (it.subject_code ?? '') === code).length }}）
+            </button>
+          </div>
           <p v-if="filteredVocab(group.items).length === 0" class="muted small">没有匹配的{{ group.label }}。</p>
           <p v-else class="small muted">
             共 {{ filteredVocab(group.items).length }} 条，显示前 {{ Math.min(200, filteredVocab(group.items).length) }} 条（用搜索缩小范围）。
           </p>
-          <template v-for="sg in vocabGroups(group.items)" :key="sg.code || 'none'">
+          <template v-for="sg in vocabGroups(filterByVocabSubject(group.items, group.key))" :key="sg.code || 'none'">
             <div class="vocab-group-head">
               <strong>{{ sg.label }}</strong>
               <span class="small muted">（{{ sg.items.length }} 条）</span>
@@ -2869,17 +3401,30 @@ onMounted(() => {
             <strong>待删除申请（{{ group.requests.length }}）</strong>
           </div>
           <p class="small muted">学生在词汇表点删除后先进这里，不真的删。点「删除」才会硬删（一并清理复习记录、例句来源与申请关联），点「驳回」则词条保留。</p>
-          <p v-if="group.requests.length === 0" class="muted small">没有待删除{{ group.label }}。</p>
+          <div class="tabs vocab-subject-tabs">
+            <button class="tab" type="button" :class="{ active: vocabSubjectFor(group.key) === 'all' }" @click="vocabSubjectTab[group.key] = 'all'">全部学科</button>
+            <button
+              v-for="code in subjectCodesFor(group.requests)"
+              :key="code"
+              class="tab"
+              type="button"
+              :class="{ active: vocabSubjectFor(group.key) === code }"
+              @click="vocabSubjectTab[group.key] = code"
+            >
+              {{ vocabSubjectLabel(code) }}（{{ group.requests.filter((it) => (it.subject_code ?? '') === code).length }}）
+            </button>
+          </div>
+          <p v-if="filterRequestsBySubject(group.requests, group.key).length === 0" class="muted small">没有待删除{{ group.label }}。</p>
           <template v-else>
             <div class="btn-row">
-              <button class="btn" type="button" @click="toggleDeleteRequestSelectAll(group.requests)">
-                {{ deleteRequestAllSelectedFor(group.requests) ? '取消全选' : '全选' }}
+              <button class="btn" type="button" @click="toggleSubjectDeleteRequestSelectAll(group.requests, group.key)">
+                {{ deleteRequestAllSelectedFor(filterRequestsBySubject(group.requests, group.key)) ? '取消全选' : '全选' }}
               </button>
-              <button class="btn ghost danger" type="button" :disabled="deleteRequestSelectedIdsFor(group.requests).length === 0 || isActionBusy('request-delete-selected')" @click="deleteSelectedDeleteRequests(group.requests)">
-                {{ isActionBusy('request-delete-selected') ? '删除中…' : `删除所选（${deleteRequestSelectedIdsFor(group.requests).length}）` }}
+              <button class="btn ghost danger" type="button" :disabled="deleteRequestSelectedIdsFor(filterRequestsBySubject(group.requests, group.key)).length === 0 || isActionBusy('request-delete-selected')" @click="deleteSelectedDeleteRequests(filterRequestsBySubject(group.requests, group.key))">
+                {{ isActionBusy('request-delete-selected') ? '删除中…' : `删除所选（${deleteRequestSelectedIdsFor(filterRequestsBySubject(group.requests, group.key)).length}）` }}
               </button>
             </div>
-            <div v-for="request in group.requests" :key="request.proposal_id" class="draft-item">
+            <div v-for="request in filterRequestsBySubject(group.requests, group.key)" :key="request.proposal_id" class="draft-item">
               <div class="small muted">
                 <input
                   type="checkbox"
