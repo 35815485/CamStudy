@@ -71,6 +71,8 @@ interface LoadedBall {
   text: string;
 }
 
+const zumaRoot = ref<HTMLElement | null>(null);
+const isFullscreen = ref(false);
 const stageW = ref(0);
 const stageH = ref(0);
 const running = ref(false);
@@ -96,6 +98,7 @@ let pathLen = 0;
 
 let aimX = 0;
 let aimY = 0;
+let hasPointer = false;
 let comboTimer = 0;
 let idSeq = 0;
 let animFrame: number | undefined;
@@ -115,7 +118,7 @@ function ballHue(termId: string, kind: Kind): number {
 
 function ballRadius(): number {
   const m = Math.min(stageW.value, stageH.value);
-  return Math.max(13, Math.min(25, Math.round(m / 23)));
+  return Math.max(14, Math.min(46, Math.round(m / 20)));
 }
 
 function spacingPx(): number {
@@ -615,6 +618,66 @@ function tick(dt: number): void {
 
 /* ================= 绘制 ================= */
 
+const BALL_FONT = '"Segoe UI", system-ui, -apple-system, sans-serif';
+
+function ballFont(size: number): string {
+  return `800 ${size}px ${BALL_FONT}`;
+}
+
+function layoutTwoLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  r: number,
+): { lines: string[]; size: number } | null {
+  if (text.length < 4) return null;
+  let cut = Math.ceil(text.length / 2);
+  const sp = text.lastIndexOf(' ', cut);
+  if (sp > 0) cut = sp;
+  const l1 = text.slice(0, cut).trim();
+  const l2 = text.slice(cut).trim();
+  if (!l1 || !l2) return null;
+  const maxW = r * 1.62;
+  let size = Math.max(10, Math.round(r * 0.5));
+  ctx.font = ballFont(size);
+  while (size > 9 && (ctx.measureText(l1).width > maxW || ctx.measureText(l2).width > maxW)) {
+    size -= 1;
+    ctx.font = ballFont(size);
+  }
+  if (ctx.measureText(l1).width > maxW || ctx.measureText(l2).width > maxW) return null;
+  return { lines: [l1, l2], size };
+}
+
+/** 球上文字排版：优先一行，太长就折成两行，字号尽量大 */
+function layoutBallText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  r: number,
+): { lines: string[]; size: number } {
+  const singleMaxW = r * 1.74;
+  let size = Math.max(11, Math.round(r * 0.64));
+  ctx.font = ballFont(size);
+  while (size > 8 && ctx.measureText(text).width > singleMaxW) {
+    size -= 1;
+    ctx.font = ballFont(size);
+  }
+  if (ctx.measureText(text).width <= singleMaxW) {
+    // 一行能放下，但若字太小而单词够长，试试两行能否更大
+    if (size < Math.round(r * 0.45) && text.length >= 6) {
+      const two = layoutTwoLines(ctx, text, r);
+      if (two && two.size > size + 1) return two;
+    }
+    return { lines: [text], size };
+  }
+  const two = layoutTwoLines(ctx, text, r);
+  if (two) return two;
+  let label = text;
+  ctx.font = ballFont(8);
+  while (label.length > 2 && ctx.measureText(label).width > singleMaxW) {
+    label = label.slice(0, -2) + '…';
+  }
+  return { lines: [label], size: 8 };
+}
+
 function drawBall(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -634,16 +697,16 @@ function drawBall(
   ctx.beginPath();
   ctx.ellipse(x, y + r * 0.42, r * 0.86, r * 0.42, 0, 0, Math.PI * 2);
   ctx.fill();
-  // 球体渐变
+  // 球体渐变（英文暖色偏深，中文冷色偏深，让文字更清楚）
   const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.08, x, y, r * 1.05);
   if (isEn) {
-    g.addColorStop(0, `hsl(${hue} 100% 80%)`);
-    g.addColorStop(0.5, `hsl(${hue} 96% 60%)`);
-    g.addColorStop(1, `hsl(${hue} 86% 38%)`);
+    g.addColorStop(0, `hsl(${hue} 100% 74%)`);
+    g.addColorStop(0.5, `hsl(${hue} 96% 56%)`);
+    g.addColorStop(1, `hsl(${hue} 88% 38%)`);
   } else {
-    g.addColorStop(0, `hsl(${hue} 92% 76%)`);
-    g.addColorStop(0.5, `hsl(${hue} 82% 54%)`);
-    g.addColorStop(1, `hsl(${hue} 80% 34%)`);
+    g.addColorStop(0, `hsl(${hue} 88% 56%)`);
+    g.addColorStop(0.5, `hsl(${hue} 84% 38%)`);
+    g.addColorStop(1, `hsl(${hue} 84% 24%)`);
   }
   ctx.fillStyle = g;
   ctx.beginPath();
@@ -652,38 +715,39 @@ function drawBall(
   ctx.strokeStyle = 'rgba(255,255,255,0.5)';
   ctx.lineWidth = Math.max(1.2, r * 0.08);
   ctx.stroke();
-  // 高光
-  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  // 高光（放在左上角，不遮文字）
+  ctx.fillStyle = 'rgba(255,255,255,0.4)';
   ctx.beginPath();
-  ctx.ellipse(x - r * 0.32, y - r * 0.45, r * 0.32, r * 0.16, -0.55, 0, Math.PI * 2);
+  ctx.ellipse(x - r * 0.34, y - r * 0.5, r * 0.28, r * 0.13, -0.55, 0, Math.PI * 2);
   ctx.fill();
-  // 文字（自动缩小 / 截断）
-  const maxW = r * 1.88;
-  const font = (size: number): string =>
-    `800 ${size}px "Segoe UI", system-ui, -apple-system, sans-serif`;
-  let size = Math.max(9, Math.round(r * 0.62));
-  let label = text;
-  ctx.font = font(size);
-  while (size > 7 && ctx.measureText(label).width > maxW) {
-    size -= 1;
-    ctx.font = font(size);
-  }
-  while (label.length > 2 && ctx.measureText(label).width > maxW) {
-    label = label.slice(0, -2) + '…';
-  }
-  ctx.fillStyle = isEn ? '#3d2100' : '#ffffff';
+
+  // 文字：深色字加浅色描边 / 白字加深色描边，保证和球面有足够对比
+  const { lines, size } = layoutBallText(ctx, text, r);
+  ctx.font = ballFont(size);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.shadowColor = isEn ? 'rgba(255,255,255,0.55)' : 'rgba(0,20,60,0.55)';
-  ctx.shadowBlur = 2;
-  ctx.shadowOffsetY = 1;
-  ctx.fillText(label, x, y + r * 0.06);
-  ctx.shadowColor = 'transparent';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = Math.max(1.6, size * 0.2);
+  ctx.strokeStyle = isEn ? 'rgba(255,247,228,0.9)' : 'rgba(3,16,42,0.95)';
+  ctx.fillStyle = isEn ? '#241000' : '#ffffff';
+  const lineH = size * 1.04;
+  const baseY = y + r * 0.06;
+  lines.forEach((line, idx) => {
+    const ly = baseY + (idx - (lines.length - 1) / 2) * lineH;
+    ctx.strokeText(line, x, ly);
+    ctx.fillText(line, x, ly);
+  });
+
   // 类型小标
   if (r >= 17) {
-    ctx.font = `700 ${Math.max(7, Math.round(r * 0.34))}px system-ui, sans-serif`;
-    ctx.fillStyle = isEn ? 'rgba(90,45,0,0.75)' : 'rgba(255,255,255,0.8)';
-    ctx.fillText(isEn ? 'EN' : '中', x, y - r * 0.62);
+    ctx.font = `700 ${Math.max(8, Math.round(r * 0.32))}px system-ui, sans-serif`;
+    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = isEn ? 'rgba(255,247,228,0.75)' : 'rgba(3,16,42,0.85)';
+    ctx.fillStyle = isEn ? 'rgba(70,30,0,0.95)' : 'rgba(255,255,255,0.97)';
+    const tag = isEn ? 'EN' : '中';
+    const ty = y - r * 0.66;
+    ctx.strokeText(tag, x, ty);
+    ctx.fillText(tag, x, ty);
   }
   ctx.restore();
 }
@@ -757,6 +821,7 @@ function drawAim(ctx: CanvasRenderingContext2D): void {
   ctx.lineTo(sp.x + dx * limit, sp.y + dy * limit);
   ctx.stroke();
   ctx.restore();
+  if (!hasPointer) return;
   // 准星
   ctx.strokeStyle = 'rgba(255,225,77,0.85)';
   ctx.lineWidth = 2;
@@ -935,10 +1000,28 @@ function renderLoop(now: number): void {
   animFrame = requestAnimationFrame(renderLoop);
 }
 
+async function toggleFullscreen(): Promise<void> {
+  const el = zumaRoot.value;
+  if (!el) return;
+  try {
+    if (document.fullscreenElement === el) await document.exitFullscreen();
+    else await el.requestFullscreen();
+  } catch {
+    /* 浏览器不允许全屏时忽略 */
+  }
+}
+
+function onFullscreenChange(): void {
+  isFullscreen.value = document.fullscreenElement === zumaRoot.value;
+  // 进入/退出全屏后画布尺寸会变，下一帧重新量一次
+  requestAnimationFrame(() => syncZumaSize?.());
+}
+
 function onCanvasMouse(e: MouseEvent): void {
   const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
   aimX = e.clientX - rect.left;
   aimY = e.clientY - rect.top;
+  hasPointer = true;
 }
 
 function onCanvasClick(e: MouseEvent): void {
@@ -983,9 +1066,11 @@ onMounted(() => {
   zumaResizeObserver.observe(document.querySelector('#zuma-stage') ?? document.body);
   syncZumaSize();
   requestAnimationFrame(() => syncZumaSize?.());
+  document.addEventListener('fullscreenchange', onFullscreenChange);
 });
 
 onUnmounted(() => {
+  document.removeEventListener('fullscreenchange', onFullscreenChange);
   zumaResizeObserver?.disconnect();
   zumaResizeObserver = undefined;
   syncZumaSize = undefined;
@@ -1004,7 +1089,7 @@ const waveLabel = computed(() => (wave.value > 0 ? `第 ${wave.value} 波` : '-'
 </script>
 
 <template>
-  <section class="zuma">
+  <section ref="zumaRoot" class="zuma" :class="{ 'zuma-fs': isFullscreen }">
     <div class="zuma-bar-top">
       <div class="zuma-current-subject small">
         当前科目：<strong>{{ subjectCode || '未选择' }}</strong>
@@ -1036,6 +1121,7 @@ const waveLabel = computed(() => (wave.value > 0 ? `第 ${wave.value} 波` : '-'
         <button v-else-if="running && !paused" class="btn ghost" type="button" @click="pauseGame">暂停</button>
         <button v-else-if="running && paused" class="btn ghost" type="button" @click="resumeGame">继续</button>
         <button v-if="running || ended" class="btn ghost danger" type="button" @click="endGame">结束</button>
+        <button class="btn ghost" type="button" @click="toggleFullscreen">{{ isFullscreen ? '退出全屏' : '全屏' }}</button>
         <button
           v-if="ended"
           class="btn primary"
@@ -1163,6 +1249,29 @@ const waveLabel = computed(() => (wave.value > 0 ? `第 ${wave.value} 波` : '-'
   display: block;
   width: 100%;
   height: 100%;
+}
+
+/* 全屏：画布铺满除顶部状态栏外的全部空间 */
+.zuma.zuma-fs {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 100vw;
+  height: 100vh;
+  padding: 10px 14px 12px;
+  background: #0a1626;
+  overflow: hidden;
+}
+
+.zuma.zuma-fs .zuma-bar-top {
+  flex: 0 0 auto;
+}
+
+.zuma.zuma-fs .zuma-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  aspect-ratio: auto;
+  margin-top: 10px;
 }
 
 .zuma-hint {
