@@ -28,7 +28,7 @@ function leaveMenu(key: string) {
 const menuActive = {
   exam: computed(() => ['/subjects', '/command-words', '/grade-boundaries'].includes(route.path)),
   study: computed(() => ['/practice', '/errors'].includes(route.path)),
-  vocab: computed(() => ['/word-train', '/vocab', '/wordbook', '/word-quiz', '/word-memory'].includes(route.path)),
+  vocab: computed(() => ['/vocab', '/wordbook', '/word-quiz', '/word-memory'].includes(route.path)),
   interact: computed(() => ['/experiments', '/h5p'].includes(route.path)),
 };
 
@@ -70,14 +70,14 @@ onMounted(() => {
               </div>
             </div>
 
-            <!-- ===== 一级：词汇训练（二级：词汇表 / 生词本 / 单词记忆 / 单词考核）===== -->
+            <!-- ===== 一级：词汇学习（二级：词汇表 / 生词本 / 单词记忆 / 单词考核）===== -->
             <div
               class="nav-item has-dropdown"
               @mouseenter="enterMenu('vocab')"
               @mouseleave="leaveMenu('vocab')"
             >
               <RouterLink
-                to="/word-train"
+                to="/vocab"
                 :class="{ 'router-link-active': menuActive.vocab }"
               >
                 📘 词汇学习 <span class="caret">▾</span>

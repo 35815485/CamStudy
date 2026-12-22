@@ -285,6 +285,7 @@ export interface VocabDueReviewRow extends VocabReviewRow {
   definition_zh: string | null;
   definition_en: string | null;
   subject_code: string | null;
+  category?: string | null;
   audio_r2_key: string | null;
   audio_status: string;
 }

@@ -59,7 +59,7 @@ function toggleGroup(code: string): void {
 const groupedTerms = computed(() => {
   const map = new Map<string, VocabTerm[]>();
   for (const term of terms.value) {
-    const key = term.subject_code || '未分类';
+    const key = term.subject_code || term.category || '未分类';
     const list = map.get(key);
     if (list) list.push(term);
     else map.set(key, [term]);
@@ -161,7 +161,7 @@ function bookmark(term: VocabTerm): Promise<void> {
   return api(`/vocab/${term.id}/bookmark`, { method: 'POST' })
     .then(() => {
       bookmarkedIds.value = new Set(bookmarkedIds.value).add(term.id);
-      showToast(`已加入生词本：${term.term_en}（在「习题训练 → 词汇表」查看）`);
+      showToast(`已加入生词本：${term.term_en}（在「生词本」查看）`);
     })
     .catch((e) => { showToast(e instanceof Error ? e.message : '加入失败', 'error'); });
 }
@@ -215,7 +215,7 @@ onMounted(() => {
 <template>
   <section class="page">
     <h1>词汇表</h1>
-    <p class="muted small">词汇训练页：点击词条展开查看例句与出处；「加入生词本」把词收进生词本并进 FSRS 复习队列（复习到期由 ts-fsrs 自动调度）。</p>
+    <p class="muted small">点击词条展开查看例句与出处；「加入生词本」把词收进生词本并进 FSRS 复习队列（复习到期由 ts-fsrs 自动调度）。</p>
 
     <!-- ============ 今日复习入口卡片 ============ -->
     <div v-if="dueCount !== null" class="card due-card">
@@ -272,7 +272,7 @@ onMounted(() => {
     </div>
 
     <!-- ============ 词汇列表 ============ -->
-    <p class="small muted">共 {{ terms.length }} 个词条，按科目代号分组</p>
+    <p class="small muted">共 {{ terms.length }} 个词条，按科目代号或自定义分类分组</p>
     <div v-for="group in groupedTerms" :key="group.code" class="card">
       <button class="vocab-group-toggle" type="button" @click="toggleGroup(group.code)">
         <span>{{ expandedGroups[group.code] ? '▾' : '▸' }}</span>

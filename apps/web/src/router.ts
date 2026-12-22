@@ -28,7 +28,8 @@ export const router = createRouter({
     { path: '/docs', name: 'docs', component: () => import('./pages/DocsPage.vue'), meta: { title: '我的教材', requiresAuth: true } },
     { path: '/word-memory', name: 'word-memory', component: () => import('./pages/WordMemoryPage.vue'), meta: { title: '单词记忆', requiresAuth: true } },
     { path: '/word-quiz', name: 'word-quiz', component: () => import('./pages/WordQuizPage.vue'), meta: { title: '单词考核', requiresAuth: true } },
-    { path: '/word-train', name: 'word-train', component: () => import('./pages/WordTrainPage.vue'), meta: { title: '词汇训练', requiresAuth: true } },
+    // 旧的「词汇训练」入口页已移除，旧链接直接跳到词汇表
+    { path: '/word-train', redirect: '/vocab' },
     { path: '/experiments', name: 'experiments', component: () => import('./pages/ExperimentsPage.vue'), meta: { title: '实验技能专项', requiresAuth: true } },
     { path: '/h5p', name: 'h5p', component: () => import('./pages/H5pPage.vue'), meta: { title: 'H5P 互动课堂', requiresAuth: true } },
 

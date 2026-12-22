@@ -915,50 +915,55 @@ function toggleVocabSelectAll(): void {
   vocabSelected.value = next;
 }
 
-/** 批量通过待校对词条：逐个调状态接口，结果用 toast 提示 */
+/** 批量接口每次最多带的词条数（后端按 50 条一段写库） */
+const VOCAB_BATCH_CALL = 200;
+
+/** 批量通过待校对词条：走批量接口一次处理一批，结果用 toast 提示 */
 async function approveSelectedVocab(): Promise<void> {
   const ids = vocabSelectedIds.value;
   if (ids.length === 0) return;
   await withActionBusy('vocab-approve-selected', async () => {
     let done = 0;
-    let failed = 0;
     let firstError = '';
-    for (const id of ids) {
-      try {
-        await api(`/admin/vocab/${id}/status`, { method: 'PATCH', json: { status: 'approved', translation_status: 'human' } });
-        done += 1;
-      } catch (e) {
-        failed += 1;
-        if (!firstError) firstError = e instanceof Error ? e.message : '通过失败';
+    try {
+      for (let i = 0; i < ids.length; i += VOCAB_BATCH_CALL) {
+        const res = await api<{ updated: number }>('/admin/vocab/batch-status', {
+          method: 'POST',
+          json: { ids: ids.slice(i, i + VOCAB_BATCH_CALL), status: 'approved', translation_status: 'human' },
+        });
+        done += res.updated ?? 0;
       }
+    } catch (e) {
+      firstError = e instanceof Error ? e.message : '通过失败';
     }
     vocabSelected.value = {};
     await loadVocab();
-    if (failed > 0) showToast(`已通过 ${done} 个词条，${failed} 个失败${firstError ? `：${firstError}` : ''}。`, 'error');
+    if (firstError) showToast(`已通过 ${done} 个词条，其余失败：${firstError}`, 'error');
     else showToast(`已通过 ${done} 个词条。`);
   });
 }
 
-/** 批量删除待校对词条：逐个调用删除接口，结果用 toast 提示 */
+/** 批量删除待校对词条：走批量删除接口一次处理一批，结果用 toast 提示 */
 async function deleteSelectedVocab(): Promise<void> {
   const ids = vocabSelectedIds.value;
   if (ids.length === 0) return;
   await withActionBusy('vocab-delete-selected', async () => {
     let done = 0;
-    let failed = 0;
     let firstError = '';
-    for (const id of ids) {
-      try {
-        await api(`/admin/vocab/${id}`, { method: 'DELETE' });
-        done += 1;
-      } catch (e) {
-        failed += 1;
-        if (!firstError) firstError = e instanceof Error ? e.message : '删除失败';
+    try {
+      for (let i = 0; i < ids.length; i += VOCAB_BATCH_CALL) {
+        const res = await api<{ deleted: number }>('/admin/vocab/batch-delete', {
+          method: 'POST',
+          json: { ids: ids.slice(i, i + VOCAB_BATCH_CALL) },
+        });
+        done += res.deleted ?? 0;
       }
+    } catch (e) {
+      firstError = e instanceof Error ? e.message : '删除失败';
     }
     vocabSelected.value = {};
     await loadVocab();
-    if (failed > 0) showToast(`已删除 ${done} 个词条，${failed} 个失败${firstError ? `：${firstError}` : ''}。`, 'error');
+    if (firstError) showToast(`已删除 ${done} 个词条，其余失败：${firstError}`, 'error');
     else showToast(`已删除 ${done} 个词条。`);
   });
 }
@@ -989,24 +994,27 @@ function toggleDeleteRequestSelectAll(): void {
   deleteRequestSelected.value = next;
 }
 
-/** 批量删除待删除词条：逐个硬删，结果用 toast 提示 */
+/** 批量删除待删除词条：走批量删除接口硬删，结果用 toast 提示 */
 async function deleteSelectedDeleteRequests(): Promise<void> {
   const ids = deleteRequestSelectedIds.value;
   if (ids.length === 0) return;
   await withActionBusy('request-delete-selected', async () => {
     let done = 0;
-    let failed = 0;
-    for (const id of ids) {
-      try {
-        await api(`/admin/vocab/${id}`, { method: 'DELETE' });
-        done += 1;
-      } catch {
-        failed += 1;
+    let firstError = '';
+    try {
+      for (let i = 0; i < ids.length; i += VOCAB_BATCH_CALL) {
+        const res = await api<{ deleted: number }>('/admin/vocab/batch-delete', {
+          method: 'POST',
+          json: { ids: ids.slice(i, i + VOCAB_BATCH_CALL) },
+        });
+        done += res.deleted ?? 0;
       }
+    } catch (e) {
+      firstError = e instanceof Error ? e.message : '删除失败';
     }
     deleteRequestSelected.value = {};
     await loadVocab();
-    if (failed > 0) showToast(`已删除 ${done} 个词条，${failed} 个失败。`, 'error');
+    if (firstError) showToast(`已删除 ${done} 个词条，其余失败：${firstError}`, 'error');
     else showToast(`已删除 ${done} 个词条。`);
   });
 }

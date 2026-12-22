@@ -450,7 +450,7 @@ export class D1VocabRepository implements VocabRepository {
     return allRows<VocabDueReviewRow>(
       this.db,
       `SELECT vr.*, v.term_en, v.term_zh, v.ipa, v.definition_zh, v.definition_en,
-        v.subject_code, v.audio_r2_key, v.audio_status
+        v.subject_code, v.category, v.audio_r2_key, v.audio_status
        FROM vocab_reviews vr
        JOIN vocabulary v ON v.id = vr.vocab_id
        WHERE vr.student_id = ? AND v.status = 'approved'
@@ -572,7 +572,7 @@ export class D1VocabRepository implements VocabRepository {
     return allRows<VocabDueReviewRow>(
       this.db,
       `SELECT vr.*, v.term_en, v.term_zh, v.ipa, v.definition_zh, v.definition_en,
-        v.subject_code, v.audio_r2_key, v.audio_status
+        v.subject_code, v.category, v.audio_r2_key, v.audio_status
        FROM vocab_reviews vr
        JOIN vocabulary v ON v.id = vr.vocab_id
        WHERE vr.student_id = ? AND v.status = 'approved'

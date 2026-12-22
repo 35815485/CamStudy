@@ -70,6 +70,7 @@ vocabRoutes.get('/vocab/bookmarks', async (c) => {
       definition_en: row.definition_en,
       definition_zh: row.definition_zh,
       subject_code: row.subject_code,
+      category: row.category ?? null,
       audio_url: row.audio_r2_key && row.audio_status === 'ready' ? `/api/v1/vocab/${row.vocab_id}/audio` : null,
       due_at: row.due_at,
       created_at: row.created_at,
@@ -831,6 +832,58 @@ vocabRoutes.get('/admin/vocab/categories', async (c) => {
   await requireRole(c, ['admin']);
   const categories = await c.get('ports').repositories.vocab.listCategories();
   return ok({ categories });
+});
+
+/** 批量通过/更新状态：一次请求处理多条，避免前端逐条请求超时 */
+vocabRoutes.post('/admin/vocab/batch-status', async (c) => {
+  await requireRole(c, ['admin']);
+  const db = c.env.DB;
+  const body = (await c.req.json()) as { ids?: unknown; status?: unknown; translation_status?: unknown };
+  if (!Array.isArray(body.ids)) throw new ApiError('VALIDATION_FAIL', 'ids 必须是数组');
+  const ids = body.ids.filter((v): v is string => typeof v === 'string' && v.length > 0);
+  if (ids.length === 0) throw new ApiError('VALIDATION_FAIL', '请选择词条');
+  const status = body.status === 'approved' || body.status === 'rejected' ? body.status : 'pending';
+  const translationStatus =
+    body.translation_status === 'human' || body.translation_status === 'machine' ? body.translation_status : null;
+  let updated = 0;
+  for (let i = 0; i < ids.length; i += 50) {
+    const chunk = ids.slice(i, i + 50);
+    const placeholders = chunk.map(() => '?').join(',');
+    const res = await db
+      .prepare(
+        `UPDATE vocabulary SET status = ?, translation_status = COALESCE(?, translation_status), updated_at = datetime('now') WHERE id IN (${placeholders})`,
+      )
+      .bind(status, translationStatus, ...chunk)
+      .run();
+    updated += res.meta.changes ?? 0;
+  }
+  return ok({ updated, status });
+});
+
+/** 批量删除词条（硬删：级联清理 reviews/sources/proposals 关联） */
+vocabRoutes.post('/admin/vocab/batch-delete', async (c) => {
+  await requireRole(c, ['admin']);
+  const db = c.env.DB;
+  const body = (await c.req.json()) as { ids?: unknown };
+  if (!Array.isArray(body.ids)) throw new ApiError('VALIDATION_FAIL', 'ids 必须是数组');
+  const ids = body.ids.filter((v): v is string => typeof v === 'string' && v.length > 0);
+  if (ids.length === 0) throw new ApiError('VALIDATION_FAIL', '请选择词条');
+  let deleted = 0;
+  for (let i = 0; i < ids.length; i += 50) {
+    const chunk = ids.slice(i, i + 50);
+    const placeholders = chunk.map(() => '?').join(',');
+    await db.prepare(`DELETE FROM vocab_reviews WHERE vocab_id IN (${placeholders})`).bind(...chunk).run();
+    await db.prepare(`DELETE FROM vocab_sources WHERE vocab_id IN (${placeholders})`).bind(...chunk).run();
+    await db
+      .prepare(
+        `UPDATE vocab_proposals SET target_vocab_id=NULL, status='rejected', reviewed_at=datetime('now') WHERE target_vocab_id IN (${placeholders})`,
+      )
+      .bind(...chunk)
+      .run();
+    const res = await db.prepare(`DELETE FROM vocabulary WHERE id IN (${placeholders})`).bind(...chunk).run();
+    deleted += res.meta.changes ?? 0;
+  }
+  return ok({ deleted });
 });
 
 /** 自定义导入词汇：管理后台粘贴/解析后的词条，可新建分类；默认进待校对（pending） */

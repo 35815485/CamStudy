@@ -11,6 +11,7 @@ interface BookmarkTerm {
   definition_en: string | null;
   definition_zh: string | null;
   subject_code: string | null;
+  category?: string | null;
   audio_url: string | null;
   due_at: string | null;
   created_at: string;
@@ -57,7 +58,7 @@ async function removeTerm(term: BookmarkTerm): Promise<void> {
 const groups = computed(() => {
   const map = new Map<string, BookmarkTerm[]>();
   for (const term of terms.value) {
-    const key = term.subject_code || '未分类';
+    const key = term.subject_code || term.category || '未分类';
     const list = map.get(key);
     if (list) list.push(term);
     else map.set(key, [term]);
@@ -80,18 +81,18 @@ onMounted(() => {
   <section class="page wordbook">
     <h1>生词本</h1>
     <p class="muted small">
-      在「词汇训练」的词汇表点「加入生词本」的单词会出现在这里，同时进入今日复习队列（FSRS 自动安排复习时间）。
+      在「词汇表」点「加入生词本」的单词会出现在这里，同时进入今日复习队列（FSRS 自动安排复习时间）。
     </p>
 
     <div class="card">
       <div class="book-head">
         <span class="small muted">共 {{ terms.length }} 个生词</span>
-        <RouterLink class="btn ghost small-btn" to="/vocab">← 返回词汇训练</RouterLink>
+        <RouterLink class="btn ghost small-btn" to="/vocab">← 返回词汇表</RouterLink>
       </div>
       <p v-if="loading" class="small muted">正在加载生词本…</p>
       <p v-if="error" class="badge bad">{{ error }}</p>
       <p v-if="!loading && !error && terms.length === 0" class="muted small">
-        生词本还是空的。去词汇训练的词汇表点「加入生词本」把想记的词收进来。
+        生词本还是空的。去词汇表点「加入生词本」把想记的词收进来。
       </p>
     </div>
 
@@ -103,6 +104,7 @@ onMounted(() => {
             <strong>{{ term.term_en }}</strong>
             <span v-if="term.ipa" class="ipa">{{ term.ipa }}</span>
             <span v-if="term.subject_code" class="chip small">{{ term.subject_code }}</span>
+            <span v-if="term.category" class="chip small">{{ term.category }}</span>
           </div>
           <p v-if="term.definition_en" class="small">{{ term.definition_en }}</p>
           <p v-if="showZhLine(term)" class="small muted">
