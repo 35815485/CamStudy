@@ -382,6 +382,14 @@ function memTileClass(tile: MemTile): Record<string, boolean> {
   };
 }
 
+/** 每张牌一个糖果色相：英文暖色、中文冷色，同类牌也略有差异 */
+function memTileStyle(tile: MemTile): Record<string, string> {
+  let h = 0;
+  for (let i = 0; i < tile.key.length; i += 1) h = (h * 31 + tile.key.charCodeAt(i)) % 1000;
+  const hue = tile.kind === 'en' ? 24 + (h % 34) : 188 + (h % 62);
+  return { '--tile-h': String(hue) };
+}
+
 /* ================= 数据加载 ================= */
 function resetGames(): void {
   stopMemTimer();
@@ -641,27 +649,45 @@ onUnmounted(() => {
         >结束</button>
       </div>
       <template v-if="memTiles.length > 0">
-        <div class="mem-hud">
-          <span>已消除 <strong>{{ memPairsDone }} / {{ memPairsTotal }}</strong></span>
-          <span>尝试次数 <strong>{{ memTries }}</strong></span>
-          <span>用时 <strong>{{ memTimeLabel }}</strong></span>
-          <span>层 <strong>{{ memLayer }}</strong></span>
-        </div>
-        <div v-if="memWon" class="mem-win">
-          🎉 配对完成！尝试 {{ memTries }} 次，用时 {{ memTimeLabel }}
-          <button class="btn ghost" type="button" @click="startMemory">再玩一局</button>
-          <button class="btn ghost danger" type="button" @click="endMatch">结束</button>
-        </div>
-        <div class="match-grid">
-          <button
-            v-for="(tile, index) in memTiles"
-            :key="tile.key"
-            class="match-card"
-            :class="memTileClass(tile)"
-            type="button"
-            :disabled="memWon || tile.gone"
-            @click="clickTile(index)"
-          >{{ tile.text }}</button>
+        <div class="match-board">
+          <div class="match-hud">
+            <div class="match-chip">
+              <span class="chip-label">已消除</span>
+              <strong>{{ memPairsDone }}<i>/{{ memPairsTotal }}</i></strong>
+            </div>
+            <div class="match-chip">
+              <span class="chip-label">尝试</span>
+              <strong>{{ memTries }}</strong>
+            </div>
+            <div class="match-chip">
+              <span class="chip-label">用时</span>
+              <strong>{{ memTimeLabel }}</strong>
+            </div>
+            <div class="match-chip chip-layer">
+              <span class="chip-label">层</span>
+              <strong>{{ memLayer }}</strong>
+            </div>
+          </div>
+          <div v-if="memWon" class="mem-win">
+            🎉 配对完成！尝试 {{ memTries }} 次，用时 {{ memTimeLabel }}
+            <button class="btn ghost" type="button" @click="startMemory">再玩一局</button>
+            <button class="btn ghost danger" type="button" @click="endMatch">结束</button>
+          </div>
+          <div class="match-grid">
+            <button
+              v-for="(tile, index) in memTiles"
+              :key="tile.key"
+              class="match-card"
+              :class="memTileClass(tile)"
+              :style="memTileStyle(tile)"
+              type="button"
+              :disabled="memWon || tile.gone"
+              @click="clickTile(index)"
+            >
+              <span class="tile-badge">{{ tile.kind === 'en' ? 'EN' : '中' }}</span>
+              <span class="tile-text">{{ tile.text }}</span>
+            </button>
+          </div>
         </div>
         <p class="small muted">点一张英文牌和它对应的中文牌，配成一对就消掉；点错会抖动。每隔一段时间自动生成新组合，旧组向上升层。点英文牌会朗读该词。</p>
       </template>
@@ -839,11 +865,72 @@ onUnmounted(() => {
   margin-bottom: 10px;
 }
 
+.match-board {
+  position: relative;
+  margin: 12px 0 8px;
+  padding: 16px;
+  border-radius: 22px;
+  background:
+    radial-gradient(circle at 12% 12%, rgba(255, 255, 255, 0.28) 0, rgba(255, 255, 255, 0) 26%),
+    radial-gradient(circle at 88% 20%, rgba(255, 214, 102, 0.35) 0, rgba(255, 214, 102, 0) 30%),
+    radial-gradient(circle at 20% 92%, rgba(255, 94, 168, 0.35) 0, rgba(94, 168, 255, 0) 38%),
+    radial-gradient(circle at 82% 86%, rgba(0, 255, 200, 0.28) 0, rgba(0, 255, 200, 0) 34%),
+    linear-gradient(160deg, #3a2a86 0%, #1f4f9e 46%, #123c74 100%);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.25), inset 0 -10px 26px rgba(0, 0, 0, 0.32),
+    0 14px 30px rgba(18, 40, 80, 0.28);
+}
+
+.match-hud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.match-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #fff;
+  font-size: 0.82rem;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  backdrop-filter: blur(4px);
+}
+
+.match-chip .chip-label {
+  opacity: 0.78;
+}
+
+.match-chip strong {
+  font-size: 1rem;
+  letter-spacing: 0.02em;
+}
+
+.match-chip strong i {
+  font-style: normal;
+  opacity: 0.7;
+  font-size: 0.82rem;
+  margin-left: 1px;
+}
+
+.match-chip.chip-layer {
+  background: linear-gradient(180deg, #ffd86b, #ff9f1a);
+  border-color: #ffe9a8;
+  color: #4a2100;
+}
+
 .match-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-  margin: 8px 0;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 16px;
+  background: rgba(9, 22, 56, 0.42);
+  box-shadow: inset 0 4px 12px rgba(0, 0, 0, 0.35);
 }
 
 @media (max-width: 640px) {
@@ -853,60 +940,112 @@ onUnmounted(() => {
 }
 
 .match-card {
-  min-height: 84px;
-  padding: 8px;
-  border-radius: 10px;
-  border: 2px solid var(--border);
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 88px;
+  padding: 18px 8px 10px;
+  border-radius: 16px;
+  border: none;
   font: inherit;
-  font-size: 0.95rem;
-  font-weight: 600;
+  font-size: 0.98rem;
+  font-weight: 800;
+  line-height: 1.2;
   cursor: pointer;
-  transition: transform 0.15s ease, background 0.15s ease, opacity 0.25s ease, box-shadow 0.15s ease;
   word-break: break-word;
+  overflow: hidden;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease, opacity 0.25s ease;
+  user-select: none;
+}
+
+.match-card .tile-text {
+  position: relative;
+  z-index: 1;
+  display: block;
+  max-width: 100%;
+}
+
+.match-card .tile-badge {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  z-index: 1;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.62rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  opacity: 0.85;
 }
 
 .match-card.en {
-  background: #fff;
-  color: var(--brand, #1f5f66);
-  border-color: var(--brand, #1f5f66);
+  color: #4a2200;
+  background: linear-gradient(180deg, hsl(var(--tile-h, 34) 100% 70%) 0%, hsl(var(--tile-h, 34) 95% 56%) 55%, hsl(var(--tile-h, 34) 90% 48%) 100%);
+  box-shadow: 0 6px 0 hsl(var(--tile-h, 34) 75% 34%), 0 12px 16px rgba(0, 0, 0, 0.3),
+    inset 0 2px 0 rgba(255, 255, 255, 0.6), inset 0 -6px 10px rgba(160, 70, 0, 0.18);
+}
+
+.match-card.en .tile-badge {
+  background: rgba(255, 255, 255, 0.55);
+  color: #7a3c00;
+}
+
+.match-card.en .tile-text {
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.45);
 }
 
 .match-card.zh {
-  background: var(--brand, #1f5f66);
+  color: #ffffff;
+  background: linear-gradient(180deg, hsl(var(--tile-h, 208) 88% 64%) 0%, hsl(var(--tile-h, 208) 80% 48%) 55%, hsl(var(--tile-h, 208) 78% 40%) 100%);
+  box-shadow: 0 6px 0 hsl(var(--tile-h, 208) 70% 26%), 0 12px 16px rgba(0, 0, 0, 0.3),
+    inset 0 2px 0 rgba(255, 255, 255, 0.45), inset 0 -6px 10px rgba(0, 30, 80, 0.22);
+}
+
+.match-card.zh .tile-badge {
+  background: rgba(255, 255, 255, 0.28);
   color: #fff;
-  border-color: var(--brand, #1f5f66);
+}
+
+.match-card.zh .tile-text {
+  text-shadow: 0 1px 2px rgba(0, 25, 70, 0.45);
 }
 
 .match-card:hover:not(:disabled):not(.gone) {
-  transform: translateY(-2px);
+  transform: translateY(-3px);
+  filter: brightness(1.06);
+}
+
+.match-card:active:not(:disabled):not(.gone) {
+  transform: translateY(3px);
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.35), inset 0 2px 0 rgba(255, 255, 255, 0.35);
 }
 
 .match-card.selected {
-  box-shadow: 0 0 0 3px #f59e0b;
-  transform: translateY(-2px);
+  transform: translateY(-3px) scale(1.03);
+  box-shadow: 0 0 0 4px #ffd54a, 0 0 22px 4px rgba(255, 213, 74, 0.75),
+    0 8px 0 rgba(0, 0, 0, 0.3);
 }
 
 .match-card.wrong {
-  background: #fdecea;
-  border-color: #d9534f;
-  color: #b91c1c;
+  background: linear-gradient(180deg, #ff8a80, #d9534f);
+  color: #fff;
   animation: tile-shake 0.35s ease;
 }
 
 .match-card.gone {
   opacity: 0;
-  transform: scale(0.4) rotate(8deg);
+  transform: scale(0.3) rotate(14deg);
   pointer-events: none;
 }
 
 .match-card.layer-up {
-  border-color: #c25b3b;
-  box-shadow: 0 0 0 2px #c25b3b40;
+  outline: 2px solid rgba(255, 255, 255, 0.35);
+  outline-offset: -2px;
 }
 
 @keyframes tile-shake {
   0%, 100% { transform: translateX(0); }
-  25% { transform: translateX(-4px); }
-  75% { transform: translateX(4px); }
-}
-</style>
+  25% { transform: translateX(-5px); }
+  75% { transform: translateX(5px); }
+}</style>
