@@ -4,6 +4,7 @@ import { api as rawApi, type ApiRequestInit } from '../api';
 import { currentUser, refreshSession } from '../lib/session';
 import { extractPdfText } from '../lib/pdfText';
 import { recognizeImage } from '../lib/ocr';
+import { parseVocabImportText } from '../lib/vocabImportParse';
 
 interface SubjectDto {
   id: string;
@@ -789,71 +790,9 @@ async function loadVocabCategories(): Promise<void> {
   }
 }
 
-/** 解析一行：支持逗号 / Tab / 中文逗号 / 竖线分隔，支持双引号包住含逗号的字段 */
-function splitVocabLine(line: string): string[] {
-  const out: string[] = [];
-  let cur = '';
-  let quoted = false;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i]!;
-    if (quoted) {
-      if (ch === '"') {
-        if (line[i + 1] === '"') {
-          cur += '"';
-          i += 1;
-        } else {
-          quoted = false;
-        }
-      } else {
-        cur += ch;
-      }
-    } else if (ch === '"') {
-      quoted = true;
-    } else if (ch === ',' || ch === '\t' || ch === '，' || ch === '|') {
-      out.push(cur.trim());
-      cur = '';
-    } else {
-      cur += ch;
-    }
-  }
-  out.push(cur.trim());
-  return out;
-}
-
-type VocabImportItem = { term_en: string; term_zh?: string; definition_en?: string; definition_zh?: string; ipa?: string };
-
-/** 把文本框内容解析成词条：若首行是表头（含 term_en / word / 英文）则按表头列映射 */
-function parseVocabImportText(text: string): VocabImportItem[] {
-  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  if (lines.length === 0) return [];
-  const header = splitVocabLine(lines[0]!).map((cell) => cell.toLowerCase());
-  const hasHeader = header.some((cell) => ['term_en', 'word', 'english', '英文', '单词'].includes(cell));
-  const col = { en: 0, zh: 1, defEn: -1, defZh: -1, ipa: -1 };
-  let start = 0;
-  if (hasHeader) {
-    start = 1;
-    col.en = header.findIndex((h) => ['term_en', 'word', 'english', '英文', '单词'].includes(h));
-    col.zh = header.findIndex((h) => ['term_zh', 'meaning', 'translation', '中文', '释义'].includes(h));
-    col.defEn = header.findIndex((h) => ['definition_en', 'definition'].includes(h));
-    col.defZh = header.findIndex((h) => ['definition_zh', 'definition_cn'].includes(h));
-    col.ipa = header.findIndex((h) => h === 'ipa');
-    if (col.en < 0) col.en = 0;
-  }
-  const items: VocabImportItem[] = [];
-  for (let i = start; i < lines.length; i += 1) {
-    const cells = splitVocabLine(lines[i]!);
-    const en = cells[col.en]?.trim() ?? '';
-    if (!en) continue;
-    const item: VocabImportItem = { term_en: en };
-    const zh = col.zh >= 0 ? cells[col.zh]?.trim() : '';
-    if (zh) item.term_zh = zh;
-    if (col.defEn >= 0 && cells[col.defEn]?.trim()) item.definition_en = cells[col.defEn]!.trim();
-    if (col.defZh >= 0 && cells[col.defZh]?.trim()) item.definition_zh = cells[col.defZh]!.trim();
-    if (col.ipa >= 0 && cells[col.ipa]?.trim()) item.ipa = cells[col.ipa]!.trim();
-    items.push(item);
-  }
-  return items;
-}
+/** 每批最多发送的条数（后端单次上限是 2000，这里分批发送，总条数不受限） */
+const VOCAB_IMPORT_BATCH = 200;
+const vocabImportItems = computed(() => parseVocabImportText(vocabImportText.value));
 
 async function onVocabImportFile(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement;
@@ -866,15 +805,15 @@ async function onVocabImportFile(event: Event): Promise<void> {
     if (name.endsWith('.pdf') || file.type === 'application/pdf') {
       const text = await extractPdfText(await file.arrayBuffer());
       vocabImportText.value = text;
-      vocabImportResult.value = `PDF 已提取文本（${text.length} 字），请检查后再导入。`;
+      vocabImportResult.value = `PDF 已提取文本（${text.length} 字），解析到 ${vocabImportItems.value.length} 条，请核对下方预览后再导入。`;
     } else if (file.type.startsWith('image/')) {
       const result = await recognizeImage(file, () => undefined);
       vocabImportText.value = result.text;
-      vocabImportResult.value = `图片 OCR 完成（置信度 ${Math.round(result.confidence)}%），请检查后再导入。`;
+      vocabImportResult.value = `图片 OCR 完成（置信度 ${Math.round(result.confidence)}%），解析到 ${vocabImportItems.value.length} 条，请核对下方预览后再导入。`;
     } else {
       const text = await file.text();
       vocabImportText.value = text;
-      vocabImportResult.value = `已读取文件（${text.length} 字），请检查后再导入。`;
+      vocabImportResult.value = `已读取文件（${text.length} 字），解析到 ${vocabImportItems.value.length} 条，请核对下方预览后再导入。`;
     }
   } catch (e) {
     vocabImportResult.value = `文件解析失败：${e instanceof Error ? e.message : '未知错误'}`;
@@ -890,29 +829,40 @@ async function importVocab(): Promise<void> {
     vocabImportResult.value = '导入失败：请填写或选择导入分类。';
     return;
   }
-  const items = parseVocabImportText(vocabImportText.value);
+  const items = vocabImportItems.value;
   if (items.length === 0) {
-    vocabImportResult.value = '导入失败：没有解析到词条，请检查文本格式（每行：英文,中文释义）。';
+    vocabImportResult.value = '导入失败：没有解析到词条，请检查文本格式（每行：英文 中文释义，或 英文,中文释义）。';
     return;
   }
   vocabImportBusy.value = true;
   vocabImportResult.value = '';
+  let created = 0;
+  let skippedExisting = 0;
+  let skippedInvalid = 0;
   try {
-    const data = await api<{ created: number; skipped_existing: number; skipped_invalid: number }>('/admin/vocab/import', {
-      method: 'POST',
-      json: {
-        category,
-        subject_code: vocabImportSubject.value || undefined,
-        status: vocabImportStatus.value,
-        items,
-      },
-    });
-    vocabImportResult.value = `导入完成：新增 ${data.created} 条，已存在跳过 ${data.skipped_existing} 条，无效跳过 ${data.skipped_invalid} 条。`;
+    // 分批发送，总条数不受后端单次上限限制
+    for (let i = 0; i < items.length; i += VOCAB_IMPORT_BATCH) {
+      const chunk = items.slice(i, i + VOCAB_IMPORT_BATCH);
+      vocabImportResult.value = `导入中… 第 ${i + 1}–${i + chunk.length} 条 / 共 ${items.length} 条`;
+      const data = await api<{ created: number; skipped_existing: number; skipped_invalid: number }>('/admin/vocab/import', {
+        method: 'POST',
+        json: {
+          category,
+          subject_code: vocabImportSubject.value || undefined,
+          status: vocabImportStatus.value,
+          items: chunk,
+        },
+      });
+      created += data.created;
+      skippedExisting += data.skipped_existing;
+      skippedInvalid += data.skipped_invalid;
+    }
+    vocabImportResult.value = `导入完成：新增 ${created} 条，已存在跳过 ${skippedExisting} 条，无效跳过 ${skippedInvalid} 条。`;
     if (!vocabCategories.value.includes(category)) vocabCategories.value = [...vocabCategories.value, category].sort();
-    if (data.created > 0) vocabImportText.value = '';
+    if (created > 0) vocabImportText.value = '';
     await loadVocab();
   } catch (e) {
-    vocabImportResult.value = `导入失败：${e instanceof Error ? e.message : '未知错误'}`;
+    vocabImportResult.value = `导入失败（已导入 ${created} 条）：${e instanceof Error ? e.message : '未知错误'}`;
   } finally {
     vocabImportBusy.value = false;
   }
@@ -2560,7 +2510,7 @@ onMounted(() => {
         </button>
         <template v-if="expandedSections['v-import']">
           <p class="small muted">
-            支持 TXT / CSV / PDF / 图片 OCR。每行一个词条：英文,中文释义（也支持 Tab 分隔；CSV 可带表头 term_en,term_zh,definition_en,definition_zh,ipa）。导入分类可直接输入新名称。
+            支持 TXT / CSV / PDF / 图片 OCR。支持两种写法：① 每行一条：英文,中文释义（或 Tab 分隔；CSV 可带表头 term_en,term_zh,definition_en,definition_zh,ipa）；② PDF 词表：英文 中文 或 英文 / 中文，多对用 / 隔开（如 base / collector / 基极 / 集电极 会拆成两条）；中文后面的英文解释会存为英文释义。页码、页眉、纯英文段落会自动跳过。导入会分批发送，不限总条数。导入分类可直接输入新名称。
           </p>
           <div class="form-grid">
             <label>
@@ -2591,9 +2541,21 @@ onMounted(() => {
           </div>
           <p v-if="vocabCategories.length > 0" class="small muted">已有分类：{{ vocabCategories.join('、') }}</p>
           <label class="block">
-            词条文本（每行：英文,中文释义）
+            词条文本（每行：英文,中文释义；或从 PDF 提取后直接核对）
             <textarea v-model="vocabImportText" class="input textarea big" placeholder="abiotic factor,非生物因素&#10;biodiversity,生物多样性" />
           </label>
+          <div v-if="vocabImportItems.length > 0" class="vocab-import-preview">
+            <p class="small">
+              解析结果：<strong>{{ vocabImportItems.length }}</strong> 条（下面预览前 {{ Math.min(10, vocabImportItems.length) }} 条，请确认英文词、中文释义、英文解释是否一一对应）
+            </p>
+            <ul class="small">
+              <li v-for="(item, i) in vocabImportItems.slice(0, 10)" :key="i">
+                <strong>{{ item.term_en }}</strong>
+                <span class="muted"> → {{ item.term_zh || '（无中文）' }}</span>
+                <span v-if="item.definition_en" class="muted"> ｜ 英释：{{ item.definition_en }}</span>
+              </li>
+            </ul>
+          </div>
           <div class="btn-row">
             <button class="btn primary" type="button" :disabled="vocabImportBusy" @click="importVocab">{{ vocabImportBusy ? '导入中…' : '导入词汇' }}</button>
           </div>
@@ -2972,5 +2934,28 @@ onMounted(() => {
   white-space: nowrap;
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.18);
   z-index: 65;
+}
+
+.vocab-import-preview {
+  margin: 8px 0 10px;
+  padding: 8px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: #f7fafb;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.vocab-import-preview p {
+  margin: 0 0 6px;
+}
+
+.vocab-import-preview ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.vocab-import-preview li {
+  margin: 2px 0;
 }
 </style>
