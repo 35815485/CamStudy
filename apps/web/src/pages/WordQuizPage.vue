@@ -75,6 +75,11 @@ const wrongRevealTimer = ref<ReturnType<typeof setTimeout> | null>(null);
 const CATCHUP_NEED = 3;
 const catchupCorrect = ref(0);
 
+/** 当前能不能提交答案：第一次作答，或者答对后还需要再拼/再选 */
+const canAnswer = computed(
+  () => feedback.value === 'idle' || (feedback.value === 'correct' && catchupCorrect.value < CATCHUP_NEED),
+);
+
 function shuffle<T>(list: T[]): T[] {
   const copy = [...list];
   for (let i = copy.length - 1; i > 0; i -= 1) {
@@ -285,7 +290,7 @@ function clearWrongReveal(): void {
 
 function submitAnswer(value: string | null): void {
   const question = current.value;
-  if (!question || feedback.value !== 'idle') return;
+  if (!question || !canAnswer.value) return;
   const raw = (value ?? '').trim();
   if (question.type === 'spell' && raw.length === 0) return;
   const norm = (text: string) => text.replace(/\s+/g, ' ').toLowerCase();
@@ -294,9 +299,11 @@ function submitAnswer(value: string | null): void {
     : raw === question.answer;
   selected.value = raw;
   if (isCorrect) {
-    correctCount.value += 1;
+    if (feedback.value !== 'correct') correctCount.value += 1;
     feedback.value = 'correct';
     catchupCorrect.value += 1;
+    // 答对后自动清空输入框（还要再拼时可以直接重新输入）
+    if (question.type === 'spell') input.value = '';
     if (mode.value === 'wrong' && wrongBank.value.some((item) => item.id === question.word.id)) {
       removeWrongWord(question.word.id);
       wrongRemovedCount.value += 1;
@@ -333,9 +340,9 @@ function nextQuestion(): void {
 
 function onEnter(): void {
   if (phase.value !== 'quiz') return;
-  if (feedback.value === 'idle') {
-    if (current.value?.type === 'spell') submitAnswer(input.value);
-  } else if (feedback.value === 'correct' && catchupCorrect.value >= CATCHUP_NEED) {
+  if (canAnswer.value) {
+    if (current.value?.type === 'spell' && input.value.trim()) submitAnswer(input.value);
+  } else if (feedback.value === 'correct') {
     nextQuestion();
   }
 }
@@ -529,13 +536,13 @@ onMounted(() => {
           autocapitalize="off"
           spellcheck="false"
           placeholder="请输入英文单词"
-          :disabled="feedback !== 'idle'"
+          :disabled="!canAnswer"
           @keyup.enter="onEnter"
         />
         <button
           class="btn primary"
           type="button"
-          :disabled="feedback !== 'idle' || input.trim().length === 0"
+          :disabled="!canAnswer || input.trim().length === 0"
           @click="submitAnswer(input)"
         >提交</button>
       </div>
@@ -551,7 +558,7 @@ onMounted(() => {
             wrong: feedback === 'wrong' && option === selected,
           }"
           type="button"
-          :disabled="feedback !== 'idle' || wrongReveal"
+          :disabled="!canAnswer || wrongReveal"
           @click="submitAnswer(option)"
         >{{ option }}</button>
       </div>
@@ -563,17 +570,11 @@ onMounted(() => {
         <p v-if="wrongReveal" class="small quiz-bad">
           答错显示正确答案，{{ 5 }} 秒后消失；再连续答对 {{ CATCHUP_NEED }} 次才可进入下一题（已连续对 {{ catchupCorrect }} 次）
         </p>
+        <p v-if="feedback === 'correct' && catchupCorrect < CATCHUP_NEED" class="small muted">
+          {{ current.type === 'spell' ? `再拼对 ${CATCHUP_NEED - catchupCorrect} 次继续（已连续对 ${catchupCorrect} 次）` : `再选对 ${CATCHUP_NEED - catchupCorrect} 次继续（已连续对 ${catchupCorrect} 次）` }}
+        </p>
         <button
-          v-if="feedback === 'correct' && catchupCorrect < CATCHUP_NEED"
-          class="btn ghost"
-          type="button"
-          :disabled="input.trim().length === 0"
-          @click="submitAnswer(input)"
-        >
-          再答对 {{ CATCHUP_NEED - catchupCorrect }} 次继续
-        </button>
-        <button
-          v-else
+          v-if="feedback === 'wrong' || (feedback === 'correct' && catchupCorrect >= CATCHUP_NEED)"
           class="btn primary"
           type="button"
           @click="nextQuestion"
@@ -719,8 +720,9 @@ strong.quiz-prompt-text {
 }
 
 .quiz-input {
-  flex: 1;
-  min-width: 220px;
+  flex: 0 1 320px;
+  width: 320px;
+  max-width: 100%;
   font-size: 1.1rem;
 }
 
