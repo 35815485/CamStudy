@@ -41,10 +41,7 @@ jobs:
           wranglerVersion: "4.80.0"
           packageManager: npm
           RESET_D1: "false"
-          # 明确用 4.80.0（行为与本地 sqlite 3.45 一致）
-          packageManager: npm
           # wrangler secret bulk 会创建 Worker 并设置 secrets
-          packageManager: npm
           secrets: SESSION_SECRET
         env:
           RESET_D1: "false"
@@ -74,7 +71,6 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: apps/api
-          # 用 4.80.0，行为与本地 sqlite 3.45 一致
           wranglerVersion: "4.80.0"
           packageManager: npm
           command: d1 migrations apply camstudy --remote
