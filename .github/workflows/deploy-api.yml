@@ -41,6 +41,14 @@ jobs:
         env:
           SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
 
+      - name: Apply D1 migrations
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: apps/api
+          command: d1 migrations apply camstudy --remote
+
       - name: Deploy Worker
         uses: cloudflare/wrangler-action@v4
         with:
