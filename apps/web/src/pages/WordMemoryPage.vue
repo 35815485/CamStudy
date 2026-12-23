@@ -126,7 +126,6 @@ function endCards(): void {
 function flipCard2(): void {
   if (!currentCard.value || cardDone.value || spellOpen.value) return;
   cardFlipped.value = !cardFlipped.value;
-  if (cardFlipped.value) pronounce(currentCard.value);
 }
 
 function advanceCard(known: boolean): void {
@@ -501,7 +500,7 @@ onUnmounted(() => {
   <section class="page word-memory">
     <h1>单词记忆</h1>
     <p class="muted small">
-      趣味游戏记单词。卡片速记：点击翻面并朗读，点「记住了」必须连续拼对 {{ SPELL_OK_NEED }} 次才算记住。消消乐配对：点一张英文和对应中文，配对成功就消掉，每隔一段时间自动生成新组合、层层向上升。祖玛消除：炮口是英文单词，球上是中文或英文，打中对应球才消除，打错则球数增加。
+      趣味游戏记单词。卡片速记：点击翻面，点「记住了」必须连续拼对 {{ SPELL_OK_NEED }} 次才算记住。消消乐配对：点一张英文和对应中文，配对成功就消掉，每隔一段时间自动生成新组合、层层向上升。祖玛消除：炮口是英文单词，球上是中文或英文，打中对应球才消除，打错则球数增加。
     </p>
 
     <div class="card">
@@ -561,7 +560,7 @@ onUnmounted(() => {
             <span class="flip-face flip-front">
               <strong>{{ currentCard.term_en }}</strong>
               <em v-if="currentCard.ipa" class="small">{{ currentCard.ipa }}</em>
-              <em class="small">🔊 点击卡片翻面并朗读</em>
+              <em class="small">点击卡片翻面</em>
             </span>
             <span class="flip-face flip-back">
               <strong>{{ zhOf(currentCard) }}</strong>
@@ -573,7 +572,6 @@ onUnmounted(() => {
 
         <div v-if="!spellOpen" class="mem-actions">
           <PlayButton :text="currentCard.term_en" :audio-url="currentCard.audio_url ?? null" />
-          <button class="btn ghost" type="button" @click="flipCard2">{{ cardFlipped ? '看英文' : '翻面看中文' }}</button>
           <button class="btn primary" type="button" @click="openSpellCheck">记住了（拼写验证）</button>
           <button
             v-if="cardRunning"
@@ -623,7 +621,7 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <p class="small muted">点击卡片或「发音」按钮会朗读英文；点「记住了」后需连续拼对 {{ SPELL_OK_NEED }} 次才计入记住。</p>
+        <p class="small muted">点击卡片只翻面；点「发音」按钮会朗读英文；点「记住了」后需连续拼对 {{ SPELL_OK_NEED }} 次才计入记住。</p>
       </template>
       <template v-else-if="cardDone">
         <div class="mem-win">

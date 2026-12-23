@@ -279,8 +279,9 @@ onMounted(() => {
         <span>{{ group.code }}（{{ group.items.length }}）</span>
       </button>
       <div v-if="expandedGroups[group.code]" class="vocab-grid">
-        <div v-for="term in group.items" :key="term.id" class="card vocab-card">
+        <div v-for="(term, index) in group.items" :key="term.id" class="card vocab-card">
         <div class="vocab-head">
+          <span class="vocab-index">{{ index + 1 }}.</span>
           <strong>{{ term.term_en }}</strong>
           <span v-if="term.ipa" class="ipa">{{ term.ipa }}</span>
           <span v-if="term.subject_code" class="chip small">{{ term.subject_code }}</span>
@@ -353,6 +354,12 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.vocab-index {
+  color: var(--muted, #6b7280);
+  font-weight: 600;
+  margin-right: 2px;
+}
+
 .vocab-group-toggle {
   display: flex;
   align-items: center;

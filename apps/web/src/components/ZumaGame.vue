@@ -135,9 +135,9 @@ function buildPath(): void {
   pathLen = 0;
   if (!w || !h) return;
   const cx = w * 0.5;
-  const cy = h * 0.4;
+  const cy = h * 0.36;
   const rx0 = w * 0.45;
-  const ry0 = h * 0.31;
+  const ry0 = h * 0.27;
   const rx1 = w * 0.1;
   const ry1 = h * 0.09;
   const N = 420;
@@ -351,7 +351,7 @@ function endGame(): void {
 
 function shooterPos(): { x: number; y: number } {
   const r = ballRadius();
-  // 炮台贴着画面底部，炮弹离上面的球链更远一些
+  // 炮台在画面底部，球道整体上移，让炮台离球链更远一些
   return { x: stageW.value / 2, y: stageH.value - Math.max(40, r * 1.75) };
 }
 

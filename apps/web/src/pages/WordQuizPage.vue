@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { api } from '../api';
 import { speak } from '../lib/speech';
+import { currentUser } from '../lib/session';
 
 interface SubjectDto {
   id: string;
@@ -54,6 +55,10 @@ const useTranslate = ref(true);
 
 /** 错词库（按科目保存在浏览器 localStorage） */
 const wrongBank = ref<WordItem[]>([]);
+/** 错词连续答对次数（连续答对 WRONG_STREAK_NEED 次后自动移出错词库） */
+const wrongStreak = ref<Record<string, number>>({});
+const WRONG_STREAK_NEED = 3;
+const isAdmin = computed(() => currentUser.value?.role === 'admin');
 
 /** 答题状态 */
 const phase = ref<Phase>('setup');
@@ -102,9 +107,29 @@ function wrongKey(): string {
   return `camstudy_word_wrong_${subjectCode.value}`;
 }
 
+function streakKey(): string {
+  return `camstudy_word_wrong_streak_${subjectCode.value}`;
+}
+
 function loadWrongBank(): void {
   wrongBank.value = [];
+  wrongStreak.value = {};
   if (!subjectCode.value) return;
+  try {
+    const rawStreak = localStorage.getItem(streakKey());
+    if (rawStreak) {
+      const parsedStreak = JSON.parse(rawStreak) as unknown;
+      if (parsedStreak && typeof parsedStreak === 'object' && !Array.isArray(parsedStreak)) {
+        const map: Record<string, number> = {};
+        for (const [key, value] of Object.entries(parsedStreak as Record<string, unknown>)) {
+          if (typeof value === 'number' && value > 0) map[key] = value;
+        }
+        wrongStreak.value = map;
+      }
+    }
+  } catch {
+    wrongStreak.value = {};
+  }
   try {
     const raw = localStorage.getItem(wrongKey());
     if (!raw) return;
@@ -125,6 +150,7 @@ function saveWrongBank(): void {
   if (!subjectCode.value) return;
   try {
     localStorage.setItem(wrongKey(), JSON.stringify(wrongBank.value));
+    localStorage.setItem(streakKey(), JSON.stringify(wrongStreak.value));
   } catch {
     // localStorage 不可用时仅影响错词库持久化
   }
@@ -304,12 +330,24 @@ function submitAnswer(value: string | null): void {
     catchupCorrect.value += 1;
     // 答对后自动清空输入框（还要再拼时可以直接重新输入）
     if (question.type === 'spell') input.value = '';
-    if (mode.value === 'wrong' && wrongBank.value.some((item) => item.id === question.word.id)) {
-      removeWrongWord(question.word.id);
-      wrongRemovedCount.value += 1;
+    if (wrongBank.value.some((item) => item.id === question.word.id)) {
+      const streak = (wrongStreak.value[question.word.id] ?? 0) + 1;
+      if (streak >= WRONG_STREAK_NEED) {
+        removeWrongWord(question.word.id);
+        delete wrongStreak.value[question.word.id];
+        saveWrongBank();
+        wrongRemovedCount.value += 1;
+      } else {
+        wrongStreak.value = { ...wrongStreak.value, [question.word.id]: streak };
+        saveWrongBank();
+      }
     }
   } else {
     feedback.value = 'wrong';
+    if (wrongStreak.value[question.word.id]) {
+      delete wrongStreak.value[question.word.id];
+      saveWrongBank();
+    }
     wrongReveal.value = true;
     catchupCorrect.value = 0;
     if (wrongRevealTimer.value) clearTimeout(wrongRevealTimer.value);
@@ -448,6 +486,9 @@ onMounted(() => {
           <span v-if="words.length > 0" class="small muted range-hint">
             共 {{ words.length }} 词，当前范围 {{ rangeCount }} 词（按词汇列表顺序）
           </span>
+          <button class="btn primary" type="button" :disabled="!canStart" @click="startQuiz">
+            开始考核{{ canStart ? `（${plannedCount} 题）` : '' }}
+          </button>
         </div>
         <p v-if="words.length > 0 && !rangeValid" class="small quiz-bad">
           范围无效：需满足 1 ≤ 从 ≤ 到 ≤ {{ words.length }}。
@@ -461,12 +502,7 @@ onMounted(() => {
         </div>
         <p v-if="!anyType" class="small quiz-bad">至少选择一个考察层次。</p>
 
-        <div class="quiz-actions">
-          <button class="btn primary" type="button" :disabled="!canStart" @click="startQuiz">
-            开始考核{{ canStart ? `（${plannedCount} 题）` : '' }}
-          </button>
-          <span class="small muted">每个词按所选层次各出一题。</span>
-        </div>
+        <p class="small muted">每个词按所选层次各出一题。</p>
       </div>
 
       <!-- 错词库 -->
@@ -477,13 +513,13 @@ onMounted(() => {
             <button class="btn primary" type="button" :disabled="wrongBank.length === 0" @click="startWrongQuiz">
               练习错词
             </button>
-            <button class="btn ghost" type="button" :disabled="wrongBank.length === 0" @click="clearWrongBank">
+            <button v-if="isAdmin" class="btn ghost" type="button" :disabled="wrongBank.length === 0" @click="clearWrongBank">
               清空错词库
             </button>
           </div>
         </div>
         <p class="small muted">
-          考核中答错的单词会自动进入错词库。练习错词时答对即可移出错词库，反复记忆直到掌握。
+          考核中答错的单词会自动进入错词库。单词连续答对 {{ WRONG_STREAK_NEED }} 次会自动移出错词库。
         </p>
         <ul v-if="wrongBank.length > 0" class="plain-list wrong-list">
           <li v-for="word in wrongBank" :key="word.id" class="small">
@@ -590,7 +626,7 @@ onMounted(() => {
         <h2>考核完成 · 正确率 {{ accuracy }}%</h2>
         <p class="small muted">共 {{ questions.length }} 题，答对 {{ correctCount }} 题。</p>
         <p v-if="mode === 'wrong'" class="small">
-          错词练习：本次掌握并移出错词库 {{ wrongRemovedCount }} 词，错词库剩余 {{ wrongBank.length }} 词。
+          错词练习：本次连续答对 {{ WRONG_STREAK_NEED }} 次并移出错词库 {{ wrongRemovedCount }} 词，错词库剩余 {{ wrongBank.length }} 词。
         </p>
         <p v-else-if="wrongReviewWords.length > 0" class="small">
           答错的 {{ wrongReviewWords.length }} 个词已加入错词库，可反复练习。

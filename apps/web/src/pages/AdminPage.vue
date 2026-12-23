@@ -2385,11 +2385,6 @@ onMounted(() => {
 
       <div v-if="isQuestionTab('new')">
       <div class="card">
-        <button class="card-toggle" type="button" @click="toggleSection('q-new')">
-          <span>{{ expandedSections['q-new'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">新建题目</span>
-        </button>
-        <template v-if="expandedSections['q-new']">
         <div class="form-grid">
           <label>
             科目
@@ -2472,20 +2467,13 @@ onMounted(() => {
         <div class="btn-row">
           <button class="btn primary" type="button" @click="createQuestion">创建题目</button>
         </div>
-        </template>
       </div>
-
       </div>
 
       <!-- 新建题目 TAB 结束 -->
 
       <div v-if="isQuestionTab('import')">
       <div class="card">
-        <button class="card-toggle" type="button" @click="toggleSection('q-import')">
-          <span>{{ expandedSections['q-import'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">导入题库</span>
-        </button>
-        <template v-if="expandedSections['q-import']">
         <p class="small muted">
           四种入口：导入 PDF、导入图片 OCR、导入 Excel、导入网址解析。所有入口只产出待发布草稿，审核通过才进题库。
         </p>
@@ -2572,7 +2560,6 @@ onMounted(() => {
               </div>
             </div>
           </template>
-        </template>
       </div>
       </div>
 
@@ -2580,11 +2567,6 @@ onMounted(() => {
 
       <div v-if="isQuestionTab('paper')">
       <div class="card">
-        <button class="card-toggle" type="button" @click="toggleSection('p-fetch')">
-          <span>{{ expandedSections['p-fetch'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">真题抓取</span>
-        </button>
-        <template v-if="expandedSections['p-fetch']">
         <p class="small muted">
           版权红线：禁止自动批量抓取。这里只支持管理员逐份手动触发；必须勾选合规声明；每次抓取写入
           paper_fetch_jobs（操作人 / 时间 / URL / R2 key / hash / 声明），原文仅管理员可取，可一键删除。
@@ -2618,7 +2600,6 @@ onMounted(() => {
           </button>
           <button class="btn ghost" type="button" @click="loadPapers">刷新留痕</button>
         </div>
-        </template>
       </div>
 
       <div class="card">
@@ -2649,11 +2630,6 @@ onMounted(() => {
       <!-- 审核管理 TAB 开始 -->
       <div v-if="isQuestionTab('review')">
       <div class="card">
-        <button class="card-toggle" type="button" @click="toggleSection('q-pending')">
-          <span>{{ expandedSections['q-pending'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">审核题目（{{ pendingQuestions.length }}）</span>
-        </button>
-        <template v-if="expandedSections['q-pending']">
           <div class="tabs question-subject-tabs">
             <button class="tab" type="button" :class="{ active: questionSubjectFor() === 'all' }" @click="questionSubjectTab = 'all'">全部学科（{{ pendingQuestions.length }}）</button>
             <button
@@ -2746,7 +2722,6 @@ onMounted(() => {
             </template>
           </div>
           </template>
-        </template>
       </div>
       <!-- 审核管理 TAB 结束 -->
       </div>
