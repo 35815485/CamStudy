@@ -32,7 +32,8 @@ interface VocabTerm {
 }
 
 const terms = ref<VocabTerm[]>([]);
-const keyword = ref('');
+const subjectCode = ref('');
+const subjects = ref<Array<{ code: string; name_en: string | null }>>([]);
 const loading = ref(false);
 const error = ref('');
 const message = ref('');
@@ -95,12 +96,21 @@ function showToast(text: string, kind: 'ok' | 'error' = 'ok'): void {
   toastTimer = setTimeout(() => { toast.value = null; }, 3200);
 }
 
+async function loadSubjects(): Promise<void> {
+  try {
+    const data = await api<{ subjects: Array<{ code: string; name_en: string | null }> }>('/subjects');
+    subjects.value = (data.subjects ?? []).map((item) => ({ code: item.code, name_en: item.name_en ?? null }));
+  } catch {
+    subjects.value = [];
+  }
+}
+
 async function load(): Promise<void> {
   loading.value = true;
   error.value = '';
   try {
     const query = new URLSearchParams();
-    if (keyword.value.trim()) query.set('q', keyword.value.trim());
+    if (subjectCode.value) query.set('subject_code', subjectCode.value);
     const data = await api<{ vocab: VocabTerm[] }>(`/vocab?${query.toString()}`);
     terms.value = data.vocab ?? [];
   } catch (e) {
@@ -183,6 +193,7 @@ function exportCsv(): void {
 }
 
 onMounted(() => {
+  void loadSubjects();
   void load();
   void loadBookmarked();
 });
@@ -197,14 +208,18 @@ onMounted(() => {
     <div class="card">
       <div class="form-grid">
         <label>
-          搜索
-          <input v-model="keyword" class="input" type="search" placeholder="英文或中文" @keyup.enter="load" />
+          科目代码
+          <select v-model="subjectCode" class="input" @change="load">
+            <option value="">全部</option>
+            <option v-for="subject in subjects" :key="subject.code" :value="subject.code">
+              {{ subject.code }}{{ subject.name_en ? ' · ' + subject.name_en : '' }}
+            </option>
+          </select>
         </label>
         <label>
           &nbsp;
           <button class="btn" type="button" :disabled="loading" @click="load">{{ loading ? '加载中…' : '查询' }}</button>
           <button class="btn ghost" type="button" :disabled="terms.length === 0" @click="exportCsv">导出 CSV</button>
-          <RouterLink class="btn ghost" to="/wordbook">🔖 查看生词本</RouterLink>
         </label>
       </div>
       <p v-if="error" class="badge bad">{{ error }}</p>

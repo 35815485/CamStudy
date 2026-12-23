@@ -2415,12 +2415,14 @@ onMounted(() => {
     <p v-if="error" class="badge bad">{{ error }}</p>
 
     <template v-if="tab === 'questions'">
-      <div class="tabs question-tabs">
+      <div class="admin-sub-layout">
+      <nav class="tabs question-tabs admin-sub-tabs" aria-label="题库管理子页签">
         <button class="tab" :class="{ active: questionTab === 'new' }" type="button" @click="questionTab = 'new'">新建题目</button>
         <button class="tab" :class="{ active: questionTab === 'import' }" type="button" @click="questionTab = 'import'">导入题库</button>
         <button class="tab" :class="{ active: questionTab === 'paper' }" type="button" @click="questionTab = 'paper'">真题抓取</button>
         <button class="tab" :class="{ active: questionTab === 'review' }" type="button" @click="questionTab = 'review'">审核管理（{{ pendingQuestions.length }}）</button>
-      </div>
+      </nav>
+      <div class="admin-sub-body">
 
       <div v-if="isQuestionTab('new')">
       <div class="card">
@@ -2764,16 +2766,19 @@ onMounted(() => {
       </div>
       <!-- 审核管理 TAB 结束 -->
       </div>
+      </div></div>
     </template>
 
     <template v-if="tab === 'build'">
-      <div class="tabs build-tabs">
+      <div class="admin-sub-layout">
+      <nav class="tabs build-tabs admin-sub-tabs" aria-label="科目建档子页签">
         <button class="tab" :class="{ active: buildMode === 'index' }" type="button" @click="buildMode = 'index'">代码索引</button>
         <button class="tab" :class="{ active: buildMode === 'main' }" type="button" @click="buildMode = 'main'">大纲知识点提取</button>
         <button class="tab" :class="{ active: buildMode === 'import' }" type="button" @click="buildMode = 'import'">补充知识点提取</button>
         <button class="tab" :class="{ active: buildMode === 'drafts' }" type="button" @click="buildMode = 'drafts'">待发布清单（{{ loDrafts.length }}）</button>
         <button class="tab" :class="{ active: buildMode === 'outline' }" type="button" @click="buildMode = 'outline'">管理知识点</button>
-      </div>
+      </nav>
+      <div class="admin-sub-body">
       <div class="card">
         <template v-if="buildMode === 'index'">
           <p class="small muted">抓取 sitemap 建立代码索引（只建索引，不抓内容，不抓真题）。</p>
@@ -3132,6 +3137,7 @@ onMounted(() => {
         </div>
         </template>
       </div>
+      </div></div>
     </template>
 
     <template v-if="tab === 'ai'">
@@ -3166,13 +3172,15 @@ onMounted(() => {
     </template>
 
     <template v-if="tab === 'vocab'">
-      <div class="tabs vocab-tabs">
+      <div class="admin-sub-layout">
+      <nav class="tabs vocab-tabs admin-sub-tabs" aria-label="词汇管理子页签">
         <button class="tab" :class="{ active: vocabTab === 'extract' }" type="button" @click="setVocabTab('extract')">导入术语</button>
         <button class="tab" :class="{ active: vocabTab === 'import' }" type="button" @click="setVocabTab('import')">导入词汇</button>
         <button class="tab" :class="{ active: vocabTab === 'review' }" type="button" @click="setVocabTab('review')">待校对词条（{{ pendingVocab.length }}）</button>
         <button class="tab" :class="{ active: vocabTab === 'all' }" type="button" @click="setVocabTab('all')">全部词条（{{ allVocab.length }}）</button>
         <button class="tab" :class="{ active: vocabTab === 'delete' }" type="button" @click="setVocabTab('delete')">待删除词条（{{ pendingDeleteRequests.length }}）</button>
-      </div>
+      </nav>
+      <div class="admin-sub-body">
 
       <template v-if="vocabTab === 'extract'">
       <div class="card">
@@ -3478,6 +3486,7 @@ onMounted(() => {
         </div>
         </template>
       </template>
+      </div></div>
     </template>
 
     <template v-if="tab === 'llm'">
@@ -3599,6 +3608,54 @@ onMounted(() => {
 .vocab-tabs {
   margin: 10px 0 12px;
   flex-wrap: wrap;
+}
+
+/* 第二层页签：竖直排列在左侧 */
+.admin-sub-layout {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+.admin-sub-tabs {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  flex: 0 0 190px;
+  width: 190px;
+  margin: 0;
+  position: sticky;
+  top: 12px;
+}
+
+.admin-sub-tabs .tab {
+  border-radius: 8px;
+  text-align: left;
+  padding: 0.5rem 0.9rem;
+  white-space: normal;
+}
+
+.admin-sub-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.admin-sub-body > .card:first-child,
+.admin-sub-body > div:first-child > .card:first-child {
+  margin-top: 0;
+}
+
+@media (max-width: 720px) {
+  .admin-sub-layout {
+    flex-direction: column;
+  }
+  .admin-sub-tabs {
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex-basis: auto;
+    position: static;
+    width: 100%;
+  }
 }
 
 .manage-head {

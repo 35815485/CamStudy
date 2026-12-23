@@ -79,6 +79,7 @@ const running = ref(false);
 const paused = ref(false);
 const ended = ref(false);
 const lost = ref(false);
+const won = ref(false);
 
 const score = ref(0);
 const combo = ref(0);
@@ -89,6 +90,10 @@ const nextLoaded = ref<LoadedBall | null>(null);
 
 let chain: ChainBall[] = [];
 let shots: Shot[] = [];
+/** 本局已经出现过的词 id */
+let appearedTerms = new Set<string>();
+/** 本局已经击中（配对消除）过的词 id */
+let hitTerms = new Set<string>();
 let particles: Particle[] = [];
 let popups: Popup[] = [];
 
@@ -119,7 +124,7 @@ function ballHue(termId: string, kind: Kind): number {
 function ballRadius(): number {
   const m = Math.min(stageW.value, stageH.value);
   // 4 圈轨道需要更小的球，否则圈与圈会重叠
-  return Math.max(12, Math.min(40, Math.round(m / 24)));
+  return Math.max(12, Math.min(40, Math.round(m / 25)));
 }
 
 function spacingPx(): number {
@@ -136,10 +141,10 @@ function buildPath(): void {
   pathLen = 0;
   if (!w || !h) return;
   const cx = w * 0.5;
-  // 球道整体放大：外圈上沿 0.05h、下沿 0.83h，向内收到 4.1 圈，炮台仍在底部
-  const cy = h * 0.44;
+  // 球道整体放大：外圈上沿约 0.06h、下沿约 0.80h，向内收到 4.1 圈，底部给炮台留出空间
+  const cy = h * 0.43;
   const rx0 = w * 0.40;
-  const ry0 = h * 0.39;
+  const ry0 = h * 0.37;
   const rx1 = w * 0.05;
   const ry1 = h * 0.015;
   const N = 420;
@@ -289,6 +294,7 @@ function spawnWave(): void {
   chain = buildChain(count);
   chain.forEach((b, i) => {
     b.s = 0.01 + i * spacingF;
+    appearedTerms.add(b.termId);
   });
   shots = [];
   loaded.value = pickLoaded();
@@ -305,12 +311,20 @@ function spawnWave(): void {
 
 /* ================= 控制 ================= */
 
+function allWordsDone(): boolean {
+  const pool = props.words.filter((w) => w.term_en.trim().length > 0 && zhOf(w).length > 0);
+  return pool.length > 0 && pool.every((w) => appearedTerms.has(w.id) && hitTerms.has(w.id));
+}
+
 function startGame(): void {
   if (!props.subjectCode || props.words.length < MIN_WORDS) return;
   syncZumaSize?.();
   buildPath();
   chain = [];
   shots = [];
+  appearedTerms = new Set<string>();
+  hitTerms = new Set<string>();
+  won.value = false;
   particles = [];
   popups = [];
   score.value = 0;
@@ -424,6 +438,8 @@ function spawnBurst(x: number, y: number, kind: Kind, termId: string): void {
 
 function popPair(a: ChainBall, b: ChainBall): void {
   const r = ballRadius();
+  hitTerms.add(a.termId);
+  hitTerms.add(b.termId);
   chain = chain.filter((c) => c.id !== a.id && c.id !== b.id);
   combo.value = Math.min(9, combo.value + 1);
   comboTimer = COMBO_WINDOW;
@@ -500,6 +516,7 @@ function insertShot(shot: Shot): void {
     s: newS,
   };
   chain.splice(idx, 0, newBall);
+  appearedTerms.add(newBall.termId);
 
   // 把前面的球往前推，保持不重叠
   for (let i = idx + 1; i < chain.length; i += 1) {
@@ -596,8 +613,17 @@ function tick(dt: number): void {
       paused.value = false;
     }
   } else if (wave.value >= 1) {
-    score.value += WAVE_BONUS;
-    spawnWave();
+    if (allWordsDone()) {
+      // 所有单词都出现过且都击中过：不再出新波次，本局通关
+      score.value += WAVE_BONUS;
+      won.value = true;
+      ended.value = true;
+      running.value = false;
+      paused.value = false;
+    } else {
+      score.value += WAVE_BONUS;
+      spawnWave();
+    }
   }
 
   // 5. 粒子 / 飘字
@@ -977,7 +1003,7 @@ function draw(ctx: CanvasRenderingContext2D): void {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#ffffff';
     ctx.font = '800 26px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText(lost.value ? '终点失守' : '游戏结束', w / 2, h / 2 - 22);
+    ctx.fillText(won.value ? '通关！所有单词都击中过了' : lost.value ? '终点失守' : '游戏结束', w / 2, h / 2 - 22);
     ctx.fillStyle = '#ffe14d';
     ctx.font = '700 18px system-ui, sans-serif';
     ctx.fillText(`得分 ${score.value} · 第 ${wave.value} 波`, w / 2, h / 2 + 14);
@@ -1242,8 +1268,8 @@ const waveLabel = computed(() => (wave.value > 0 ? `第 ${wave.value} 波` : '-'
   background: #0a1626;
   border-radius: 14px;
   overflow: hidden;
-  aspect-ratio: 16 / 9;
-  min-height: 360px;
+  aspect-ratio: 4 / 3;
+  min-height: 420px;
   border: 1px solid var(--border);
   cursor: crosshair;
 }

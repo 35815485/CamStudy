@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { api } from '../api';
+import { downloadCsv } from '../lib/csv';
 import PlayButton from '../components/PlayButton.vue';
 
 interface BookmarkTerm {
@@ -18,6 +19,10 @@ interface BookmarkTerm {
 }
 
 const terms = ref<BookmarkTerm[]>([]);
+const subjects = ref<Array<{ code: string; name_en: string | null }>>([]);
+const subjectCode = ref('');
+/** 点「查询」后才生效的科目筛选 */
+const appliedCode = ref('');
 const loading = ref(false);
 const error = ref('');
 const toast = ref<{ text: string; kind: 'ok' | 'error' } | null>(null);
@@ -28,6 +33,39 @@ function showToast(text: string, kind: 'ok' | 'error' = 'ok'): void {
   toast.value = { text, kind };
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { toast.value = null; }, 3200);
+}
+
+async function loadSubjects(): Promise<void> {
+  try {
+    const data = await api<{ subjects: Array<{ code: string; name_en: string | null }> }>('/subjects');
+    subjects.value = (data.subjects ?? []).map((item) => ({ code: item.code, name_en: item.name_en ?? null }));
+  } catch {
+    subjects.value = [];
+  }
+}
+
+function submitQuery(): void {
+  appliedCode.value = subjectCode.value;
+}
+
+const filteredTerms = computed(() =>
+  appliedCode.value
+    ? terms.value.filter((term) => term.subject_code === appliedCode.value)
+    : terms.value,
+);
+
+function exportCsv(): void {
+  downloadCsv(`wordbook-${new Date().toISOString().slice(0, 10)}.csv`, [
+    ['term_en', 'term_zh', 'ipa', 'definition_en', 'definition_zh', 'subject_code'],
+    ...filteredTerms.value.map((term) => [
+      term.term_en,
+      term.term_zh,
+      term.ipa,
+      term.definition_en,
+      term.definition_zh,
+      term.subject_code,
+    ]),
+  ]);
 }
 
 async function load(): Promise<void> {
@@ -60,7 +98,7 @@ const activeGroup = ref<string>('');
 
 const groups = computed(() => {
   const map = new Map<string, BookmarkTerm[]>();
-  for (const term of terms.value) {
+  for (const term of filteredTerms.value) {
     const key = term.subject_code || term.category || '未分类';
     const list = map.get(key);
     if (list) list.push(term);
@@ -85,6 +123,7 @@ function showZhLine(term: BookmarkTerm): boolean {
 }
 
 onMounted(() => {
+  void loadSubjects();
   void load();
 });
 </script>
@@ -97,14 +136,29 @@ onMounted(() => {
     </p>
 
     <div class="card">
+      <div class="book-filter">
+        <label class="book-field">
+          科目代码
+          <select v-model="subjectCode" class="input">
+            <option value="">全部</option>
+            <option v-for="subject in subjects" :key="subject.code" :value="subject.code">
+              {{ subject.code }}{{ subject.name_en ? ' · ' + subject.name_en : '' }}
+            </option>
+          </select>
+        </label>
+        <button class="btn" type="button" :disabled="loading" @click="submitQuery">{{ loading ? '加载中…' : '查询' }}</button>
+        <button class="btn ghost" type="button" :disabled="filteredTerms.length === 0" @click="exportCsv">导出 CSV</button>
+      </div>
       <div class="book-head">
-        <span class="small muted">共 {{ terms.length }} 个生词</span>
-        <RouterLink class="btn ghost small-btn" to="/vocab">← 返回词汇表</RouterLink>
+        <span class="small muted">共 {{ filteredTerms.length }} 个生词</span>
       </div>
       <p v-if="loading" class="small muted">正在加载生词本…</p>
       <p v-if="error" class="badge bad">{{ error }}</p>
       <p v-if="!loading && !error && terms.length === 0" class="muted small">
         生词本还是空的。去词汇表点「加入生词本」把想记的词收进来。
+      </p>
+      <p v-else-if="!loading && !error && filteredTerms.length === 0" class="muted small">
+        该科目下没有生词。
       </p>
     </div>
 
@@ -161,6 +215,22 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+
+.book-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.book-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.85rem;
+  min-width: 220px;
 }
 
 .book-layout {

@@ -787,6 +787,17 @@ onUnmounted(() => {
   margin: 0;
 }
 
+/* 页签按钮高度与左侧下拉框一致 */
+.mem-tabs .tab {
+  height: 2.05rem;
+  padding: 0 0.9rem;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 8px;
+  font-size: 0.9rem;
+  box-sizing: border-box;
+}
+
 .mem-hud {
   display: flex;
   flex-wrap: wrap;
