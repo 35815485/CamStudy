@@ -17,6 +17,7 @@ import type { GradeBoundaryRepository } from './repositories/gradeBoundaries';
 import type { H5pContentRepository, H5pResultRepository } from './repositories/h5p';
 import type { ExperimentRepository, ExperimentScoreRepository } from './repositories/experiments';
 import type { TutorPanelRepository, UserLinkRepository } from './repositories/tutorPanel';
+import type { KnowledgeRepository } from './repositories/knowledge';
 
 export * from './config';
 export * from './blob';
@@ -35,6 +36,7 @@ export * from './repositories/gradeBoundaries';
 export * from './repositories/h5p';
 export * from './repositories/experiments';
 export * from './repositories/tutorPanel';
+export * from './repositories/knowledge';
 
 export interface Repositories {
   auth: AuthRepository;
@@ -60,6 +62,7 @@ export interface Repositories {
   experimentScores: ExperimentScoreRepository;
   tutorPanel: TutorPanelRepository;
   userLinks: UserLinkRepository;
+  knowledge: KnowledgeRepository;
 }
 
 /**

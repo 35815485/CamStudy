@@ -1,0 +1,162 @@
+name: Generate Game (Game-Anything)
+
+# 手动触发：用 ga + Codex CLI 生成一个互动学习小游戏，导出单文件 HTML 作为 Actions 产物。
+# 运行前需要在仓库 Settings → Secrets and variables → Actions 里配置：
+#   LLM_API_KEY：第三方 OpenAI 兼容 LLM 的 API Key
+# 每次运行时在 inputs 里填 llm_base_url 和 llm_model（见下方说明）。
+# 注意：所用模型必须支持 function calling / tool use（大多数 chat 模型可以）。
+# 可选：配置 R2_* 后取消最后一步注释，自动上传到 R2 供前端读取。
+
+on:
+  workflow_dispatch:
+    inputs:
+      request:
+        description: '游戏需求描述，例如：用祖玛方式练习 0580 二次函数开口方向与顶点'
+        required: true
+        type: string
+      game_id:
+        description: '游戏短 id（英文小写，用作目录名）'
+        required: true
+        default: 'math-game'
+        type: string
+      title:
+        description: '游戏标题'
+        required: true
+        default: '互动学习小游戏'
+        type: string
+      mode:
+        description: 'ga 模式'
+        required: true
+        default: 'native'
+        type: choice
+        options:
+          - native
+          - guided
+      llm_base_url:
+        description: 'LLM 兼容端点 base URL，例如 https://api.deepseek.com/v1'
+        required: true
+        type: string
+      llm_model:
+        description: '模型 id，例如 deepseek-chat'
+        required: true
+        type: string
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+
+    env:
+      CI: 'true'
+      # Codex 通过下面这个环境变量读取 Key（对应 config.toml 里的 env_key = "LLM_API_KEY"）
+      LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 20.10+
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20.10'
+
+      - name: Install Python 3.12 / uv (ga 环境依赖)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install system deps for headless Chromium
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            chromium-browser ffmpeg libnss3 libatk1.0-0 libatk-bridge2.0-0 \
+            libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 \
+            libxfixes3 libxrandr2 libgbm1 libasound2t64 || \
+          sudo apt-get install -y --no-install-recommends chromium ffmpeg libgbm1 libasound2
+
+      - name: Install Codex CLI
+        run: npm install -g @openai/codex && codex --version
+
+      - name: Configure Codex for custom OpenAI-compatible LLM
+        env:
+          LLM_BASE_URL: ${{ inputs.llm_base_url }}
+          LLM_MODEL: ${{ inputs.llm_model }}
+        run: |
+          mkdir -p "$HOME/.codex"
+          cat > "$HOME/.codex/config.toml" <<EOF
+          model = "$LLM_MODEL"
+          model_provider = "custom"
+          approval_policy = "never"
+          sandbox_mode = "workspace-write"
+          [sandbox_workspace_write]
+          network_access = true
+          [model_providers.custom]
+          name = "Custom OpenAI-compatible"
+          base_url = "$LLM_BASE_URL"
+          wire_api = "chat"
+          env_key = "LLM_API_KEY"
+          EOF
+          codex --version
+
+      - name: Prepare ga workspace (non-interactive)
+        working-directory: ${{ github.workspace }}
+        run: |
+          mkdir -p ga-workspace
+          cd ga-workspace
+          # 安装 game-anything CLI 与技能；如该版本需要交互，请改用 `npx --yes game-anything@latest init --help` 查看非交互参数
+          npx --yes game-anything@latest init || npx --yes game-anything@latest --help
+
+      - name: Start game project
+        working-directory: ${{ github.workspace }}/ga-workspace
+        env:
+          GA_REQUEST: ${{ github.event.inputs.request }}
+          GA_GAME_ID: ${{ github.event.inputs.game_id }}
+          GA_TITLE: ${{ github.event.inputs.title }}
+          GA_MODE: ${{ github.event.inputs.mode }}
+        run: |
+          npx --yes ga start "$GA_GAME_ID" "$GA_REQUEST" --mode "$GA_MODE"
+
+      - name: Build the game with Codex (headless)
+        working-directory: ${{ github.workspace }}/ga-workspace
+        env:
+          GA_REQUEST: ${{ github.event.inputs.request }}
+          GA_GAME_ID: ${{ github.event.inputs.game_id }}
+          GA_TITLE: ${{ github.event.inputs.title }}
+        run: |
+          PROMPT="Build the game in this workspace. Follow AGENTS.md. Game request: $GA_REQUEST. Game id: $GA_GAME_ID, title: $GA_TITLE. Run 'ga next $GA_GAME_ID' to see the current step, implement it, and keep going until the game is complete. Then verify it runs (use ga verify if available) and leave the playable game in the $GA_GAME_ID folder."
+          codex exec --full-auto --skip-git-repo-check "$PROMPT"
+
+      - name: Export single-file HTML
+        working-directory: ${{ github.workspace }}/ga-workspace
+        env:
+          GA_GAME_ID: ${{ github.event.inputs.game_id }}
+        run: |
+          set -e
+          mkdir -p ../dist-game
+          if npx --yes ga export "$GA_GAME_ID" --format html --out "../dist-game/$GA_GAME_ID.html"; then
+            echo "ga export 成功"
+          else
+            echo "ga export 失败，尝试直接收集已有 HTML"
+            find "$GA_GAME_ID" -maxdepth 3 -name '*.html' -exec cp {} ../dist-game/ \;
+          fi
+          ls -la ../dist-game
+
+      - name: Upload game artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: game-${{ github.event.inputs.game_id }}
+          path: dist-game
+          if-no-files-found: error
+
+      # 可选：把生成的 HTML 上传到 R2（配置 R2_* secrets 后取消注释）
+      # - name: Upload to R2
+      #   env:
+      #     AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      #     AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      #     R2_ENDPOINT: https://<account-id>.r2.cloudflarestorage.com
+      #   run: |
+      #     for f in dist-game/*.html; do
+      #       aws s3 cp "$f" "s3://camstudy-media/games/$(basename "$f")" --endpoint-url "$R2_ENDPOINT"
+      #     done

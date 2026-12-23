@@ -59,11 +59,33 @@ export class TtsClientAdapter implements TtsClient {
         });
       }
     }
+    // 内置 Edge 在线朗读（edge-tts 同款服务）：不需要 API Key，默认女声 en-GB-SoniaNeural
+    if (this.config.ttsEdgeEnabled !== false) {
+      configs.push({
+        id: 'tts_edge_builtin',
+        name: `Edge TTS（${this.config.ttsEdgeVoice || 'en-GB-SoniaNeural'}）`,
+        type: 'tts_edge',
+        category: 'tts',
+        base_url: 'https://speech.platform.bing.com',
+        model_name: 'edge-tts',
+        api_key: '',
+        priority: this.config.ttsEdgePriority || 10,
+        enabled: true,
+        timeout_ms: 30_000,
+        allowed_use: ['tts'],
+        capability: 'strong',
+        fail_count: 0,
+        cooldown_until: null,
+        voice: this.config.ttsEdgeVoice || 'en-GB-SoniaNeural',
+        audio_format: 'mp3',
+      });
+    }
     return configs;
   }
 
   /** 复用 llmClient 的冷却递增逻辑（fail_count+1，≥3 触发 markCooling 30 分钟） */
   private async recordFailure(providerId: string, errorCode: string): Promise<void> {
+    if (providerId === 'tts_edge_builtin') return; // 内置 provider 不在 llm_providers 表，无冷却记录
     const failCount = (await this.llmRepo.findFailCount(providerId)) + 1;
     if (failCount >= 3) {
       await this.llmRepo.markCooling({
@@ -132,7 +154,9 @@ export class TtsClientAdapter implements TtsClient {
     }
 
     // 成功：markOk 重置 fail_count
-    await this.llmRepo.markOk(result.provider.id);
+    if (result.provider.id !== 'tts_edge_builtin') {
+      await this.llmRepo.markOk(result.provider.id);
+    }
     return {
       ok: true,
       providerId: result.provider.id,

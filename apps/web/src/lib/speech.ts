@@ -72,14 +72,21 @@ function playMp3(url: string, timeoutMs: number): Promise<void> {
   });
 }
 
+/** 女声优先：浏览器本地语音没有统一性别字段，用已知女声名 / Female 关键字判断 */
+const FEMALE_HINTS = ['female', 'sonia', 'libby', 'hazel', 'maisie', 'serena', 'kate', 'stephanie', 'zira', 'aria', 'jenny', 'susan', 'samantha', 'victoria'];
+function looksFemale(voice: SpeechSynthesisVoice): boolean {
+  const name = voice.name.toLowerCase();
+  return FEMALE_HINTS.some((hint) => name.includes(hint));
+}
 function pickEnGbVoice(): SpeechSynthesisVoice | null {
   if (!('speechSynthesis' in window)) return null;
   const voices = window.speechSynthesis.getVoices();
-  return (
-    voices.find((voice) => voice.lang === 'en-GB') ??
-    voices.find((voice) => voice.lang.toLowerCase().startsWith('en')) ??
-    null
-  );
+  const enGb = voices.filter((voice) => voice.lang === 'en-GB');
+  const enGbFemale = enGb.find(looksFemale);
+  if (enGbFemale) return enGbFemale;
+  const enAny = voices.filter((voice) => voice.lang.toLowerCase().startsWith('en'));
+  const enFemale = enAny.find(looksFemale);
+  return enGb[0] ?? enFemale ?? enAny[0] ?? null;
 }
 
 /** Chrome 等浏览器会在第一次调用前异步加载语音列表；没有就等一小段时间再取 */

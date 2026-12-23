@@ -567,16 +567,18 @@ onUnmounted(() => {
           </select>
         </label>
       </div>
-      <div v-if="words.length > 0" class="mem-range">
+      <div class="mem-range">
         <label class="mem-field mem-range-field">
           从第几个词
-          <input v-model.number="rangeStart" class="input" type="number" min="1" :max="words.length" @change="resetGames" />
+          <input v-model.number="rangeStart" class="input" type="number" min="1" :max="Math.max(1, words.length)" @change="resetGames" />
         </label>
         <label class="mem-field mem-range-field">
           到第几个词
-          <input v-model.number="rangeEnd" class="input" type="number" min="1" :max="words.length" @change="resetGames" />
+          <input v-model.number="rangeEnd" class="input" type="number" min="1" :max="Math.max(1, words.length)" @change="resetGames" />
         </label>
-        <span class="small muted">共 {{ words.length }} 个，当前范围 {{ rangeCount }} 个（按词汇列表顺序）</span>
+        <span v-if="words.length > 0" class="small muted mem-range-hint">
+          共 {{ words.length }} 词，当前范围 {{ rangeCount }} 词（按词汇列表顺序）
+        </span>
       </div>
       <p v-if="words.length > 0 && !rangeValid" class="small mem-bad">
         范围无效：需满足 1 ≤ 从 ≤ 到 ≤ {{ words.length }}。
@@ -876,12 +878,16 @@ onUnmounted(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 10px;
-  margin-top: 12px;
+  gap: 12px;
+  margin-top: 14px;
 }
 
 .mem-range-field {
-  min-width: 130px;
+  min-width: 180px;
+}
+
+.mem-range-hint {
+  padding-bottom: 8px;
 }
 
 .mem-bad {

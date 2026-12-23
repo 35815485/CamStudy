@@ -25,6 +25,7 @@ import { h5pRoutes } from './routes/h5p';
 import { ragRoutes } from './routes/rag';
 import { experimentRoutes } from './routes/experiments';
 import { tutorRoutes } from './routes/tutor';
+import { knowledgeRoutes } from './routes/knowledge';
 import { runProviderHealthProbes } from './tasks/llmHealth';
 import { runDailyReviewSchedule } from './tasks/reviewSchedule';
 import { runVocabTtsBatchTask } from './tasks/vocabTtsBatch';
@@ -61,6 +62,7 @@ app.route('/api/v1', h5pRoutes);
 app.route('/api/v1', ragRoutes);
 app.route('/api/v1', experimentRoutes);
 app.route('/api/v1', tutorRoutes);
+app.route('/api/v1', knowledgeRoutes);
 
 app.notFound((c) => {
   const path = new URL(c.req.url).pathname;

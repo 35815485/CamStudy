@@ -18,6 +18,10 @@ export interface Env {
   TTS_ALLOW_3P_FALLBACK?: string;
   TTS_BATCH_ENABLED?: string;
   TTS_MAX_PER_RUN?: string;
+  /** 内置 Edge 在线朗读（edge-tts 同款服务）：默认开启，无需 API Key */
+  TTS_EDGE_ENABLED?: string;
+  TTS_EDGE_VOICE?: string;
+  TTS_EDGE_PRIORITY?: string;
 
   SESSION_SECRET: string;
   /** 2026-12 已弃用：API Key 改明文存储，不再需要此 secret。保留字段留作将来可能恢复加密时使用。 */

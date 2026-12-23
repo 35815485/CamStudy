@@ -12,6 +12,9 @@ export interface ConfigSource {
   TTS_ALLOW_3P_FALLBACK?: string;
   TTS_BATCH_ENABLED?: string;
   TTS_MAX_PER_RUN?: string;
+  TTS_EDGE_ENABLED?: string;
+  TTS_EDGE_VOICE?: string;
+  TTS_EDGE_PRIORITY?: string;
   RAG_MODE?: string;
   PBKDF2_ITERATIONS?: string;
   SESSION_TTL_HOURS?: string;
@@ -31,6 +34,10 @@ export interface AppConfig {
   ttsAllow3pFallback: boolean;
   ttsBatchEnabled: boolean;
   ttsMaxPerRun: number;
+  /** 内置 Edge 在线朗读 provider（默认开启，女声 en-GB-SoniaNeural） */
+  ttsEdgeEnabled: boolean;
+  ttsEdgeVoice: string;
+  ttsEdgePriority: number;
   ragMode: string;
   pbkdf2Iterations: number;
   sessionTtlHours: number;
@@ -68,6 +75,9 @@ export function loadConfig(source: ConfigSource): AppConfig {
     ttsAllow3pFallback: flag(source.TTS_ALLOW_3P_FALLBACK),
     ttsBatchEnabled: flag(source.TTS_BATCH_ENABLED),
     ttsMaxPerRun: positiveInt(source.TTS_MAX_PER_RUN, 10),
+    ttsEdgeEnabled: flag(source.TTS_EDGE_ENABLED, true),
+    ttsEdgeVoice: source.TTS_EDGE_VOICE?.trim() || 'en-GB-SoniaNeural',
+    ttsEdgePriority: positiveInt(source.TTS_EDGE_PRIORITY, 10),
     ragMode: source.RAG_MODE ?? 'fts',
     pbkdf2Iterations: positiveInt(source.PBKDF2_ITERATIONS, 100_000),
     sessionTtlHours: positiveInt(source.SESSION_TTL_HOURS, 168),

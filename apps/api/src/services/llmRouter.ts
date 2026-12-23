@@ -1,4 +1,5 @@
 import type { LlmCapability, LlmPurpose, ProviderCategory, TtsAudioFormat } from '@camstudy/shared';
+import { EDGE_DEFAULT_VOICE, synthesizeEdge } from './edgeTts';
 
 /**
  * Provider 调度（纯逻辑，fetch 可注入，便于单测）：
@@ -14,7 +15,7 @@ import type { LlmCapability, LlmPurpose, ProviderCategory, TtsAudioFormat } from
 export interface LlmProviderConfig {
   id: string;
   name: string;
-  type: 'user_own' | 'cf_worker_ai' | 'third_party_free' | 'tts_openai' | 'tts_custom';
+  type: 'user_own' | 'cf_worker_ai' | 'third_party_free' | 'tts_openai' | 'tts_custom' | 'tts_edge';
   category: ProviderCategory; // 'llm' | 'tts'：决定走 callLlm 还是 callTts
   base_url: string;
   model_name: string;
@@ -361,6 +362,36 @@ export async function callTts(options: CallTtsOptions): Promise<CallTtsSuccess |
 
   for (const provider of eligible) {
     const startedAt = Date.now();
+    // Edge 在线朗读（edge-tts 同款服务，无需 API Key）：走 WebSocket 合成
+    if (provider.type === 'tts_edge') {
+      try {
+        const voice = options.voice ?? provider.voice ?? EDGE_DEFAULT_VOICE;
+        const audio = await synthesizeEdge(options.text, voice, provider.timeout_ms || 30_000);
+        const latency = Date.now() - startedAt;
+        if (audio.byteLength === 0) {
+          logs.push({
+            provider_id: provider.id,
+            provider_name: provider.name,
+            status: 'failed',
+            error_code: 'EMPTY_AUDIO',
+            latency_ms: latency,
+          });
+          continue;
+        }
+        logs.push({ provider_id: provider.id, provider_name: provider.name, status: 'ok', latency_ms: latency });
+        return { ok: true, provider, audio, contentType: 'audio/mpeg', logs };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        logs.push({
+          provider_id: provider.id,
+          provider_name: provider.name,
+          status: 'failed',
+          error_code: message.includes('timeout') ? 'TIMEOUT' : 'EDGE_TTS_FAILED',
+          latency_ms: Date.now() - startedAt,
+        });
+        continue;
+      }
+    }
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), provider.timeout_ms || 30_000);
     try {

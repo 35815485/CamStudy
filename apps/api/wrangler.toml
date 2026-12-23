@@ -39,8 +39,12 @@ LLM_CF_PRIORITY = "900"
 
 # TTS 音频批量生成（阶段 4）：默认关闭，管理员手动触发或生产打开开关 + 每日 cron
 TTS_ALLOW_3P_FALLBACK = "false"
-TTS_BATCH_ENABLED = "false"
+TTS_BATCH_ENABLED = "true"
 TTS_MAX_PER_RUN = "10"
+# 内置 Edge 在线朗读（edge-tts 同款服务）：默认开启，无需 API Key，默认女声 en-GB-SoniaNeural
+TTS_EDGE_ENABLED = "true"
+TTS_EDGE_VOICE = "en-GB-SoniaNeural"
+TTS_EDGE_PRIORITY = "10"
 
 # 生产启用 Workers AI 时取消下面两行注释，并把 LLM_CF_ENABLED 改为 "true"
 # [ai]

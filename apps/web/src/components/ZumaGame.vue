@@ -14,8 +14,6 @@ const props = defineProps<{
 }>();
 
 const MIN_WORDS = 4;
-/** 螺旋轨道圈数（至少 4 圈，圈与圈之间保持球径间距） */
-const TURNS = 4.1;
 /** 缝隙闭合速度（像素/秒） */
 const GAP_CLOSE_PX = 560;
 /** 炮弹速度（像素/秒） */
@@ -131,7 +129,7 @@ function spacingPx(): number {
   return ballRadius() * 2 + 4;
 }
 
-/* ================= 轨道（弧长参数化，参考 GitHub 上的祖玛实现） ================= */
+/* ================= 轨道（Z 字形往返，终点在炮台正上方） ================= */
 
 function buildPath(): void {
   const w = stageW.value;
@@ -140,29 +138,34 @@ function buildPath(): void {
   pathLens = [];
   pathLen = 0;
   if (!w || !h) return;
-  const cx = w * 0.5;
-  // 球道整体上移：外圈上沿约 0.07h、下沿约 0.73h，向内收到 4.1 圈，底部给炮台留出更大空间
-  const cy = h * 0.40;
-  const rx0 = w * 0.40;
-  const ry0 = h * 0.33;
-  const rx1 = w * 0.05;
-  const ry1 = h * 0.015;
-  const N = 420;
-  const theta0 = -Math.PI / 2; // 从正上方入口进入
-  const thetaMax = Math.PI * 2 * TURNS;
+  const r = ballRadius();
+  const marginX = r * 1.5 + 8;
+  const left = marginX;
+  const right = w - marginX;
+  const topY = Math.max(r * 2.2, h * 0.11);
+  const sp = shooterPos();
+  const endY = sp.y - r * 3.2;
+  const rows = 4;
+  const rowY = (i: number) => topY + ((endY - topY) * i) / (rows - 1);
+  const raw: { x: number; y: number }[] = [];
+  // 第 1 行：左 → 右；第 2 行：右 → 左；第 3 行：左 → 右；第 4 行：右 → 中间（炮台正上方）
+  for (let i = 0; i < rows; i += 1) {
+    const y = rowY(i);
+    if (i === rows - 1) {
+      raw.push({ x: right, y }, { x: w / 2, y });
+      break;
+    }
+    if (i % 2 === 0) raw.push({ x: left, y }, { x: right, y });
+    else raw.push({ x: right, y }, { x: left, y });
+  }
   let acc = 0;
-  let prev = { x: cx, y: cy - ry0 };
-  for (let i = 0; i <= N; i += 1) {
-    const t = i / N;
-    const rx = rx0 + (rx1 - rx0) * t;
-    const ry = ry0 + (ry1 - ry0) * t;
-    const th = theta0 + thetaMax * t;
-    const x = cx + rx * Math.cos(th);
-    const y = cy + ry * Math.sin(th);
-    if (i > 0) acc += Math.hypot(x - prev.x, y - prev.y);
-    pathPts.push({ x, y });
+  let prev = raw[0]!;
+  for (let i = 0; i < raw.length; i += 1) {
+    const p = raw[i]!;
+    if (i > 0) acc += Math.hypot(p.x - prev.x, p.y - prev.y);
+    pathPts.push({ x: p.x, y: p.y });
     pathLens.push(acc);
-    prev = { x, y };
+    prev = p;
   }
   pathLen = acc || 1;
 }
@@ -603,10 +606,10 @@ function tick(dt: number): void {
   // 3. 缝隙合上后检查连锁消除
   checkCascade();
 
-  // 4. 通关 / 失败
+  // 4. 通关 / 失败（龙头碰到炮台就失败）
   if (chain.length > 0) {
     const head = chain[chain.length - 1]!;
-    if (head.s >= 1 - (r * 0.4) / Math.max(1, pathLen)) {
+    if (head.s >= 1 - (r * 0.8) / Math.max(1, pathLen)) {
       lost.value = true;
       ended.value = true;
       running.value = false;
@@ -801,26 +804,117 @@ function drawTrack(ctx: CanvasRenderingContext2D): void {
   ctx.setLineDash([]);
 }
 
-function drawHole(ctx: CanvasRenderingContext2D): void {
-  if (pathPts.length === 0) return;
-  const p = pathPts[pathPts.length - 1]!;
-  const r = ballRadius();
-  const rad = r * 1.5;
-  const g = ctx.createRadialGradient(p.x, p.y, rad * 0.1, p.x, p.y, rad);
-  g.addColorStop(0, '#05070d');
-  g.addColorStop(0.65, '#141d33');
-  g.addColorStop(1, 'rgba(20,29,51,0)');
-  ctx.fillStyle = g;
-  ctx.beginPath();
-  ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(120,180,255,0.55)';
+/* 球链最前面的球（龙头）的朝向 */
+function headAngle(): number {
+  if (chain.length === 0) return 0;
+  const head = chain[chain.length - 1]!;
+  const a = pointAt(head.s);
+  const b = pointAt(Math.max(0, head.s - 0.02));
+  if (a.x === b.x && a.y === b.y) return 0;
+  return Math.atan2(a.y - b.y, a.x - b.x);
+}
+
+/** 龙头造型（俯视，朝向 +x，r=20 时设计，按球半径缩放） */
+function drawDragonHead(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  ang: number,
+): void {
+  const s = r / 20;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(ang);
+  ctx.scale(s, s);
+  ctx.lineJoin = 'round';
+
+  // 龙须（压在头部下方）
+  ctx.strokeStyle = 'rgba(127,232,192,0.9)';
   ctx.lineWidth = 2;
-  for (let k = 0; k < 3; k += 1) {
+  for (const sign of [-1, 1]) {
     ctx.beginPath();
-    ctx.arc(p.x, p.y, rad * (0.35 + k * 0.22), k * 1.2, k * 1.2 + 2.1);
+    ctx.moveTo(40, sign * 8);
+    ctx.quadraticCurveTo(20, sign * 26, 2, sign * 32);
     ctx.stroke();
   }
+  // 鬃毛鳍
+  ctx.fillStyle = '#e2582f';
+  for (const sign of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(6, sign * 15);
+    ctx.quadraticCurveTo(-10, sign * 26, -4, sign * 33);
+    ctx.quadraticCurveTo(6, sign * 26, 16, sign * 20);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // 龙角
+  ctx.fillStyle = '#e8b347';
+  for (const sign of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(14, sign * 12);
+    ctx.quadraticCurveTo(2, sign * 24, -8, sign * 28);
+    ctx.quadraticCurveTo(8, sign * 22, 22, sign * 16);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // 头部
+  const g = ctx.createRadialGradient(14, -6, 2, 18, 0, 30);
+  g.addColorStop(0, '#6fe6a8');
+  g.addColorStop(0.55, '#2fbf7a');
+  g.addColorStop(1, '#157a4c');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.ellipse(18, 0, 24, 17, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(220,255,235,0.65)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  // 鼻吻
+  ctx.fillStyle = '#3fd08a';
+  ctx.beginPath();
+  ctx.ellipse(38, 0, 14, 11, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(220,255,235,0.5)';
+  ctx.stroke();
+  // 眉骨
+  ctx.fillStyle = '#1c8f5a';
+  for (const sign of [-1, 1]) {
+    ctx.beginPath();
+    ctx.ellipse(24, sign * 10, 7, 3.4, sign * 0.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // 眼睛
+  for (const sign of [-1, 1]) {
+    const ex = 28;
+    const ey = sign * 8;
+    ctx.fillStyle = '#ffe14d';
+    ctx.beginPath();
+    ctx.ellipse(ex, ey, 4.6, 3.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1a1105';
+    ctx.beginPath();
+    ctx.ellipse(ex + 1, ey, 1.4, 2.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // 鼻孔
+  ctx.fillStyle = '#0f5a37';
+  for (const sign of [-1, 1]) {
+    ctx.beginPath();
+    ctx.arc(48, sign * 4, 1.7, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // 獠牙
+  ctx.fillStyle = '#ffffff';
+  for (const sign of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(44, sign * 8);
+    ctx.lineTo(55, sign * 10);
+    ctx.lineTo(45, sign * 13);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 function drawAim(ctx: CanvasRenderingContext2D): void {
@@ -957,10 +1051,16 @@ function draw(ctx: CanvasRenderingContext2D): void {
   ctx.fillRect(0, 0, w, h);
 
   drawTrack(ctx);
-  drawHole(ctx);
   drawAim(ctx);
 
   const r = ballRadius();
+  // 龙头画在球链下层，炮台方向由最前面的球带动
+  if (chain.length > 0) {
+    const head = chain[chain.length - 1]!;
+    const hp = pointAt(head.s);
+    const ang = headAngle();
+    drawDragonHead(ctx, hp.x + Math.cos(ang) * r * 0.9, hp.y + Math.sin(ang) * r * 0.9, r, ang);
+  }
   for (const b of chain) {
     const p = pointAt(b.s);
     drawBall(ctx, p.x, p.y, r, b.kind, b.text, b.termId);
@@ -1003,7 +1103,7 @@ function draw(ctx: CanvasRenderingContext2D): void {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#ffffff';
     ctx.font = '800 26px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText(won.value ? '通关！所有单词都击中过了' : lost.value ? '终点失守' : '游戏结束', w / 2, h / 2 - 22);
+    ctx.fillText(won.value ? '通关！所有单词都击中过了' : lost.value ? '龙头碰到了炮台' : '游戏结束', w / 2, h / 2 - 22);
     ctx.fillStyle = '#ffe14d';
     ctx.font = '700 18px system-ui, sans-serif';
     ctx.fillText(`得分 ${score.value} · 第 ${wave.value} 波`, w / 2, h / 2 + 14);
@@ -1170,7 +1270,7 @@ const waveLabel = computed(() => (wave.value > 0 ? `第 ${wave.value} 波` : '-'
         <span class="small muted">已暂停</span>
       </div>
       <div v-else-if="!running && !ended" class="zuma-hint">
-        <span class="small muted">点「开始」，移动鼠标瞄准，点击发射；打到对应翻译的球就消掉一对，别让球链滚进终点</span>
+        <span class="small muted">点「开始」，移动鼠标瞄准，点击发射；打到对应翻译的球就消掉一对，别让龙头碰到炮台</span>
       </div>
     </div>
   </section>

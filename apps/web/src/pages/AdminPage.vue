@@ -2489,6 +2489,7 @@ onMounted(() => {
       <button class="tab" :class="{ active: tab === 'questions' }" type="button" @click="tab = 'questions'">题库管理</button>
       <button class="tab" :class="{ active: tab === 'ai' }" type="button" @click="tab = 'ai'; loadAiDrafts()">AI 批改</button>
       <button class="tab" :class="{ active: tab === 'llm' }" type="button" @click="tab = 'llm'">LLM 配置</button>
+      <RouterLink class="tab" to="/admin/knowledge-mappings" style="text-decoration: none">知识点映射校对</RouterLink>
     </div>
 
     <p v-if="error" class="badge bad">{{ error }}</p>

@@ -689,7 +689,6 @@ onMounted(() => {
 <style scoped>
 .word-quiz > .card:first-of-type {
   background: linear-gradient(135deg, #ffffff 0%, var(--brand-soft, #e8f1f3) 100%);
-  border-left: 4px solid var(--brand, #1f4e5f);
 }
 
 .word-quiz > .card {
