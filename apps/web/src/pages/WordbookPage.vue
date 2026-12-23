@@ -55,6 +55,9 @@ async function removeTerm(term: BookmarkTerm): Promise<void> {
   }
 }
 
+/** 左侧分组 tab：当前选中的分组（科目代号 / 自定义分类 / 未分类） */
+const activeGroup = ref<string>('');
+
 const groups = computed(() => {
   const map = new Map<string, BookmarkTerm[]>();
   for (const term of terms.value) {
@@ -65,7 +68,16 @@ const groups = computed(() => {
   }
   return Array.from(map.entries())
     .map(([code, items]) => ({ code, items }))
-    .sort((a, b) => a.code.localeCompare(b.code));
+    .sort((a, b) => {
+      if (a.code === '未分类') return 1;
+      if (b.code === '未分类') return -1;
+      return a.code.localeCompare(b.code);
+    });
+});
+/** 当前生效的分组：选中分组不存在时回退到第一个分组 */
+const currentGroup = computed(() => {
+  const list = groups.value;
+  return list.find((g) => g.code === activeGroup.value) ?? list[0] ?? null;
 });
 
 function showZhLine(term: BookmarkTerm): boolean {
@@ -96,10 +108,24 @@ onMounted(() => {
       </p>
     </div>
 
-    <div v-for="group in groups" :key="group.code" class="card">
-      <h2 class="group-title">{{ group.code }}（{{ group.items.length }}）</h2>
+    <!-- 左侧学科垂直 tabs + 右侧生词卡片 -->
+    <div v-if="groups.length > 0" class="book-layout">
+      <nav class="book-side-tabs" aria-label="生词分组">
+        <button
+          v-for="group in groups"
+          :key="group.code"
+          class="book-side-tab"
+          type="button"
+          :class="{ active: currentGroup?.code === group.code }"
+          @click="activeGroup = group.code"
+        >
+          <span>{{ group.code }}</span>
+          <span class="book-side-count">{{ group.items.length }}</span>
+        </button>
+      </nav>
+      <div v-if="currentGroup" class="book-panel">
       <div class="book-grid">
-        <div v-for="term in group.items" :key="term.id" class="card book-card">
+        <div v-for="term in currentGroup.items" :key="term.id" class="card book-card">
           <div class="book-term">
             <strong>{{ term.term_en }}</strong>
             <span v-if="term.ipa" class="ipa">{{ term.ipa }}</span>
@@ -121,6 +147,7 @@ onMounted(() => {
           </div>
         </div>
       </div>
+      </div>
     </div>
 
     <div v-if="toast" class="toast" :class="{ error: toast.kind === 'error' }" role="status">{{ toast.text }}</div>
@@ -136,9 +163,67 @@ onMounted(() => {
   gap: 10px;
 }
 
-.group-title {
-  margin: 0 0 10px;
-  font-size: 1.05rem;
+.book-layout {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.book-side-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 0 0 160px;
+  position: sticky;
+  top: 12px;
+}
+
+.book-side-tab {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border, #d7e3e6);
+  border-radius: 8px;
+  background: #fff;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.book-side-tab:hover {
+  background: var(--brand-soft, #e8f1f3);
+}
+
+.book-side-tab.active {
+  background: var(--brand, #1f4e5f);
+  border-color: var(--brand, #1f4e5f);
+  color: #fff;
+}
+
+.book-side-count {
+  font-size: 0.85em;
+  opacity: 0.8;
+}
+
+.book-panel {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+@media (max-width: 720px) {
+  .book-layout {
+    flex-direction: column;
+  }
+  .book-side-tabs {
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex-basis: auto;
+    position: static;
+    width: 100%;
+  }
 }
 
 .book-grid {

@@ -14,8 +14,8 @@ const props = defineProps<{
 }>();
 
 const MIN_WORDS = 4;
-/** 螺旋轨道圈数 */
-const TURNS = 2.15;
+/** 螺旋轨道圈数（至少 4 圈，圈与圈之间保持球径间距） */
+const TURNS = 4.1;
 /** 缝隙闭合速度（像素/秒） */
 const GAP_CLOSE_PX = 560;
 /** 炮弹速度（像素/秒） */
@@ -118,7 +118,8 @@ function ballHue(termId: string, kind: Kind): number {
 
 function ballRadius(): number {
   const m = Math.min(stageW.value, stageH.value);
-  return Math.max(14, Math.min(46, Math.round(m / 20)));
+  // 4 圈轨道需要更小的球，否则圈与圈会重叠
+  return Math.max(12, Math.min(40, Math.round(m / 24)));
 }
 
 function spacingPx(): number {
@@ -135,12 +136,12 @@ function buildPath(): void {
   pathLen = 0;
   if (!w || !h) return;
   const cx = w * 0.5;
-  // 球道压在画面上部：上沿保持 0.09h，下沿从 0.63h 收到 0.35h，炮台到目标的距离约翻倍
-  const cy = h * 0.22;
-  const rx0 = w * 0.26;
-  const ry0 = h * 0.13;
-  const rx1 = w * 0.07;
-  const ry1 = h * 0.04;
+  // 球道整体放大：外圈上沿 0.05h、下沿 0.83h，向内收到 4.1 圈，炮台仍在底部
+  const cy = h * 0.44;
+  const rx0 = w * 0.40;
+  const ry0 = h * 0.39;
+  const rx1 = w * 0.05;
+  const ry1 = h * 0.015;
   const N = 420;
   const theta0 = -Math.PI / 2; // 从正上方入口进入
   const thetaMax = Math.PI * 2 * TURNS;

@@ -182,7 +182,7 @@ function subjectOptionsWith(current: string): Array<{ code: string; label: strin
 const pendingQuestions = ref<AdminQuestion[]>([]);
 const drafts = ref<DraftItem[]>([]);
 /** 管理后台「词汇管理」下的子页签 */
-const vocabTab = ref<'extract' | 'import' | 'review'>('review');
+const vocabTab = ref<'extract' | 'import' | 'review' | 'all' | 'delete'>('review');
 const allVocab = ref<VocabItem[]>([]);
 const pendingVocab = computed(() => allVocab.value.filter((item) => item.status === 'pending'));
 /** 待删除词条（学生/管理员申请删除，admin 审核：真删或驳回） */
@@ -1232,7 +1232,7 @@ function vocabGroups(items: VocabItem[]): Array<{ code: string; label: string; i
 function visibleVocab(items: VocabItem[], groupKey: string): VocabItem[] {
   return filterByVocabSubject(filteredVocab(items), groupKey).slice(0, 200);
 }
-function setVocabTab(next: 'extract' | 'import' | 'review'): void {
+function setVocabTab(next: 'extract' | 'import' | 'review' | 'all' | 'delete'): void {
   vocabTab.value = next;
   vocabSelected.value = {};
   vocabSubjectTab.value = { review: 'all' };
@@ -3169,7 +3169,9 @@ onMounted(() => {
       <div class="tabs vocab-tabs">
         <button class="tab" :class="{ active: vocabTab === 'extract' }" type="button" @click="setVocabTab('extract')">导入术语</button>
         <button class="tab" :class="{ active: vocabTab === 'import' }" type="button" @click="setVocabTab('import')">导入词汇</button>
-        <button class="tab" :class="{ active: vocabTab === 'review' }" type="button" @click="setVocabTab('review')">审核管理（{{ allVocab.length }}）</button>
+        <button class="tab" :class="{ active: vocabTab === 'review' }" type="button" @click="setVocabTab('review')">待校对词条（{{ pendingVocab.length }}）</button>
+        <button class="tab" :class="{ active: vocabTab === 'all' }" type="button" @click="setVocabTab('all')">全部词条（{{ allVocab.length }}）</button>
+        <button class="tab" :class="{ active: vocabTab === 'delete' }" type="button" @click="setVocabTab('delete')">待删除词条（{{ pendingDeleteRequests.length }}）</button>
       </div>
 
       <template v-if="vocabTab === 'extract'">
@@ -3268,8 +3270,8 @@ onMounted(() => {
       </template>
 
       <template v-for="group in manageGroups" :key="group.key">
-        <template v-if="vocabTab === group.key">
-        <div class="card">
+        <template v-if="vocabTab === 'review' || vocabTab === 'all' || vocabTab === 'delete'">
+        <div v-if="vocabTab === 'review'" class="card">
           <div class="manage-head">
             <strong>审核 · 待校对{{ group.label }}（{{ filterByVocabSubject(group.pending, group.key).length }}）</strong>
             <button class="btn ghost" type="button" @click="loadVocab">刷新</button>
@@ -3343,7 +3345,7 @@ onMounted(() => {
           </template>
         </div>
 
-        <div class="card">
+        <div v-if="vocabTab === 'all'" class="card">
           <div class="manage-head">
             <strong>全部{{ group.label }}（{{ group.items.length }}）</strong>
           </div>
@@ -3425,7 +3427,7 @@ onMounted(() => {
           </template>
         </div>
 
-        <div class="card">
+        <div v-if="vocabTab === 'delete'" class="card">
           <div class="manage-head">
             <strong>待删除申请（{{ group.requests.length }}）</strong>
           </div>

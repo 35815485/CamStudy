@@ -33,8 +33,6 @@ interface VocabTerm {
 
 const terms = ref<VocabTerm[]>([]);
 const keyword = ref('');
-const subjectCode = ref('');
-const codes = ref<string[]>([]);
 const loading = ref(false);
 const error = ref('');
 const message = ref('');
@@ -45,11 +43,10 @@ const cardTerm = ref<VocabTerm | null>(null);
 /** 词条展开 sources */
 const expandedId = ref<string | null>(null);
 
-/** 按科目代号分组，默认折叠 */
-const expandedGroups = ref<Record<string, boolean>>({});
-function toggleGroup(code: string): void {
-  expandedGroups.value = { ...expandedGroups.value, [code]: !expandedGroups.value[code] };
-}
+/** 左侧分组 tab：当前选中的分组（科目代号 / 自定义分类 / 未分类） */
+const activeGroup = ref<string>('');
+
+/** 按科目代号或自定义分类分组，供左侧垂直 tabs 使用 */
 const groupedTerms = computed(() => {
   const map = new Map<string, VocabTerm[]>();
   for (const term of terms.value) {
@@ -60,7 +57,16 @@ const groupedTerms = computed(() => {
   }
   return Array.from(map.entries())
     .map(([code, items]) => ({ code, items }))
-    .sort((a, b) => a.code.localeCompare(b.code));
+    .sort((a, b) => {
+      if (a.code === '未分类') return 1;
+      if (b.code === '未分类') return -1;
+      return a.code.localeCompare(b.code);
+    });
+});
+/** 当前生效的分组：选中分组不存在时回退到第一个分组 */
+const currentGroup = computed(() => {
+  const groups = groupedTerms.value;
+  return groups.find((g) => g.code === activeGroup.value) ?? groups[0] ?? null;
 });
 const sourcesCache = ref<Record<string, VocabSource[]>>({});
 const sourcesLoadingId = ref<string | null>(null);
@@ -89,18 +95,12 @@ function showToast(text: string, kind: 'ok' | 'error' = 'ok'): void {
   toastTimer = setTimeout(() => { toast.value = null; }, 3200);
 }
 
-async function loadSubjects(): Promise<void> {
-  const data = await api<{ subjects: Array<{ code: string }> }>('/subjects');
-  codes.value = (data.subjects ?? []).map((item) => item.code);
-}
-
 async function load(): Promise<void> {
   loading.value = true;
   error.value = '';
   try {
     const query = new URLSearchParams();
     if (keyword.value.trim()) query.set('q', keyword.value.trim());
-    if (subjectCode.value) query.set('subject_code', subjectCode.value);
     const data = await api<{ vocab: VocabTerm[] }>(`/vocab?${query.toString()}`);
     terms.value = data.vocab ?? [];
   } catch (e) {
@@ -183,7 +183,6 @@ function exportCsv(): void {
 }
 
 onMounted(() => {
-  void loadSubjects();
   void load();
   void loadBookmarked();
 });
@@ -202,13 +201,6 @@ onMounted(() => {
           <input v-model="keyword" class="input" type="search" placeholder="英文或中文" @keyup.enter="load" />
         </label>
         <label>
-          科目
-          <select v-model="subjectCode" class="input" @change="load">
-            <option value="">全部</option>
-            <option v-for="code in codes" :key="code" :value="code">{{ code }}</option>
-          </select>
-        </label>
-        <label>
           &nbsp;
           <button class="btn" type="button" :disabled="loading" @click="load">{{ loading ? '加载中…' : '查询' }}</button>
           <button class="btn ghost" type="button" :disabled="terms.length === 0" @click="exportCsv">导出 CSV</button>
@@ -219,15 +211,25 @@ onMounted(() => {
       <p v-if="message" class="small muted">{{ message }}</p>
     </div>
 
-    <!-- ============ 词汇列表 ============ -->
+    <!-- ============ 词汇列表：左侧分组垂直 tabs + 右侧词条 ============ -->
     <p class="small muted">共 {{ terms.length }} 个词条，按科目代号或自定义分类分组</p>
-    <div v-for="group in groupedTerms" :key="group.code" class="card">
-      <button class="vocab-group-toggle" type="button" @click="toggleGroup(group.code)">
-        <span>{{ expandedGroups[group.code] ? '▾' : '▸' }}</span>
-        <span>{{ group.code }}（{{ group.items.length }}）</span>
-      </button>
-      <div v-if="expandedGroups[group.code]" class="vocab-grid">
-        <div v-for="(term, index) in group.items" :key="term.id" class="card vocab-card">
+    <div v-if="groupedTerms.length > 0" class="vocab-layout">
+      <nav class="vocab-side-tabs" aria-label="词汇分组">
+        <button
+          v-for="group in groupedTerms"
+          :key="group.code"
+          class="vocab-side-tab"
+          type="button"
+          :class="{ active: currentGroup?.code === group.code }"
+          @click="activeGroup = group.code"
+        >
+          <span>{{ group.code }}</span>
+          <span class="vocab-side-count">{{ group.items.length }}</span>
+        </button>
+      </nav>
+      <div v-if="currentGroup" class="vocab-panel">
+        <div class="vocab-grid">
+        <div v-for="(term, index) in currentGroup.items" :key="term.id" class="card vocab-card">
         <div class="vocab-head">
           <span class="vocab-index">{{ index + 1 }}.</span>
           <strong>{{ term.term_en }}</strong>
@@ -282,6 +284,7 @@ onMounted(() => {
           <p v-else class="muted small">暂无真题例句 —— 管理后台导入词汇时关联 question/lo 即可。</p>
           </div>
         </div>
+        </div>
       </div>
     </div>
 
@@ -318,5 +321,68 @@ onMounted(() => {
 
 .vocab-grid {
   margin-top: 12px;
+}
+
+.vocab-layout {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.vocab-side-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 0 0 160px;
+  position: sticky;
+  top: 12px;
+}
+
+.vocab-side-tab {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border, #d1d5db);
+  border-radius: 8px;
+  background: #fff;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vocab-side-tab:hover {
+  background: var(--brand-soft, #e8f1f3);
+}
+
+.vocab-side-tab.active {
+  background: var(--brand, #12324a);
+  border-color: var(--brand, #12324a);
+  color: #fff;
+}
+
+.vocab-side-count {
+  font-size: 0.85em;
+  opacity: 0.8;
+}
+
+.vocab-panel {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+@media (max-width: 720px) {
+  .vocab-layout {
+    flex-direction: column;
+  }
+  .vocab-side-tabs {
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex-basis: auto;
+    position: static;
+    width: 100%;
+  }
 }
 </style>
