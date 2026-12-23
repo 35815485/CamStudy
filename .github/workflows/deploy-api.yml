@@ -36,10 +36,17 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: apps/api
+          # 明确用仓库里的 wrangler（4.80.0），不用 npx 去拉新版
+          packageManager: npm
           # wrangler secret bulk 会创建 Worker 并设置 secrets
           secrets: SESSION_SECRET
         env:
           SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
+
+      - name: Check Wrangler
+        run: |
+          cd apps/api
+          npx --no-install wrangler --version || npx wrangler --version
 
       - name: Apply D1 migrations
         uses: cloudflare/wrangler-action@v4
@@ -48,7 +55,9 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: apps/api
           command: d1 migrations apply camstudy --remote
+          quiet: false
           wranglerVersion: ~4.80.0
+          packageManager: npm
 
       - name: Deploy Worker
         uses: cloudflare/wrangler-action@v4
