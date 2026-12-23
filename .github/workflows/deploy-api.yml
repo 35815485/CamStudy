@@ -10,6 +10,7 @@ on:
   workflow_dispatch:
 
 env:
+  RESET_D1: "false"  # 改为 true 后本次运行先清空 D1
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -36,11 +37,17 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: apps/api
-          # 明确用仓库里的 wrangler（4.80.0），不用 npx 去拉新版
+          # 用 4.80.0，行为与本地 sqlite 3.45 一致
+          wranglerVersion: "4.80.0"
+          packageManager: npm
+          RESET_D1: "false"
+          # 明确用 4.80.0（行为与本地 sqlite 3.45 一致）
           packageManager: npm
           # wrangler secret bulk 会创建 Worker 并设置 secrets
+          packageManager: npm
           secrets: SESSION_SECRET
         env:
+          RESET_D1: "false"
           SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
 
       - name: Report migration state (info only)
@@ -67,10 +74,11 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: apps/api
-          command: d1 migrations apply camstudy --remote
-          quiet: false
+          # 用 4.80.0，行为与本地 sqlite 3.45 一致
           wranglerVersion: "4.80.0"
           packageManager: npm
+          command: d1 migrations apply camstudy --remote
+          quiet: false
 
       - name: Deploy Worker
         uses: cloudflare/wrangler-action@v4
@@ -78,6 +86,10 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: apps/api
+          # 用 4.80.0，行为与本地 sqlite 3.45 一致
+          wranglerVersion: "4.80.0"
+          packageManager: npm
+          RESET_D1: "false"
           command: deploy
 
       - name: Verify Worker
