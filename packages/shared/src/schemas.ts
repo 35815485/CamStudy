@@ -298,6 +298,11 @@ export const importReviewSchema = z.object({
   payload_patch: z.record(z.string(), z.unknown()).optional(),
 });
 
+export const importBatchRejectSchema = z.object({
+  ids: z.array(z.string().trim().min(1)).min(1).max(1000),
+  review_note: z.string().max(1000).optional(),
+});
+
 export const llmProviderCreateSchema = z.object({
   name: z.string().trim().min(1).max(80),
   type: z.enum(['user_own', 'cf_worker_ai', 'third_party_free', 'tts_openai', 'tts_custom']),

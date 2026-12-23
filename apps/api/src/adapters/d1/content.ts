@@ -91,6 +91,23 @@ export class D1ImportRepository implements ImportRepository {
     );
   }
 
+  async rejectDrafts(ids: string[], reviewerId: string, note: string | null): Promise<number> {
+    let done = 0;
+    for (let i = 0; i < ids.length; i += 50) {
+      const chunk = ids.slice(i, i + 50);
+      const placeholders = chunk.map(() => '?').join(',');
+      const res = await this.db
+        .prepare(
+          `UPDATE import_drafts SET status = 'rejected', reviewed_by = ?, review_note = ?, updated_at = datetime('now')
+           WHERE id IN (${placeholders}) AND status = 'pending'`,
+        )
+        .bind(reviewerId, note, ...chunk)
+        .run();
+      done += res.meta.changes ?? 0;
+    }
+    return done;
+  }
+
   async approveDraft(id: string, reviewerId: string, note: string | null, createdId: string | null = null): Promise<void> {
     await runSql(
       this.db,

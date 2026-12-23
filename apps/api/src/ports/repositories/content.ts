@@ -44,6 +44,8 @@ export interface ImportRepository {
   }): Promise<void>;
   findDraft(id: string): Promise<ImportDraftRow | null>;
   rejectDraft(id: string, reviewerId: string, note: string | null): Promise<void>;
+  /** 批量驳回待审核草稿，返回实际驳回条数 */
+  rejectDrafts(ids: string[], reviewerId: string, note: string | null): Promise<number>;
   approveDraft(id: string, reviewerId: string, note: string | null, createdId?: string | null): Promise<void>;
   findUnit(id: string): Promise<{ id: string } | null>;
   insertApprovedVocab(input: {

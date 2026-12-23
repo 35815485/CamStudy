@@ -563,6 +563,8 @@ const loReview = ref<Record<string, { unit_id: string; code: string }>>({});
 const loSelected = ref<Record<string, boolean>>({});
 /** 待发布清单：按 job 分组的折叠状态（默认折叠） */
 const loGroupOpen = ref<Record<string, boolean>>({});
+/** 批量驳回进度：done 已处理条数，total 总条数；total=0 表示当前没有在删除 */
+const loRejectProgress = ref<{ done: number; total: number }>({ done: 0, total: 0 });
 /** 待发布清单：可修改的 JSON 文本（按草稿 id） */
 const loPayloadEdit = ref<Record<string, string>>({});
 
@@ -1102,6 +1104,28 @@ function toggleLoSelectAll(): void {
 async function reviewLoDrafts(ids: string[], action: 'approve' | 'reject'): Promise<void> {
   if (ids.length === 0) return;
   await withActionBusy(action === 'approve' ? 'lo-approve' : 'lo-reject', () => guard(async () => {
+    if (action === 'reject') {
+      // 批量驳回：每批 50 条，完成后清空勾选并刷新清单
+      let rejected = 0;
+      loRejectProgress.value = { done: 0, total: ids.length };
+      try {
+        for (let i = 0; i < ids.length; i += 50) {
+          const chunk = ids.slice(i, i + 50);
+          const res = await api<{ rejected: number }>('/admin/import-drafts/batch-reject', {
+            method: 'POST',
+            json: { ids: chunk },
+          });
+          rejected += res.rejected ?? 0;
+          loRejectProgress.value = { done: Math.min(i + chunk.length, ids.length), total: ids.length };
+        }
+      } finally {
+        loRejectProgress.value = { done: 0, total: 0 };
+      }
+      loSelected.value = {};
+      await loadDrafts();
+      message.value = `已驳回 ${rejected} 条草稿，清单已刷新`;
+      return;
+    }
     let done = 0;
     for (const id of ids) {
       const draft = drafts.value.find((d) => d.id === id);
@@ -1130,7 +1154,8 @@ async function reviewLoDrafts(ids: string[], action: 'approve' | 'reject'): Prom
       await api(`/admin/import-drafts/${id}`, { method: 'PATCH', json: body });
       done += 1;
     }
-    message.value = `已${action === 'approve' ? '通过入库' : '驳回'} ${done} 条草稿`;
+    loSelected.value = {};
+    message.value = `已通过入库 ${done} 条草稿`;
     await loadDrafts();
   }));
 }
@@ -2963,7 +2988,13 @@ onMounted(() => {
                 :disabled="loSelectedIds.length === 0 || isRunning || isActionBusy('lo-reject')"
                 @click="reviewLoDrafts(loSelectedIds, 'reject')"
               >
-                {{ isActionBusy('lo-reject') ? '删除中…' : `删除所选（${loSelectedIds.length}）` }}
+                {{
+                  isActionBusy('lo-reject')
+                    ? loRejectProgress.total > 0
+                      ? `删除中… ${loRejectProgress.done}/${loRejectProgress.total}`
+                      : '删除中…'
+                    : `删除所选（${loSelectedIds.length}）`
+                }}
               </button>
             </div>
             <div v-for="group in loDraftGroups" :key="group.key" class="draft-item">

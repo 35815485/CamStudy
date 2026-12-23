@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { importReviewSchema, importTextSchema, importUrlSchema, questionCreateSchema } from '@camstudy/shared';
+import { importBatchRejectSchema, importReviewSchema, importTextSchema, importUrlSchema, questionCreateSchema } from '@camstudy/shared';
 import type { AppEnv } from '../env';
 import type { SubjectRepository, SubjectRuleRecord } from '../ports';
 import { ApiError, ok, parseJson } from '../lib/http';
@@ -211,6 +211,15 @@ importRoutes.get('/import/drafts', async (c) => {
       payload_json: undefined,
     })),
   });
+});
+
+/** 批量驳回草稿：一次请求处理多条，避免逐条请求过慢 */
+importRoutes.post('/admin/import-drafts/batch-reject', async (c) => {
+  const ports = c.get('ports');
+  const user = await requireRole(c, ['admin']);
+  const input = await parseJson(c.req.raw, importBatchRejectSchema);
+  const rejected = await ports.repositories.imports.rejectDrafts(input.ids, user.id, input.review_note ?? null);
+  return ok({ rejected });
 });
 
 importRoutes.patch('/admin/import-drafts/:id', async (c) => {
