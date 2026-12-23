@@ -85,7 +85,6 @@ jobs:
           # 用 4.80.0，行为与本地 sqlite 3.45 一致
           wranglerVersion: "4.80.0"
           packageManager: npm
-          RESET_D1: "false"
           command: deploy
 
       - name: Verify Worker
