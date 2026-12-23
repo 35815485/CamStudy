@@ -141,10 +141,10 @@ function buildPath(): void {
   pathLen = 0;
   if (!w || !h) return;
   const cx = w * 0.5;
-  // 球道整体放大：外圈上沿约 0.06h、下沿约 0.80h，向内收到 4.1 圈，底部给炮台留出空间
-  const cy = h * 0.43;
+  // 球道整体上移：外圈上沿约 0.07h、下沿约 0.73h，向内收到 4.1 圈，底部给炮台留出更大空间
+  const cy = h * 0.40;
   const rx0 = w * 0.40;
-  const ry0 = h * 0.37;
+  const ry0 = h * 0.33;
   const rx1 = w * 0.05;
   const ry1 = h * 0.015;
   const N = 420;
@@ -368,7 +368,7 @@ function endGame(): void {
 function shooterPos(): { x: number; y: number } {
   const r = ballRadius();
   // 炮台在画面底部，球道整体上移，让炮台离球链更远一些
-  return { x: stageW.value / 2, y: stageH.value - Math.max(40, r * 1.75) };
+  return { x: stageW.value / 2, y: stageH.value - Math.max(44, r * 1.9) };
 }
 
 function aimAngleRad(): number {
@@ -1268,8 +1268,8 @@ const waveLabel = computed(() => (wave.value > 0 ? `第 ${wave.value} 波` : '-'
   background: #0a1626;
   border-radius: 14px;
   overflow: hidden;
-  aspect-ratio: 4 / 3;
-  min-height: 420px;
+  aspect-ratio: 5 / 4;
+  min-height: 520px;
   border: 1px solid var(--border);
   cursor: crosshair;
 }

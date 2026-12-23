@@ -23,6 +23,9 @@ const subjects = ref<Array<{ code: string; name_en: string | null }>>([]);
 const subjectCode = ref('');
 /** 点「查询」后才生效的科目筛选 */
 const appliedCode = ref('');
+/** 查找单词输入框内容（空表示全部） */
+const keyword = ref('');
+const appliedKeyword = ref('');
 const loading = ref(false);
 const error = ref('');
 const toast = ref<{ text: string; kind: 'ok' | 'error' } | null>(null);
@@ -46,13 +49,18 @@ async function loadSubjects(): Promise<void> {
 
 function submitQuery(): void {
   appliedCode.value = subjectCode.value;
+  appliedKeyword.value = keyword.value.trim();
 }
 
-const filteredTerms = computed(() =>
-  appliedCode.value
-    ? terms.value.filter((term) => term.subject_code === appliedCode.value)
-    : terms.value,
-);
+const filteredTerms = computed(() => {
+  const kw = appliedKeyword.value.toLowerCase();
+  return terms.value.filter((term) => {
+    if (appliedCode.value && term.subject_code !== appliedCode.value) return false;
+    if (!kw) return true;
+    return [term.term_en, term.term_zh, term.definition_en, term.definition_zh]
+      .some((text) => (text ?? '').toLowerCase().includes(kw));
+  });
+});
 
 function exportCsv(): void {
   downloadCsv(`wordbook-${new Date().toISOString().slice(0, 10)}.csv`, [
@@ -146,6 +154,16 @@ onMounted(() => {
             </option>
           </select>
         </label>
+        <label class="book-field book-keyword">
+          查找单词
+          <input
+            v-model="keyword"
+            class="input"
+            type="search"
+            placeholder="输入英文或中文，空为全部"
+            @keyup.enter="submitQuery"
+          />
+        </label>
         <button class="btn" type="button" :disabled="loading" @click="submitQuery">{{ loading ? '加载中…' : '查询' }}</button>
         <button class="btn ghost" type="button" :disabled="filteredTerms.length === 0" @click="exportCsv">导出 CSV</button>
       </div>
@@ -231,6 +249,10 @@ onMounted(() => {
   gap: 4px;
   font-size: 0.85rem;
   min-width: 220px;
+}
+
+.book-keyword {
+  min-width: 180px;
 }
 
 .book-layout {

@@ -44,6 +44,27 @@ const words = ref<WordItem[]>([]);
 const loading = ref(false);
 const error = ref('');
 
+/** 单词序号范围（像单词考核一样，从第几个到第几个） */
+const rangeStart = ref(1);
+const rangeEnd = ref(10);
+const rangeValid = computed(() =>
+  rangeStart.value >= 1
+  && rangeEnd.value >= rangeStart.value
+  && rangeEnd.value <= words.value.length
+  && words.value.length > 0,
+);
+const rangeCount = computed(() =>
+  rangeValid.value ? rangeEnd.value - rangeStart.value + 1 : 0,
+);
+/** 当前范围实际参与游戏的词条 */
+const activeWords = computed(() =>
+  rangeValid.value ? words.value.slice(rangeStart.value - 1, rangeEnd.value) : words.value,
+);
+function resetRange(): void {
+  rangeStart.value = 1;
+  rangeEnd.value = Math.min(10, Math.max(1, words.value.length));
+}
+
 // 卡片速记控制
 const cardRunning = ref(false);
 // 消消乐控制
@@ -92,8 +113,8 @@ const cardProgress = computed(() =>
 );
 
 function startCards(source?: WordItem[]): void {
-  const pool = source && source.length > 0 ? source : words.value;
-  if (pool.length === 0 && words.value.length < MIN_WORDS) {
+  const pool = source && source.length > 0 ? source : activeWords.value;
+  if (pool.length === 0 && activeWords.value.length < MIN_WORDS) {
     error.value = `该科目可用词汇不足（至少需要 ${MIN_WORDS} 个带中文释义的词条）`;
     return;
   }
@@ -246,9 +267,9 @@ function seedMatchBatch(layerIndex: number): void {
   // 清掉上一轮已经消掉的牌，只保留还在场上的牌（位置不变）
   memTiles.value = memTiles.value.filter((t) => !t.gone);
   const free = freeMatchSlots();
-  const pairCount = Math.min(MEMORY_PAIRS, Math.floor(free.length / 2), words.value.length);
+  const pairCount = Math.min(MEMORY_PAIRS, Math.floor(free.length / 2), activeWords.value.length);
   if (pairCount <= 0) return;
-  const picked = shuffle(words.value).slice(0, pairCount);
+  const picked = shuffle(activeWords.value).slice(0, pairCount);
   const tiles: MemTile[] = [];
   let cursor = 0;
   for (const word of picked) {
@@ -294,8 +315,8 @@ function startMemory(): void {
   memPairsDone.value = 0;
   memSeconds.value = 0;
   memWon.value = false;
-  if (words.value.length < MIN_WORDS) {
-    error.value = `该科目可用词汇不足（至少需要 ${MIN_WORDS} 个带中文释义的词条）`;
+  if (activeWords.value.length < MIN_WORDS) {
+    error.value = `当前范围可用词汇不足（至少需要 ${MIN_WORDS} 个带中文释义的词条）`;
     return;
   }
   error.value = '';
@@ -473,8 +494,10 @@ async function loadTerms(): Promise<void> {
       : `subject_code=${encodeURIComponent(value)}`;
     const data = await api<{ vocab: WordItem[] }>(`/vocab?${param}&limit=300`);
     words.value = (data.vocab ?? []).filter((item) => item.term_en && zhOf(item));
+    resetRange();
   } catch (e) {
     words.value = [];
+    resetRange();
     error.value = e instanceof Error ? e.message : '词汇加载失败';
   } finally {
     loading.value = false;
@@ -549,8 +572,22 @@ onUnmounted(() => {
           <button class="tab" :class="{ active: method === 'zuma' }" type="button" @click="method = 'zuma'">祖玛消除</button>
         </div>
       </div>
+      <div v-if="words.length > 0" class="mem-range">
+        <label class="mem-field mem-range-field">
+          从第几个词
+          <input v-model.number="rangeStart" class="input" type="number" min="1" :max="words.length" @change="resetGames" />
+        </label>
+        <label class="mem-field mem-range-field">
+          到第几个词
+          <input v-model.number="rangeEnd" class="input" type="number" min="1" :max="words.length" @change="resetGames" />
+        </label>
+        <span class="small muted">共 {{ words.length }} 个，当前范围 {{ rangeCount }} 个（按词汇列表顺序）</span>
+      </div>
+      <p v-if="words.length > 0 && !rangeValid" class="small mem-bad">
+        范围无效：需满足 1 ≤ 从 ≤ 到 ≤ {{ words.length }}。
+      </p>
       <p v-if="loading" class="small muted">正在加载词汇…</p>
-      <p v-else-if="scope" class="small muted">当前范围可用词条：{{ words.length }} 个（带中文释义）</p>
+      <p v-else-if="scope" class="small muted">当前范围可用词条：{{ activeWords.length }} 个（带中文释义）</p>
       <p v-if="error" class="badge bad">{{ error }}</p>
     </div>
 
@@ -560,10 +597,10 @@ onUnmounted(() => {
         <button
           class="btn primary"
           type="button"
-          :disabled="loading || words.length < MIN_WORDS"
+          :disabled="loading || !rangeValid || activeWords.length < MIN_WORDS"
           @click="startCards()"
         >开始</button>
-        <span v-if="words.length < MIN_WORDS && scope" class="small muted">
+        <span v-if="(activeWords.length < MIN_WORDS || !rangeValid) && scope" class="small muted">
           当前范围可用词汇不足（至少需要 {{ MIN_WORDS }} 个带中文释义的词条）
         </span>
       </div>
@@ -573,7 +610,7 @@ onUnmounted(() => {
         <button class="btn ghost danger" type="button" @click="endCards">结束</button>
       </div>
       <div v-else class="mem-actions">
-        <button v-if="!cardRunning" class="btn primary" type="button" @click="startCards()" :disabled="loading || words.length < MIN_WORDS">开始</button>
+        <button v-if="!cardRunning" class="btn primary" type="button" @click="startCards()" :disabled="loading || !rangeValid || activeWords.length < MIN_WORDS">开始</button>
         <button v-else-if="cardRunning && !spellOpen && !cardDone" class="btn ghost" type="button" @click="pauseCards">暂停</button>
         <button class="btn ghost danger" type="button" @click="endCards">结束</button>
       </div>
@@ -674,10 +711,10 @@ onUnmounted(() => {
         <button
           class="btn primary"
           type="button"
-          :disabled="loading || words.length < MIN_WORDS"
+          :disabled="loading || !rangeValid || activeWords.length < MIN_WORDS"
           @click="startMemory"
         >开始</button>
-        <span v-if="words.length < MIN_WORDS && scope" class="small muted">
+        <span v-if="(activeWords.length < MIN_WORDS || !rangeValid) && scope" class="small muted">
           当前范围可用词汇不足（至少需要 {{ MIN_WORDS }} 个带中文释义的词条）
         </span>
       </div>
@@ -689,7 +726,7 @@ onUnmounted(() => {
           v-if="!matchRunning && !memWon"
           class="btn primary"
           type="button"
-          :disabled="loading || words.length < MIN_WORDS"
+          :disabled="loading || !rangeValid || activeWords.length < MIN_WORDS"
           @click="startMemory"
         >开始</button>
         <button
@@ -785,6 +822,23 @@ onUnmounted(() => {
 
 .mem-tabs {
   margin: 0;
+}
+
+.mem-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.mem-range-field {
+  min-width: 130px;
+}
+
+.mem-bad {
+  color: #b91c1c;
+  margin: 6px 0 0;
 }
 
 /* 页签按钮高度与左侧下拉框一致 */

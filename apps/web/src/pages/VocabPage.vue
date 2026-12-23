@@ -33,6 +33,10 @@ interface VocabTerm {
 
 const terms = ref<VocabTerm[]>([]);
 const subjectCode = ref('');
+/** 查找单词输入框内容（空表示全部） */
+const keyword = ref('');
+/** 点「查询」后才生效的查找词 */
+const appliedKeyword = ref('');
 const subjects = ref<Array<{ code: string; name_en: string | null }>>([]);
 const loading = ref(false);
 const error = ref('');
@@ -47,10 +51,21 @@ const expandedId = ref<string | null>(null);
 /** 左侧分组 tab：当前选中的分组（科目代号 / 自定义分类 / 未分类） */
 const activeGroup = ref<string>('');
 
+/** 当前查询结果：按已生效的科目与查找词过滤 */
+const filteredTerms = computed(() => {
+  const kw = appliedKeyword.value.trim().toLowerCase();
+  return terms.value.filter((term) => {
+    if (subjectCode.value && term.subject_code !== subjectCode.value) return false;
+    if (!kw) return true;
+    return [term.term_en, term.term_zh, term.definition_en, term.definition_zh]
+      .some((text) => (text ?? '').toLowerCase().includes(kw));
+  });
+});
+
 /** 按科目代号或自定义分类分组，供左侧垂直 tabs 使用 */
 const groupedTerms = computed(() => {
   const map = new Map<string, VocabTerm[]>();
-  for (const term of terms.value) {
+  for (const term of filteredTerms.value) {
     const key = term.subject_code || term.category || '未分类';
     const list = map.get(key);
     if (list) list.push(term);
@@ -111,6 +126,7 @@ async function load(): Promise<void> {
   try {
     const query = new URLSearchParams();
     if (subjectCode.value) query.set('subject_code', subjectCode.value);
+    if (appliedKeyword.value.trim()) query.set('q', appliedKeyword.value.trim());
     const data = await api<{ vocab: VocabTerm[] }>(`/vocab?${query.toString()}`);
     terms.value = data.vocab ?? [];
   } catch (e) {
@@ -118,6 +134,11 @@ async function load(): Promise<void> {
   } finally {
     loading.value = false;
   }
+}
+
+function submitQuery(): void {
+  appliedKeyword.value = keyword.value.trim();
+  void load();
 }
 
 async function toggleSources(termId: string): Promise<void> {
@@ -181,7 +202,7 @@ async function requestDeleteTerm(term: VocabTerm): Promise<void> {
 function exportCsv(): void {
   downloadCsv(`vocabulary-${new Date().toISOString().slice(0, 10)}.csv`, [
     ['term_en', 'term_zh', 'ipa', 'definition_en', 'definition_zh', 'subject_code'],
-    ...terms.value.map((term) => [
+    ...filteredTerms.value.map((term) => [
       term.term_en,
       term.term_zh,
       term.ipa,
@@ -209,7 +230,7 @@ onMounted(() => {
       <div class="form-grid">
         <label>
           科目代码
-          <select v-model="subjectCode" class="input" @change="load">
+          <select v-model="subjectCode" class="input" @change="submitQuery">
             <option value="">全部</option>
             <option v-for="subject in subjects" :key="subject.code" :value="subject.code">
               {{ subject.code }}{{ subject.name_en ? ' · ' + subject.name_en : '' }}
@@ -217,9 +238,19 @@ onMounted(() => {
           </select>
         </label>
         <label>
+          查找单词
+          <input
+            v-model="keyword"
+            class="input"
+            type="search"
+            placeholder="输入英文或中文，空为全部"
+            @keyup.enter="submitQuery"
+          />
+        </label>
+        <label>
           &nbsp;
-          <button class="btn" type="button" :disabled="loading" @click="load">{{ loading ? '加载中…' : '查询' }}</button>
-          <button class="btn ghost" type="button" :disabled="terms.length === 0" @click="exportCsv">导出 CSV</button>
+          <button class="btn" type="button" :disabled="loading" @click="submitQuery">{{ loading ? '加载中…' : '查询' }}</button>
+          <button class="btn ghost" type="button" :disabled="filteredTerms.length === 0" @click="exportCsv">导出 CSV</button>
         </label>
       </div>
       <p v-if="error" class="badge bad">{{ error }}</p>
@@ -227,7 +258,7 @@ onMounted(() => {
     </div>
 
     <!-- ============ 词汇列表：左侧分组垂直 tabs + 右侧词条 ============ -->
-    <p class="small muted">共 {{ terms.length }} 个词条，按科目代号或自定义分类分组</p>
+    <p class="small muted">共 {{ filteredTerms.length }} 个词条，按科目代号或自定义分类分组</p>
     <div v-if="groupedTerms.length > 0" class="vocab-layout">
       <nav class="vocab-side-tabs" aria-label="词汇分组">
         <button

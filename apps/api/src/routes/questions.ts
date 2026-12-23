@@ -178,6 +178,32 @@ questionRoutes.patch('/admin/questions/:id/status', async (c) => {
   return ok({ id: row.id, status: input.status, reviewed_by: user.id, review_note: input.review_note ?? null });
 });
 
+/** 硬删除单个题目（同时清理关联数据） */
+questionRoutes.delete('/admin/questions/:id', async (c) => {
+  const ports = c.get('ports');
+  await requireRole(c, ['admin']);
+  const id = c.req.param('id');
+  const existing = await getQuestionRow(ports.repositories.questions, id);
+  if (!existing) throw new ApiError('NOT_FOUND', '题目不存在');
+  await ports.repositories.questions.remove(id);
+  return ok({ id, deleted: true });
+});
+
+/** 批量硬删除题目 */
+questionRoutes.post('/admin/questions/batch-delete', async (c) => {
+  const ports = c.get('ports');
+  await requireRole(c, ['admin']);
+  const body = (await c.req.json()) as { ids?: unknown };
+  if (!Array.isArray(body.ids)) throw new ApiError('VALIDATION_FAIL', 'ids 必须是数组');
+  const ids = body.ids.filter((v): v is string => typeof v === 'string' && v.length > 0);
+  if (ids.length === 0) throw new ApiError('VALIDATION_FAIL', '请选择题目');
+  let deleted = 0;
+  for (const id of ids) {
+    if (await ports.repositories.questions.remove(id)) deleted += 1;
+  }
+  return ok({ deleted });
+});
+
 /** P3-05 E：批量导入（浏览器解析 xlsx/csv → POST 本端点）逐行转 question 草稿 */
 questionRoutes.post('/admin/questions/batch', async (c) => {
   const ports = c.get('ports');

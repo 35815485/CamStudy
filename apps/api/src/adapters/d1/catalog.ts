@@ -552,6 +552,16 @@ export class D1QuestionRepository implements QuestionRepository {
     );
   }
 
+  async remove(id: string): Promise<boolean> {
+    await runSql(this.db, 'DELETE FROM question_learning_outcomes WHERE question_id = ?', [id]);
+    await runSql(this.db, 'DELETE FROM question_attachments WHERE question_id = ?', [id]);
+    await runSql(this.db, 'DELETE FROM ai_score_drafts WHERE question_id = ?', [id]);
+    await runSql(this.db, 'DELETE FROM error_records WHERE question_id = ?', [id]);
+    await runSql(this.db, 'DELETE FROM attempt_answers WHERE question_id = ?', [id]);
+    const result = await this.db.prepare('DELETE FROM questions WHERE id = ?').bind(id).run();
+    return (result.meta?.changes ?? 0) > 0;
+  }
+
   async syncLearningOutcomeLink(questionId: string, sourceRef: string | null): Promise<void> {
     await runSql(this.db, 'DELETE FROM question_learning_outcomes WHERE question_id = ?', [questionId]);
     if (!sourceRef) return;
