@@ -42,6 +42,7 @@ vocabRoutes.get('/vocab', async (c) => {
     onlyApproved: !isStaff,
     status: query.status,
     subjectCode: query.subject_code,
+    category: query.category,
     q: query.q,
     limit: query.limit ?? 300,
   });
@@ -77,6 +78,13 @@ vocabRoutes.get('/vocab/bookmarks', async (c) => {
       created_at: row.created_at,
     })),
   });
+});
+
+/** 学生端可选的自定义分类（只返回含已通过词条的分类） */
+vocabRoutes.get('/vocab/categories', async (c) => {
+  const repo = c.get('ports').repositories.vocab;
+  const categories = await repo.listCategories(true);
+  return ok({ categories });
 });
 
 vocabRoutes.get('/vocab/:id', async (c) => {
@@ -884,6 +892,22 @@ vocabRoutes.get('/admin/vocab/categories', async (c) => {
   await requireRole(c, ['admin']);
   const categories = await c.get('ports').repositories.vocab.listCategories();
   return ok({ categories });
+});
+
+/** 分类改名：把该分类下所有词条改成新名称 */
+vocabRoutes.patch('/admin/vocab/categories', async (c) => {
+  await requireRole(c, ['admin']);
+  const db = c.env.DB;
+  const body = (await c.req.json()) as { from?: unknown; to?: unknown };
+  const from = typeof body.from === 'string' ? body.from.trim().slice(0, 60) : '';
+  const to = typeof body.to === 'string' ? body.to.trim().slice(0, 60) : '';
+  if (!from || !to) throw new ApiError('VALIDATION_FAIL', '原分类名和新分类名都不能为空');
+  if (from === to) return ok({ from, to, updated: 0 });
+  const res = await db
+    .prepare("UPDATE vocabulary SET category = ?, updated_at = datetime('now') WHERE category = ?")
+    .bind(to, from)
+    .run();
+  return ok({ from, to, updated: res.meta.changes ?? 0 });
 });
 
 /** 批量通过/更新状态：一次请求处理多条，避免前端逐条请求超时 */

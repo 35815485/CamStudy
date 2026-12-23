@@ -1183,11 +1183,9 @@ const manageGroups = computed(() => [
 ]);
 
 const vocabSearch = ref('');
-const vocabStatusFilter = ref<'' | 'pending' | 'approved' | 'rejected'>('');
 function filteredVocab(items: VocabItem[]): VocabItem[] {
   const tokens = vocabSearch.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return items.filter((item) => {
-    if (vocabStatusFilter.value && item.status !== vocabStatusFilter.value) return false;
     if (tokens.length === 0) return true;
     const hay = [
       item.subject_code ?? '',
@@ -1220,6 +1218,10 @@ function vocabGroups(items: VocabItem[]): Array<{ code: string; label: string; i
     .sort(([a], [b]) => (a || 'zzzz').localeCompare(b || 'zzzz'))
     .map(([code, list]) => ({ code, label: vocabSubjectLabel(code), items: list }));
 }
+/** 「全部」卡片当前可见的词条（与展示一致：搜索 + 学科页签 + 前 200 条） */
+function visibleVocab(items: VocabItem[], groupKey: string): VocabItem[] {
+  return filterByVocabSubject(filteredVocab(items), groupKey).slice(0, 200);
+}
 function setVocabTab(next: 'extract' | 'import' | 'terms' | 'words'): void {
   vocabTab.value = next;
   vocabSelected.value = {};
@@ -1227,11 +1229,11 @@ function setVocabTab(next: 'extract' | 'import' | 'terms' | 'words'): void {
   deleteRequestSelected.value = {};
   editingVocabId.value = null;
   vocabSearch.value = '';
-  vocabStatusFilter.value = '';
 }
 
 /* ================= 自定义导入词汇（TXT / CSV / PDF / 图片 OCR） ================= */
 const vocabCategories = ref<string[]>([]);
+const categoryRenameDraft = ref<Record<string, string>>({});
 const vocabImportCategory = ref('');
 const vocabImportSubject = ref('');
 const vocabImportText = ref('');
@@ -1244,9 +1246,36 @@ async function loadVocabCategories(): Promise<void> {
   try {
     const data = await api<{ categories: string[] }>('/admin/vocab/categories');
     vocabCategories.value = data.categories ?? [];
+    const draft: Record<string, string> = {};
+    for (const cat of vocabCategories.value) draft[cat] = cat;
+    categoryRenameDraft.value = draft;
   } catch {
     vocabCategories.value = [];
+    categoryRenameDraft.value = {};
   }
+}
+
+/** 分类改名：该分类下全部词条一起改成新名称 */
+async function renameVocabCategory(oldName: string): Promise<void> {
+  const next = (categoryRenameDraft.value[oldName] ?? '').trim();
+  if (!next) {
+    showToast('新分类名不能为空。', 'error');
+    return;
+  }
+  if (next === oldName) return;
+  await withActionBusy(`vocab-cat-${oldName}`, async () => {
+    try {
+      const res = await api<{ updated: number }>('/admin/vocab/categories', {
+        method: 'PATCH',
+        json: { from: oldName, to: next },
+      });
+      if (vocabImportCategory.value === oldName) vocabImportCategory.value = next;
+      await loadVocab();
+      showToast(`分类已改名为「${next}」，更新 ${res.updated ?? 0} 条词条。`);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : '改名失败', 'error');
+    }
+  });
 }
 
 /** 每批最多发送的条数（后端单次上限是 2000，这里分批发送，总条数不受限） */
@@ -3184,7 +3213,22 @@ onMounted(() => {
               </select>
             </label>
           </div>
-          <p v-if="vocabCategories.length > 0" class="small muted">已有分类：{{ vocabCategories.join('、') }}</p>
+          <div v-if="vocabCategories.length > 0" class="vocab-category-manage">
+            <p class="small muted">已有分类（可改名，改名后该分类下全部词条同步更新）：</p>
+            <div v-for="cat in vocabCategories" :key="cat" class="btn-row">
+              <input
+                v-model="categoryRenameDraft[cat]"
+                class="input inline"
+                :aria-label="`分类 ${cat} 的新名称`"
+              />
+              <button
+                class="btn ghost small-btn"
+                type="button"
+                :disabled="isActionBusy(`vocab-cat-${cat}`) || !(categoryRenameDraft[cat] ?? '').trim() || (categoryRenameDraft[cat] ?? '').trim() === cat"
+                @click="renameVocabCategory(cat)"
+              >{{ isActionBusy(`vocab-cat-${cat}`) ? '改名中…' : '改名' }}</button>
+            </div>
+          </div>
           <label class="block">
             词条文本（每行：英文,中文释义；或从 PDF 提取后直接核对）
             <textarea v-model="vocabImportText" class="input textarea big" placeholder="abiotic factor,非生物因素&#10;biodiversity,生物多样性" />
@@ -3297,12 +3341,6 @@ onMounted(() => {
           </div>
           <div class="btn-row">
             <input v-model="vocabSearch" class="input flex-1" placeholder="搜索科目代码 + 英文，可组合，如 0620 atom" />
-            <select v-model="vocabStatusFilter" class="input manage-status">
-              <option value="">全部状态</option>
-              <option value="pending">待校对</option>
-              <option value="approved">已通过</option>
-              <option value="rejected">已驳回</option>
-            </select>
           </div>
           <div class="tabs vocab-subject-tabs">
             <button class="tab" type="button" :class="{ active: vocabSubjectFor(group.key) === 'all' }" @click="vocabSubjectTab[group.key] = 'all'">全部学科</button>
@@ -3318,9 +3356,22 @@ onMounted(() => {
             </button>
           </div>
           <p v-if="filteredVocab(group.items).length === 0" class="muted small">没有匹配的{{ group.label }}。</p>
-          <p v-else class="small muted">
-            共 {{ filteredVocab(group.items).length }} 条，显示前 {{ Math.min(200, filteredVocab(group.items).length) }} 条（用搜索缩小范围）。
-          </p>
+          <template v-else>
+            <div class="btn-row">
+              <button class="btn" type="button" @click="toggleVocabSelectAll(visibleVocab(group.items, group.key))">
+                {{ vocabAllSelectedFor(visibleVocab(group.items, group.key)) ? '取消全选' : '全选' }}
+              </button>
+              <button
+                class="btn ghost danger"
+                type="button"
+                :disabled="vocabSelectedIdsFor(visibleVocab(group.items, group.key)).length === 0 || isActionBusy('vocab-delete-selected')"
+                @click="deleteSelectedVocab(visibleVocab(group.items, group.key))"
+              >{{ isActionBusy('vocab-delete-selected') ? '删除中…' : `删除所选（${vocabSelectedIdsFor(visibleVocab(group.items, group.key)).length}）` }}</button>
+            </div>
+            <p class="small muted">
+              共 {{ filteredVocab(group.items).length }} 条，显示前 {{ Math.min(200, filteredVocab(group.items).length) }} 条（用搜索缩小范围）。
+            </p>
+          </template>
           <template v-for="sg in vocabGroups(filterByVocabSubject(group.items, group.key))" :key="sg.code || 'none'">
             <div class="vocab-group-head">
               <strong>{{ sg.label }}</strong>
@@ -3328,6 +3379,12 @@ onMounted(() => {
             </div>
             <div v-for="item in sg.items" :key="item.id" class="draft-item">
               <div class="small muted">
+                <input
+                  type="checkbox"
+                  :checked="!!vocabSelected[item.id]"
+                  :aria-label="`选择词条 ${item.id}`"
+                  @change="toggleVocabSelect(item.id)"
+                />
                 {{ item.id }} · {{ item.subject_code ?? '—' }} · {{ item.category ?? '未分类' }} ·
                 <span class="badge" :class="item.status === 'approved' ? 'ok' : 'warn'">{{ item.status }}</span>
               </div>

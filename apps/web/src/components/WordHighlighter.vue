@@ -164,7 +164,7 @@ async function doBookmark(): Promise<void> {
   } catch { /* 静默失败 */ }
 }
 
-/** 未收录词：自动生成释义并存入词汇表，同时加入自己的生词本 */
+/** 未收录词：自动生成释义并存入词汇表（不加入生词本） */
 async function doSave(): Promise<void> {
   if (saveState.value !== 'idle') return;
   const word = selText.value.trim();
@@ -172,15 +172,11 @@ async function doSave(): Promise<void> {
   saveState.value = 'saving';
   saveMsg.value = '';
   try {
-    const res = await api<{ target_vocab_id?: string | null }>('/vocab/proposals', {
+    await api<{ target_vocab_id?: string | null }>('/vocab/proposals', {
       method: 'POST',
       json: { word, context: word },
     });
-    if (res.target_vocab_id) {
-      await api(`/vocab/${res.target_vocab_id}/bookmark`, { method: 'POST' });
-    }
     saveState.value = 'saved';
-    bookmarkState.value = true;
   } catch (error) {
     saveState.value = 'idle';
     saveMsg.value = error instanceof Error ? error.message : '保存失败';

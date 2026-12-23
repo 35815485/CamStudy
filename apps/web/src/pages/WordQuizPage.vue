@@ -19,6 +19,7 @@ interface WordItem {
   definition_zh: string | null;
   ipa?: string | null;
   subject_code: string | null;
+  category?: string | null;
   audio_url?: string | null;
 }
 
@@ -39,7 +40,18 @@ type Phase = 'setup' | 'quiz' | 'result';
 type Mode = 'range' | 'wrong';
 
 const subjects = ref<SubjectDto[]>([]);
-const subjectCode = ref('');
+const categories = ref<string[]>([]);
+/** 当前范围：'code:科目代码' 或 'cat:分类名' */
+const scope = ref('');
+const scopeLabel = computed(() => {
+  if (scope.value.startsWith('code:')) {
+    const code = scope.value.slice(5);
+    const hit = subjects.value.find((item) => item.code === code);
+    return hit ? `${hit.code} · ${hit.name_en}` : code;
+  }
+  if (scope.value.startsWith('cat:')) return `分类 · ${scope.value.slice(4)}`;
+  return '';
+});
 const words = ref<WordItem[]>([]);
 const loading = ref(false);
 const error = ref('');
@@ -104,17 +116,17 @@ function speakWord(word: WordItem, rate = 0.95): void {
 
 /* ================= 错词库 ================= */
 function wrongKey(): string {
-  return `camstudy_word_wrong_${subjectCode.value}`;
+  return `camstudy_word_wrong_${scope.value}`;
 }
 
 function streakKey(): string {
-  return `camstudy_word_wrong_streak_${subjectCode.value}`;
+  return `camstudy_word_wrong_streak_${scope.value}`;
 }
 
 function loadWrongBank(): void {
   wrongBank.value = [];
   wrongStreak.value = {};
-  if (!subjectCode.value) return;
+  if (!scope.value) return;
   try {
     const rawStreak = localStorage.getItem(streakKey());
     if (rawStreak) {
@@ -147,7 +159,7 @@ function loadWrongBank(): void {
 }
 
 function saveWrongBank(): void {
-  if (!subjectCode.value) return;
+  if (!scope.value) return;
   try {
     localStorage.setItem(wrongKey(), JSON.stringify(wrongBank.value));
     localStorage.setItem(streakKey(), JSON.stringify(wrongStreak.value));
@@ -402,15 +414,18 @@ async function loadTerms(): Promise<void> {
   error.value = '';
   loadWrongBank();
   resetRange();
-  if (!subjectCode.value) {
+  if (!scope.value) {
     words.value = [];
     return;
   }
   loading.value = true;
   try {
-    const data = await api<{ vocab: WordItem[] }>(
-      `/vocab?subject_code=${encodeURIComponent(subjectCode.value)}&limit=300`,
-    );
+    const [kind, ...rest] = scope.value.split(':');
+    const value = rest.join(':');
+    const param = kind === 'cat'
+      ? `category=${encodeURIComponent(value)}`
+      : `subject_code=${encodeURIComponent(value)}`;
+    const data = await api<{ vocab: WordItem[] }>(`/vocab?${param}&limit=300`);
     words.value = (data.vocab ?? []).filter((item) => item.term_en && zhOf(item));
     resetRange();
   } catch (e) {
@@ -425,19 +440,28 @@ async function loadSubjects(): Promise<void> {
   try {
     const data = await api<{ subjects: SubjectDto[] }>('/subjects');
     subjects.value = data.subjects ?? [];
-    if (!subjectCode.value && subjects.value.length > 0) subjectCode.value = subjects.value[0]!.code;
   } catch (e) {
     error.value = e instanceof Error ? e.message : '科目加载失败';
   }
+  try {
+    const data = await api<{ categories: string[] }>('/vocab/categories');
+    categories.value = data.categories ?? [];
+  } catch {
+    categories.value = [];
+  }
+  if (!scope.value) {
+    if (subjects.value.length > 0) scope.value = `code:${subjects.value[0]!.code}`;
+    else if (categories.value.length > 0) scope.value = `cat:${categories.value[0]!}`;
+  }
 }
 
-watch(subjectCode, () => {
+watch(scope, () => {
   void loadTerms();
 });
 
 onMounted(() => {
   void loadSubjects().then(() => {
-    if (words.value.length === 0 && subjectCode.value) void loadTerms();
+    if (words.value.length === 0 && scope.value) void loadTerms();
   });
 });
 </script>
@@ -452,20 +476,25 @@ onMounted(() => {
     <div class="card">
       <div class="quiz-head">
         <label class="quiz-field">
-          科目
-          <select v-model="subjectCode" class="input">
-            <option v-if="subjects.length === 0" value="" disabled>暂无科目</option>
-            <option v-for="subject in subjects" :key="subject.id" :value="subject.code">
-              {{ subject.code }} · {{ subject.name_en }}
-            </option>
+          科目 / 词汇表分类
+          <select v-model="scope" class="input">
+            <option v-if="subjects.length === 0 && categories.length === 0" value="" disabled>暂无科目</option>
+            <optgroup v-if="subjects.length > 0" label="科目">
+              <option v-for="subject in subjects" :key="subject.id" :value="`code:${subject.code}`">
+                {{ subject.code }} · {{ subject.name_en }}
+              </option>
+            </optgroup>
+            <optgroup v-if="categories.length > 0" label="词汇表分类">
+              <option v-for="cat in categories" :key="cat" :value="`cat:${cat}`">{{ cat }}</option>
+            </optgroup>
           </select>
         </label>
         <span v-if="words.length > 0" class="small muted">共 {{ words.length }} 词（带中文释义）</span>
         <span v-if="wrongBank.length > 0" class="small muted">错词库 {{ wrongBank.length }} 词</span>
       </div>
       <p v-if="loading" class="small muted">正在加载词汇…</p>
-      <p v-else-if="subjectCode && words.length > 0 && words.length < MIN_WORDS" class="small muted">
-        该科目带中文释义的词条不足 {{ MIN_WORDS }} 个，暂时不能开始考核。
+      <p v-else-if="scope && words.length > 0 && words.length < MIN_WORDS" class="small muted">
+        当前范围带中文释义的词条不足 {{ MIN_WORDS }} 个，暂时不能开始考核。
       </p>
       <p v-if="error" class="badge bad">{{ error }}</p>
     </div>

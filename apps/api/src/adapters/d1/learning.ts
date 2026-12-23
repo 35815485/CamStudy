@@ -379,6 +379,7 @@ export class D1VocabRepository implements VocabRepository {
     onlyApproved: boolean;
     status?: string;
     subjectCode?: string;
+    category?: string;
     q?: string;
     limit: number;
   }): Promise<VocabRow[]> {
@@ -392,6 +393,10 @@ export class D1VocabRepository implements VocabRepository {
     if (filter.subjectCode) {
       conditions.push('subject_code = ?');
       bindings.push(filter.subjectCode);
+    }
+    if (filter.category) {
+      conditions.push('category = ?');
+      bindings.push(filter.category);
     }
     if (filter.q) {
       conditions.push('(lower(term_en) LIKE ? OR term_zh LIKE ?)');
@@ -417,10 +422,10 @@ export class D1VocabRepository implements VocabRepository {
     );
   }
 
-  async listCategories(): Promise<string[]> {
+  async listCategories(onlyApproved = false): Promise<string[]> {
     const rows = await allRows<{ category: string }>(
       this.db,
-      "SELECT DISTINCT category FROM vocabulary WHERE category IS NOT NULL AND category <> '' ORDER BY category LIMIT 200",
+      `SELECT DISTINCT category FROM vocabulary WHERE category IS NOT NULL AND category <> ''${onlyApproved ? " AND status = 'approved'" : ''} ORDER BY category LIMIT 200`,
     );
     return rows.map((row) => row.category);
   }

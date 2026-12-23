@@ -232,6 +232,7 @@ export const errorReviewSchema = z.object({
 export const vocabQuerySchema = z.object({
   q: z.string().trim().optional(),
   subject_code: z.string().trim().optional(),
+  category: z.string().trim().optional(),
   status: z.enum(['pending', 'approved', 'rejected']).optional(),
   limit: z.coerce.number().int().min(1).max(2000).optional(),
 });

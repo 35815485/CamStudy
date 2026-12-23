@@ -295,13 +295,14 @@ export interface VocabRepository {
     onlyApproved: boolean;
     status?: string;
     subjectCode?: string;
+    category?: string;
     q?: string;
     limit: number;
   }): Promise<VocabRow[]>;
   findById(id: string): Promise<VocabRow | null>;
   listSources(vocabId: string): Promise<VocabSourceRow[]>;
-  /** 已有自定义分类列表（去重） */
-  listCategories(): Promise<string[]>;
+  /** 已有自定义分类列表（去重）；onlyApproved=true 时只统计已通过词条 */
+  listCategories(onlyApproved?: boolean): Promise<string[]>;
   findAudioMeta(id: string): Promise<{ status: string; audio_r2_key: string | null } | null>;
   findApprovedId(id: string): Promise<{ id: string } | null>;
   createBookmark(id: string, studentId: string, vocabId: string): Promise<void>;

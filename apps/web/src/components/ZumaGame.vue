@@ -135,11 +135,12 @@ function buildPath(): void {
   pathLen = 0;
   if (!w || !h) return;
   const cx = w * 0.5;
-  const cy = h * 0.36;
-  const rx0 = w * 0.45;
-  const ry0 = h * 0.27;
-  const rx1 = w * 0.1;
-  const ry1 = h * 0.09;
+  // 球道压在画面上部：上沿保持 0.09h，下沿从 0.63h 收到 0.35h，炮台到目标的距离约翻倍
+  const cy = h * 0.22;
+  const rx0 = w * 0.26;
+  const ry0 = h * 0.13;
+  const rx1 = w * 0.07;
+  const ry1 = h * 0.04;
   const N = 420;
   const theta0 = -Math.PI / 2; // 从正上方入口进入
   const thetaMax = Math.PI * 2 * TURNS;
