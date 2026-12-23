@@ -48,6 +48,7 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: apps/api
           command: d1 migrations apply camstudy --remote
+          wranglerVersion: ~4.80.0
 
       - name: Deploy Worker
         uses: cloudflare/wrangler-action@v4
