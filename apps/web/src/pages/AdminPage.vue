@@ -182,7 +182,7 @@ function subjectOptionsWith(current: string): Array<{ code: string; label: strin
 const pendingQuestions = ref<AdminQuestion[]>([]);
 const drafts = ref<DraftItem[]>([]);
 /** 管理后台「词汇管理」下的子页签 */
-const vocabTab = ref<'extract' | 'import' | 'terms' | 'words'>('terms');
+const vocabTab = ref<'extract' | 'import' | 'review'>('review');
 const allVocab = ref<VocabItem[]>([]);
 const pendingVocab = computed(() => allVocab.value.filter((item) => item.status === 'pending'));
 /** 待删除词条（学生/管理员申请删除，admin 审核：真删或驳回） */
@@ -1156,29 +1156,14 @@ async function loadVocab(): Promise<void> {
   });
 }
 
-/* ================= 术语 / 词汇管理（区分科目抽取术语与自定义导入词汇） ================= */
-/** 有自定义分类或自定义导入来源的算「词汇」，其余科目抽取/划词词条算「术语」 */
-function isWordItem(item: { source_type?: string | null; category?: string | null }): boolean {
-  return item.source_type === 'custom_import' || Boolean((item.category ?? '').trim());
-}
-const termItems = computed(() => allVocab.value.filter((item) => !isWordItem(item)));
-const wordItems = computed(() => allVocab.value.filter((item) => isWordItem(item)));
-const termDeleteRequests = computed(() => pendingDeleteRequests.value.filter((item) => !isWordItem(item)));
-const wordDeleteRequests = computed(() => pendingDeleteRequests.value.filter((item) => isWordItem(item)));
+/* ================= 审核管理（术语与词汇合并） ================= */
 const manageGroups = computed(() => [
   {
-    key: 'terms' as const,
-    label: '术语',
-    items: termItems.value,
-    pending: termItems.value.filter((item) => item.status === 'pending'),
-    requests: termDeleteRequests.value,
-  },
-  {
-    key: 'words' as const,
-    label: '词汇',
-    items: wordItems.value,
-    pending: wordItems.value.filter((item) => item.status === 'pending'),
-    requests: wordDeleteRequests.value,
+    key: 'review' as const,
+    label: '词条',
+    items: allVocab.value,
+    pending: allVocab.value.filter((item) => item.status === 'pending'),
+    requests: pendingDeleteRequests.value,
   },
 ]);
 
@@ -1222,10 +1207,10 @@ function vocabGroups(items: VocabItem[]): Array<{ code: string; label: string; i
 function visibleVocab(items: VocabItem[], groupKey: string): VocabItem[] {
   return filterByVocabSubject(filteredVocab(items), groupKey).slice(0, 200);
 }
-function setVocabTab(next: 'extract' | 'import' | 'terms' | 'words'): void {
+function setVocabTab(next: 'extract' | 'import' | 'review'): void {
   vocabTab.value = next;
   vocabSelected.value = {};
-  vocabSubjectTab.value = { terms: 'all', words: 'all' };
+  vocabSubjectTab.value = { review: 'all' };
   deleteRequestSelected.value = {};
   editingVocabId.value = null;
   vocabSearch.value = '';
@@ -1404,7 +1389,7 @@ function toggleVocabSelectAll(list: VocabItem[]): void {
 }
 
 /** 词汇管理各卡片的学科页签：group.key -> 当前学科代码（'all' 表示全部） */
-const vocabSubjectTab = ref<Record<string, string>>({ terms: 'all', words: 'all' });
+const vocabSubjectTab = ref<Record<string, string>>({ review: 'all' });
 /** 取某卡片当前选中的学科（缺省全部） */
 function vocabSubjectFor(groupKey: string): string {
   return vocabSubjectTab.value[groupKey] ?? 'all';
@@ -3153,8 +3138,7 @@ onMounted(() => {
       <div class="tabs vocab-tabs">
         <button class="tab" :class="{ active: vocabTab === 'extract' }" type="button" @click="setVocabTab('extract')">导入术语</button>
         <button class="tab" :class="{ active: vocabTab === 'import' }" type="button" @click="setVocabTab('import')">导入词汇</button>
-        <button class="tab" :class="{ active: vocabTab === 'terms' }" type="button" @click="setVocabTab('terms')">术语管理（{{ termItems.length }}）</button>
-        <button class="tab" :class="{ active: vocabTab === 'words' }" type="button" @click="setVocabTab('words')">词汇管理（{{ wordItems.length }}）</button>
+        <button class="tab" :class="{ active: vocabTab === 'review' }" type="button" @click="setVocabTab('review')">审核管理（{{ allVocab.length }}）</button>
       </div>
 
       <template v-if="vocabTab === 'extract'">
@@ -3176,7 +3160,7 @@ onMounted(() => {
         <p class="small muted">填 HTML 页面地址，不是 PDF。填了只抓取该网页文本抽取术语；留空则扫描该科目的大纲与题目。</p>
         <p v-if="busyFor('v-extract')" class="small card-busy" role="status">{{ busyFor('v-extract') }}</p>
         <p v-if="lastResult('v-extract')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('v-extract') }">{{ lastResult('v-extract') }}</p>
-        <p class="small muted">新增词条是 pending，需要到「术语管理」点「通过」才对页面上线；新增例句挂在对应词条的出处里。</p>
+        <p class="small muted">新增词条是 pending，需要到「审核管理」点「通过」才对页面上线；新增例句挂在对应词条的出处里。</p>
       </div>
       </template>
 
@@ -3318,13 +3302,6 @@ onMounted(() => {
                 <label class="block">英文解释<textarea v-model="vocabEdit.definition_en" class="input textarea" /></label>
                 <label class="block">中文解释<textarea v-model="vocabEdit.definition_zh" class="input textarea" /></label>
                 <div class="btn-row">
-                  <label class="small">状态
-                    <select v-model="vocabEdit.status" class="input inline">
-                      <option value="pending">待校对</option>
-                      <option value="approved">已通过</option>
-                      <option value="rejected">已驳回</option>
-                    </select>
-                  </label>
                   <button class="btn primary" type="button" :disabled="isActionBusy(`vocab-edit-${item.id}`)" @click="saveEditVocab(item)">
                     {{ isActionBusy(`vocab-edit-${item.id}`) ? '保存中…' : '保存' }}
                   </button>
@@ -3373,10 +3350,6 @@ onMounted(() => {
             </p>
           </template>
           <template v-for="sg in vocabGroups(filterByVocabSubject(group.items, group.key))" :key="sg.code || 'none'">
-            <div class="vocab-group-head">
-              <strong>{{ sg.label }}</strong>
-              <span class="small muted">（{{ sg.items.length }} 条）</span>
-            </div>
             <div v-for="item in sg.items" :key="item.id" class="draft-item">
               <div class="small muted">
                 <input
@@ -3411,13 +3384,6 @@ onMounted(() => {
                 <label class="block">英文解释<textarea v-model="vocabEdit.definition_en" class="input textarea" /></label>
                 <label class="block">中文解释<textarea v-model="vocabEdit.definition_zh" class="input textarea" /></label>
                 <div class="btn-row">
-                  <label class="small">状态
-                    <select v-model="vocabEdit.status" class="input inline">
-                      <option value="pending">待校对</option>
-                      <option value="approved">已通过</option>
-                      <option value="rejected">已驳回</option>
-                    </select>
-                  </label>
                   <button class="btn primary" type="button" :disabled="isActionBusy(`vocab-edit-${item.id}`)" @click="saveEditVocab(item)">
                     {{ isActionBusy(`vocab-edit-${item.id}`) ? '保存中…' : '保存' }}
                   </button>
@@ -3618,15 +3584,6 @@ onMounted(() => {
 .vocab-edit {
   margin-top: 8px;
   padding: 10px 12px;
-}
-
-.vocab-group-head {
-  display: flex;
-  align-items: baseline;
-  gap: 4px;
-  margin: 12px 0 4px;
-  padding-bottom: 4px;
-  border-bottom: 1px solid #d9e2e8;
 }
 
 .vocab-examples {

@@ -5,7 +5,6 @@ import { langMode, showEn, showZh } from '../lib/i18n';
 import { currentUser } from '../lib/session';
 import { downloadCsv } from '../lib/csv';
 import PlayButton from '../components/PlayButton.vue';
-import VocabReviewMode from '../components/VocabReviewMode.vue';
 import VocabCardModal from '../components/VocabCardModal.vue';
 
 interface VocabSource {
@@ -39,11 +38,6 @@ const codes = ref<string[]>([]);
 const loading = ref(false);
 const error = ref('');
 const message = ref('');
-
-/** 今日复习 */
-const dueCount = ref<number | null>(null); // null = 还没查
-const reviewOpen = ref(false);
-const reviewMode = ref<'listen' | 'spell' | 'flashcard'>('flashcard');
 
 /** 卡片讲解弹窗当前词条 */
 const cardTerm = ref<VocabTerm | null>(null);
@@ -113,17 +107,6 @@ async function load(): Promise<void> {
     error.value = e instanceof Error ? e.message : '加载失败';
   } finally {
     loading.value = false;
-  }
-}
-
-async function loadDueCount(): Promise<void> {
-  try {
-    const data = await api<{ due: unknown[] }>('/vocab/reviews/due?limit=1');
-    // 查 1 条只是为了知道有没有；真正数量靠 list 所有
-    const all = await api<{ due: unknown[] }>('/vocab/reviews/due?limit=200');
-    dueCount.value = (all.due ?? []).length;
-  } catch {
-    dueCount.value = 0;
   }
 }
 
@@ -199,15 +182,9 @@ function exportCsv(): void {
   ]);
 }
 
-function openReview(mode: 'listen' | 'spell' | 'flashcard'): void {
-  reviewMode.value = mode;
-  reviewOpen.value = true;
-}
-
 onMounted(() => {
   void loadSubjects();
   void load();
-  void loadDueCount();
   void loadBookmarked();
 });
 </script>
@@ -216,35 +193,6 @@ onMounted(() => {
   <section class="page">
     <h1>词汇表</h1>
     <p class="muted small">点击词条展开查看例句与出处；「加入生词本」把词收进生词本并进 FSRS 复习队列（复习到期由 ts-fsrs 自动调度）。</p>
-
-    <!-- ============ 今日复习入口卡片 ============ -->
-    <div v-if="dueCount !== null" class="card due-card">
-      <div class="due-left">
-        <div class="due-num">{{ dueCount }}</div>
-        <div class="due-label">📌 今日待复习词汇</div>
-      </div>
-      <div class="due-btns">
-        <button
-          v-if="dueCount > 0"
-          class="btn"
-          type="button"
-          @click="openReview('flashcard')"
-        >📖 快速认词</button>
-        <button
-          v-if="dueCount > 0"
-          class="btn"
-          type="button"
-          @click="openReview('spell')"
-        >✏️ 中译英拼写</button>
-        <button
-          v-if="dueCount > 0"
-          class="btn"
-          type="button"
-          @click="openReview('listen')"
-        >🔊 听音辨义</button>
-        <span v-else class="muted small">🎉 今天没有到期复习！继续保持～</span>
-      </div>
-    </div>
 
     <!-- ============ 筛选 ============ -->
     <div class="card">
@@ -339,14 +287,6 @@ onMounted(() => {
 
     <!-- ============ 卡片讲解弹窗 ============ -->
     <VocabCardModal v-if="cardTerm" :term="cardTerm" @close="cardTerm = null" />
-
-    <!-- ============ Review Mode 弹窗 ============ -->
-    <VocabReviewMode
-      v-if="reviewOpen"
-      :mode="reviewMode"
-      :limit="30"
-      @close="reviewOpen = false; void loadDueCount();"
-    />
 
     <!-- ============ toast ============ -->
     <div v-if="toast" class="toast" :class="{ error: toast.kind === 'error' }" role="status">{{ toast.text }}</div>
