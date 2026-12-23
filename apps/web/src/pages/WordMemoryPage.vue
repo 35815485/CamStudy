@@ -566,11 +566,6 @@ onUnmounted(() => {
             </optgroup>
           </select>
         </label>
-        <div class="tabs mem-tabs">
-          <button class="tab" :class="{ active: method === 'card' }" type="button" @click="method = 'card'">卡片速记</button>
-          <button class="tab" :class="{ active: method === 'match' }" type="button" @click="method = 'match'">消消乐配对</button>
-          <button class="tab" :class="{ active: method === 'zuma' }" type="button" @click="method = 'zuma'">祖玛消除</button>
-        </div>
       </div>
       <div v-if="words.length > 0" class="mem-range">
         <label class="mem-field mem-range-field">
@@ -590,6 +585,14 @@ onUnmounted(() => {
       <p v-else-if="scope" class="small muted">当前范围可用词条：{{ activeWords.length }} 个（带中文释义）</p>
       <p v-if="error" class="badge bad">{{ error }}</p>
     </div>
+
+    <div class="mem-workbench">
+      <nav class="tabs mem-nav" aria-label="游戏方式">
+        <button class="tab" :class="{ active: method === 'card' }" type="button" @click="method = 'card'">卡片速记</button>
+        <button class="tab" :class="{ active: method === 'match' }" type="button" @click="method = 'match'">消消乐配对</button>
+        <button class="tab" :class="{ active: method === 'zuma' }" type="button" @click="method = 'zuma'">祖玛消除</button>
+      </nav>
+      <div class="mem-game">
 
     <!-- ================= 卡片速记 ================= -->
     <div v-if="method === 'card'" class="card">
@@ -801,6 +804,8 @@ onUnmounted(() => {
     <div v-else class="card">
       <ZumaGame :subject-code="scopeLabel" :words="words" />
     </div>
+      </div>
+    </div>
   </section>
 </template>
 
@@ -820,8 +825,51 @@ onUnmounted(() => {
   min-width: 220px;
 }
 
-.mem-tabs {
+.mem-workbench {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  margin-top: 12px;
+}
+
+/* 游戏方式页签：竖排在游戏区左侧 */
+.mem-nav {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  flex: 0 0 150px;
+  width: 150px;
   margin: 0;
+  position: sticky;
+  top: 12px;
+}
+
+.mem-nav .tab {
+  border-radius: 8px;
+  text-align: left;
+  padding: 0.5rem 0.9rem;
+  white-space: normal;
+}
+
+.mem-game {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.mem-game > .card {
+  margin-top: 0;
+}
+
+@media (max-width: 720px) {
+  .mem-workbench {
+    flex-direction: column;
+  }
+  .mem-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex-basis: auto;
+    position: static;
+    width: 100%;
+  }
 }
 
 .mem-range {
@@ -839,17 +887,6 @@ onUnmounted(() => {
 .mem-bad {
   color: #b91c1c;
   margin: 6px 0 0;
-}
-
-/* 页签按钮高度与左侧下拉框一致 */
-.mem-tabs .tab {
-  height: 2.05rem;
-  padding: 0 0.9rem;
-  display: inline-flex;
-  align-items: center;
-  border-radius: 8px;
-  font-size: 0.9rem;
-  box-sizing: border-box;
 }
 
 .mem-hud {

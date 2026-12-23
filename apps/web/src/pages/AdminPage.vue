@@ -2751,8 +2751,8 @@ onMounted(() => {
       <!-- 审核题库 TAB 开始 -->
       <div v-if="isQuestionTab('review')">
       <div class="card">
-          <div class="btn-row">
-            <label class="build-combo-field">
+          <div class="manage-toolbar">
+            <label class="manage-subject-field">
               科目代码
               <select v-model="questionSubjectTab" class="input">
                 <option v-for="opt in questionSubjectOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
@@ -2812,8 +2812,8 @@ onMounted(() => {
       <!-- 题库管理 TAB 开始 -->
       <div v-if="isQuestionTab('manage')">
       <div class="card">
-        <div class="btn-row">
-          <label class="build-combo-field">
+        <div class="manage-toolbar">
+          <label class="manage-subject-field">
             科目代码
             <select v-model="manageQuestionSubjectTab" class="input">
               <option v-for="opt in questionSubjectOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
@@ -3397,8 +3397,8 @@ onMounted(() => {
           <div class="manage-head">
             <strong>审核 · 待审核{{ group.label }}（{{ filterByVocabSubject(group.pending, vocabTab).length }}）</strong>
           </div>
-          <div class="btn-row">
-            <label class="build-combo-field">
+          <div class="manage-toolbar">
+            <label class="manage-subject-field">
               科目代码
               <select v-model="vocabSubjectTab[vocabTab]" class="input">
                 <option v-for="opt in vocabFilterOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
@@ -3467,8 +3467,8 @@ onMounted(() => {
           <div class="btn-row">
             <input v-model="vocabSearch" class="input flex-1" placeholder="搜索科目代码 + 英文，可组合，如 0620 atom" />
           </div>
-          <div class="btn-row">
-            <label class="build-combo-field">
+          <div class="manage-toolbar">
+            <label class="manage-subject-field">
               科目代码
               <select v-model="vocabSubjectTab[vocabTab]" class="input">
                 <option v-for="opt in vocabFilterOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
@@ -3540,8 +3540,8 @@ onMounted(() => {
             <strong>待删除{{ group.label }}（{{ group.requests.length }}）</strong>
           </div>
           <p class="small muted">学生在词汇表点删除后先进这里，不真的删。点「删除」才会硬删（一并清理复习记录、例句来源与申请关联），点「驳回」则词条保留。</p>
-          <div class="btn-row">
-            <label class="build-combo-field">
+          <div class="manage-toolbar">
+            <label class="manage-subject-field">
               科目代码
               <select v-model="vocabSubjectTab[vocabTab]" class="input">
                 <option v-for="opt in vocabFilterOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
@@ -3758,6 +3758,44 @@ onMounted(() => {
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 8px;
+}
+
+/* 科目下拉 + 刷新/全选/批量按钮：同一行，高度一致，居中对齐 */
+.manage-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+
+.manage-subject-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 240px;
+  min-width: 180px;
+  max-width: 420px;
+  font-size: 0.85rem;
+  color: var(--text-secondary, #666);
+  white-space: nowrap;
+}
+
+.manage-subject-field .input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  height: 36px;
+  box-sizing: border-box;
+}
+
+.manage-toolbar .btn {
+  height: 36px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
 }
 
 .manage-status {

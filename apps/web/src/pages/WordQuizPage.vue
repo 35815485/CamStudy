@@ -500,12 +500,7 @@ onMounted(() => {
         当前范围带中文释义的词条不足 {{ MIN_WORDS }} 个，暂时不能开始考核。
       </p>
       <p v-if="error" class="badge bad">{{ error }}</p>
-    </div>
-
-    <!-- ================= 考核设置 ================= -->
-    <template v-if="phase === 'setup'">
-      <div class="card">
-        <h2 class="section-title">考核设置</h2>
+      <template v-if="phase === 'setup'">
         <div class="range-row">
           <label class="quiz-field">
             从第几个词
@@ -535,10 +530,11 @@ onMounted(() => {
         <p v-if="!anyType" class="small quiz-bad">至少选择一个考察层次。</p>
 
         <p class="small muted">每个词按所选层次各出一题。</p>
-      </div>
+      </template>
+    </div>
 
-      <!-- 错词库 -->
-      <div class="card">
+    <!-- ================= 错词库 ================= -->
+    <div v-if="phase === 'setup'" class="card">
         <div class="wrong-head">
           <h2 class="section-title">错词库（{{ wrongBank.length }}）</h2>
           <div class="quiz-actions wrong-actions">
@@ -560,7 +556,6 @@ onMounted(() => {
         </ul>
         <p v-else class="muted small">错词库为空。</p>
       </div>
-    </template>
 
     <!-- ================= 答题中 ================= -->
     <div v-else-if="phase === 'quiz' && current" class="card">
@@ -727,6 +722,7 @@ onMounted(() => {
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 12px;
+  margin-top: 14px;
   margin-bottom: 8px;
 }
 
