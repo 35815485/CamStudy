@@ -64,7 +64,7 @@ async function handleSubmit(): Promise<void> {
         </label>
         <label>
           <span>密码</span>
-          <input v-model="password" class="input" type="password" autocomplete="current-password" required :minlength="mode === 'register' ? 8 : 1" placeholder="{{ mode === 'register' ? '至少 8 位' : '请输入密码' }}" />
+          <input v-model="password" class="input" type="password" autocomplete="current-password" required :minlength="mode === 'register' ? 8 : 1" :placeholder="mode === 'register' ? '至少 8 位' : '请输入密码'" />
         </label>
 
         <p v-if="authError" class="badge bad">{{ authError }}</p>

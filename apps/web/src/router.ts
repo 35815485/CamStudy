@@ -32,6 +32,7 @@ export const router = createRouter({
     { path: '/word-train', redirect: '/vocab' },
     { path: '/experiments', name: 'experiments', component: () => import('./pages/ExperimentsPage.vue'), meta: { title: '实验技能专项', requiresAuth: true } },
     { path: '/h5p', name: 'h5p', component: () => import('./pages/H5pPage.vue'), meta: { title: 'H5P 互动课堂', requiresAuth: true } },
+    { path: '/games', name: 'games', component: () => import('./pages/GamesPage.vue'), meta: { title: '互动游戏', requiresAuth: true } },
 
     // ===== 需 staff（tutor 或 admin）=====
     { path: '/tutor-panel', name: 'tutor-panel', component: () => import('./pages/TutorPanelPage.vue'), meta: { title: '导师面板', requiresAuth: true, roles: ['tutor', 'admin'] } },

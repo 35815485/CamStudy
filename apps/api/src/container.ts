@@ -25,6 +25,7 @@ import { D1H5pContentRepository, D1H5pResultRepository } from './adapters/d1/h5p
 import { D1ExperimentRepository, D1ExperimentScoreRepository } from './adapters/d1/experiments';
 import { D1TutorPanelRepository, D1UserLinkRepository } from './adapters/d1/tutorPanel';
 import { D1KnowledgeRepository } from './adapters/d1/knowledge';
+import { D1LearningGameRepository } from './adapters/d1/games';
 import { R2BlobStorage } from './adapters/r2';
 import { LlmClientAdapter } from './adapters/llmClient';
 import { TtsClientAdapter } from './adapters/ttsClient';
@@ -79,6 +80,7 @@ export function createPorts(bindings: Env, ctx?: ExecutionContext): AppPorts {
       tutorPanel: new D1TutorPanelRepository(bindings.DB),
       userLinks: new D1UserLinkRepository(bindings.DB),
       knowledge: new D1KnowledgeRepository(bindings.DB),
+      games: new D1LearningGameRepository(bindings.DB),
     },
     blob: new R2BlobStorage(bindings.BUCKET),
     llm: new LlmClientAdapter(llmRepository, config, bindings.AI),

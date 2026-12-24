@@ -29,7 +29,7 @@ const menuActive = {
   exam: computed(() => ['/subjects', '/command-words', '/grade-boundaries'].includes(route.path)),
   study: computed(() => ['/practice', '/errors'].includes(route.path)),
   vocab: computed(() => ['/vocab', '/wordbook', '/word-quiz', '/word-memory'].includes(route.path)),
-  interact: computed(() => ['/experiments', '/h5p'].includes(route.path)),
+  interact: computed(() => ['/experiments', '/h5p', '/games'].includes(route.path)),
 };
 
 onMounted(() => {
@@ -123,6 +123,7 @@ onMounted(() => {
               <div v-if="openMenu.interact" class="dropdown">
                 <RouterLink to="/experiments" @click="leaveMenu('interact')">🧪 实验技能</RouterLink>
                 <RouterLink to="/h5p" @click="leaveMenu('interact')">🎯 H5P 互动</RouterLink>
+                <RouterLink to="/games" @click="leaveMenu('interact')">🎮 互动游戏</RouterLink>
               </div>
             </div>
 

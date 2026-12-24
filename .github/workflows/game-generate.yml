@@ -1,11 +1,13 @@
 name: Generate Game (Game-Anything)
 
-# 手动触发：用 ga + Codex CLI 生成一个互动学习小游戏，导出单文件 HTML 作为 Actions 产物。
+# 手动触发：用 Game-Anything（ga）+ Codex CLI 调自定义 OpenAI 兼容 LLM 生成单文件 HTML 游戏。
+# 产物在本次运行的 Artifacts（game-<game_id>）里下载；下载后在站内「互动学习 → 互动游戏 →
+# 生成新游戏 → 导入已有 HTML」上传即可给学生使用。
+#
 # 运行前需要在仓库 Settings → Secrets and variables → Actions 里配置：
 #   LLM_API_KEY：第三方 OpenAI 兼容 LLM 的 API Key
-# 每次运行时在 inputs 里填 llm_base_url 和 llm_model（见下方说明）。
+# 每次运行时在 inputs 里填 llm_base_url 和 llm_model。
 # 注意：所用模型必须支持 function calling / tool use（大多数 chat 模型可以）。
-# 可选：配置 R2_* 后取消最后一步注释，自动上传到 R2 供前端读取。
 
 on:
   workflow_dispatch:
@@ -24,14 +26,6 @@ on:
         required: true
         default: '互动学习小游戏'
         type: string
-      mode:
-        description: 'ga 模式'
-        required: true
-        default: 'native'
-        type: choice
-        options:
-          - native
-          - guided
       llm_base_url:
         description: 'LLM 兼容端点 base URL，例如 https://api.deepseek.com/v1'
         required: true
@@ -62,11 +56,6 @@ jobs:
         with:
           node-version: '20.10'
 
-      - name: Install Python 3.12 / uv (ga 环境依赖)
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
       - name: Install system deps for headless Chromium
         run: |
           sudo apt-get update
@@ -84,6 +73,7 @@ jobs:
           LLM_BASE_URL: ${{ inputs.llm_base_url }}
           LLM_MODEL: ${{ inputs.llm_model }}
         run: |
+          set -euo pipefail
           mkdir -p "$HOME/.codex"
           cat > "$HOME/.codex/config.toml" <<EOF
           model = "$LLM_MODEL"
@@ -100,63 +90,68 @@ jobs:
           EOF
           codex --version
 
-      - name: Prepare ga workspace (non-interactive)
+      - name: Prepare ga workspace (creates local CLI, skills and AGENTS.md)
         working-directory: ${{ github.workspace }}
         run: |
+          set -euo pipefail
           mkdir -p ga-workspace
           cd ga-workspace
-          # 安装 game-anything CLI 与技能；如该版本需要交互，请改用 `npx --yes game-anything@latest init --help` 查看非交互参数
-          npx --yes game-anything@latest init || npx --yes game-anything@latest --help
+          npx --yes game-anything@latest init
+          npx --no-install ga --help | head -40
 
       - name: Start game project
         working-directory: ${{ github.workspace }}/ga-workspace
         env:
-          GA_REQUEST: ${{ github.event.inputs.request }}
-          GA_GAME_ID: ${{ github.event.inputs.game_id }}
-          GA_TITLE: ${{ github.event.inputs.title }}
-          GA_MODE: ${{ github.event.inputs.mode }}
+          GA_REQUEST: ${{ inputs.request }}
+          GA_GAME_ID: ${{ inputs.game_id }}
+          GA_TITLE: ${{ inputs.title }}
         run: |
-          npx --yes ga start "$GA_GAME_ID" "$GA_REQUEST" --mode "$GA_MODE"
+          set -euo pipefail
+          # ga start 是 Native 流程：按需求创建项目（brief + manifest + 流程状态）
+          npx --no-install ga start "$GA_GAME_ID" "$GA_REQUEST"
+          echo "--- project files ---"
+          ls -la "$GA_GAME_ID" | head -30
 
       - name: Build the game with Codex (headless)
         working-directory: ${{ github.workspace }}/ga-workspace
         env:
-          GA_REQUEST: ${{ github.event.inputs.request }}
-          GA_GAME_ID: ${{ github.event.inputs.game_id }}
-          GA_TITLE: ${{ github.event.inputs.title }}
+          GA_REQUEST: ${{ inputs.request }}
+          GA_GAME_ID: ${{ inputs.game_id }}
+          GA_TITLE: ${{ inputs.title }}
         run: |
-          PROMPT="Build the game in this workspace. Follow AGENTS.md. Game request: $GA_REQUEST. Game id: $GA_GAME_ID, title: $GA_TITLE. Run 'ga next $GA_GAME_ID' to see the current step, implement it, and keep going until the game is complete. Then verify it runs (use ga verify if available) and leave the playable game in the $GA_GAME_ID folder."
+          set -euo pipefail
+          PROMPT="Build the game in this workspace. Follow AGENTS.md and the ga workflow. Game request: $GA_REQUEST. Game id: $GA_GAME_ID, title: $GA_TITLE. Run 'npx --no-install ga next $GA_GAME_ID' to see the current step, implement it, and keep going until the game is complete. Then run 'npx --no-install ga verify $GA_GAME_ID' if available and leave the playable game in the $GA_GAME_ID folder."
           codex exec --full-auto --skip-git-repo-check "$PROMPT"
 
       - name: Export single-file HTML
         working-directory: ${{ github.workspace }}/ga-workspace
         env:
-          GA_GAME_ID: ${{ github.event.inputs.game_id }}
+          GA_GAME_ID: ${{ inputs.game_id }}
         run: |
-          set -e
+          set -euo pipefail
           mkdir -p ../dist-game
-          if npx --yes ga export "$GA_GAME_ID" --format html --out "../dist-game/$GA_GAME_ID.html"; then
+          if npx --no-install ga export "$GA_GAME_ID" --format html --out "../dist-game/$GA_GAME_ID.html"; then
             echo "ga export 成功"
           else
             echo "ga export 失败，尝试直接收集已有 HTML"
-            find "$GA_GAME_ID" -maxdepth 3 -name '*.html' -exec cp {} ../dist-game/ \;
+            find "$GA_GAME_ID" -maxdepth 4 -name '*.html' -exec cp {} ../dist-game/ \;
           fi
           ls -la ../dist-game
+          # 确认至少有一个 HTML 产物
+          test -n "$(find ../dist-game -maxdepth 1 -name '*.html' -print -quit)"
 
       - name: Upload game artifact
         uses: actions/upload-artifact@v4
         with:
-          name: game-${{ github.event.inputs.game_id }}
+          name: game-${{ inputs.game_id }}
           path: dist-game
           if-no-files-found: error
 
-      # 可选：把生成的 HTML 上传到 R2（配置 R2_* secrets 后取消注释）
+      # 可选：把生成的 HTML 自动上传到 R2（配置 R2_* secrets 后取消注释）
       # - name: Upload to R2
       #   env:
       #     AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
       #     AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       #     R2_ENDPOINT: https://<account-id>.r2.cloudflarestorage.com
       #   run: |
-      #     for f in dist-game/*.html; do
-      #       aws s3 cp "$f" "s3://camstudy-media/games/$(basename "$f")" --endpoint-url "$R2_ENDPOINT"
-      #     done
+      #     aws s3 cp dist-game s3://camstudy-media/games/ --recursive --endpoint-url "$R2_ENDPOINT"

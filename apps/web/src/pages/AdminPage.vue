@@ -1067,6 +1067,11 @@ async function submitText(target: 'question' | 'lo' = 'question'): Promise<void>
     });
     message.value = `解析出 ${data.drafts.length} 条草稿（job ${data.job_id}）`;
     await loadDrafts();
+    // 解析完直接切到草稿列表，避免看到旧的「0」计数
+    if (data.drafts.length > 0) {
+      if (target === 'lo') buildMode.value = 'drafts';
+      else importMode.value = 'drafts';
+    }
     return `解析出 ${data.drafts.length} 条草稿（job ${data.job_id}）`;
   });
 }
@@ -1093,6 +1098,10 @@ async function submitUrl(target: 'question' | 'lo' = 'question'): Promise<void> 
     });
     importUrl.value = '';
     await loadDrafts();
+    if (data.drafts.length > 0) {
+      if (target === 'lo') buildMode.value = 'drafts';
+      else importMode.value = 'drafts';
+    }
     return `从网页解析出 ${data.drafts.length} 条草稿（job ${data.job_id}）`;
   });
 }
@@ -2619,7 +2628,7 @@ onMounted(() => {
             <button class="tab" :class="{ active: importMode === 'ocr' }" type="button" @click="importMode = 'ocr'">导入图片 OCR</button>
             <button class="tab" :class="{ active: importMode === 'excel' }" type="button" @click="importMode = 'excel'">导入 Excel</button>
             <button class="tab" :class="{ active: importMode === 'url' }" type="button" @click="importMode = 'url'">导入网址解析</button>
-            <button class="tab" :class="{ active: importMode === 'drafts' }" type="button" @click="importMode = 'drafts'">待发布题目草稿（{{ questionDrafts.length }}）</button>
+            <button class="tab" :class="{ active: importMode === 'drafts' }" type="button" @click="importMode = 'drafts'; loadDrafts()">待发布题目草稿（{{ questionDrafts.length }}）</button>
           </div>
 
           <label v-if="importMode === 'pdf'" class="block">
@@ -2891,7 +2900,7 @@ onMounted(() => {
         <button class="tab" :class="{ active: buildMode === 'index' }" type="button" @click="buildMode = 'index'">代码索引</button>
         <button class="tab" :class="{ active: buildMode === 'main' }" type="button" @click="buildMode = 'main'">大纲知识点提取</button>
         <button class="tab" :class="{ active: buildMode === 'import' }" type="button" @click="buildMode = 'import'">补充知识点提取</button>
-        <button class="tab" :class="{ active: buildMode === 'drafts' }" type="button" @click="buildMode = 'drafts'">待审核清单（{{ loDrafts.length }}）</button>
+        <button class="tab" :class="{ active: buildMode === 'drafts' }" type="button" @click="buildMode = 'drafts'; loadDrafts()">待审核清单（{{ loDrafts.length }}）</button>
         <button class="tab" :class="{ active: buildMode === 'outline' }" type="button" @click="buildMode = 'outline'">管理知识点</button>
       </nav>
       <div class="admin-sub-body">

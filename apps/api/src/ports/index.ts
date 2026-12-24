@@ -18,6 +18,7 @@ import type { H5pContentRepository, H5pResultRepository } from './repositories/h
 import type { ExperimentRepository, ExperimentScoreRepository } from './repositories/experiments';
 import type { TutorPanelRepository, UserLinkRepository } from './repositories/tutorPanel';
 import type { KnowledgeRepository } from './repositories/knowledge';
+import type { LearningGameRepository } from './repositories/games';
 
 export * from './config';
 export * from './blob';
@@ -37,6 +38,7 @@ export * from './repositories/h5p';
 export * from './repositories/experiments';
 export * from './repositories/tutorPanel';
 export * from './repositories/knowledge';
+export * from './repositories/games';
 
 export interface Repositories {
   auth: AuthRepository;
@@ -63,6 +65,7 @@ export interface Repositories {
   tutorPanel: TutorPanelRepository;
   userLinks: UserLinkRepository;
   knowledge: KnowledgeRepository;
+  games: LearningGameRepository;
 }
 
 /**
