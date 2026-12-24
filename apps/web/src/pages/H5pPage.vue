@@ -425,13 +425,7 @@ onMounted(async () => {
   grid-column: 1 / -1;
 }
 
-.input {
-  padding: 6px 10px;
-  border: 1px solid #d9d9d9;
-  border-radius: 6px;
-  font-size: 13px;
-  font-family: inherit;
-}
+
 
 .textarea.mono {
   font-family: ui-monospace, Menlo, Consolas, monospace;
