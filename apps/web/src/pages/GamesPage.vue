@@ -398,17 +398,7 @@ onMounted(async () => {
 .field.block {
   margin-top: 12px;
 }
-.input {
-  border: 1px solid #d9d9d9;
-  border-radius: 6px;
-  padding: 8px 10px;
-  font-size: 14px;
-  background: #fff;
-}
-.textarea {
-  resize: vertical;
-  font-family: inherit;
-}
+
 .btn-row {
   display: flex;
   align-items: center;
