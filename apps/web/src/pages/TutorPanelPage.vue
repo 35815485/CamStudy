@@ -215,7 +215,7 @@ function scoreColor(avg?: number | null): string {
 .admin-manage h3 { margin: 0 0 10px; }
 .bind-row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
 .bind-row label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-secondary, #666); }
-.input { padding: 6px 10px; border: 1px solid var(--border, #ddd); border-radius: 6px; font-size: 13px; }
+
 
 .student-grid { display: grid; grid-template-columns: 340px 1fr; gap: 16px; min-height: 400px; }
 @media (max-width: 900px) { .student-grid { grid-template-columns: 1fr; } }
