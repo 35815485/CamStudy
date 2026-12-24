@@ -110,10 +110,6 @@ body {
 
 /* ---------- 通用控件 ---------- */
 .input {
-.flex-1 {
-  flex: 1 1 auto;
-  min-width: 0;
-}
   width: 100%;
   padding: 0.42rem 0.55rem;
   border: 1px solid var(--border);
@@ -123,6 +119,8 @@ body {
   background: #fff;
   color: var(--text);
 }
+
+.flex-1 { flex: 1 1 auto; min-width: 0; }
 
 .textarea {
   min-height: 5.5rem;
@@ -223,10 +221,37 @@ label.block {
   color: #dc2626;
   border-color: #fecaca;
 }
-.btn.ghost.danger:hover {
-  background: #fef2f2;
-  border-color: #dc2626;
+.btn.ghost.danger:hover { background: #fef2f2; border-color: #dc2626; }
+
+/* 绿（通过/批量通过）与红（驳回/批量驳回）按钮：页面自定义重复，提到全局供多处复用 */
+.btn.ok {
+  background: #16a34a;
+  border-color: #16a34a;
+  color: #fff;
 }
+.btn.ok:hover:not(:disabled) { background: #15803d; }
+
+.btn.danger {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #fff;
+}
+.btn.danger:hover:not(:disabled) { background: #b91c1c; }
+
+/* 仅字号/颜色的行内链接（通过/驳回/编辑/删除） */
+.link-btn {
+  border: none;
+  background: none;
+  padding: 0 4px;
+  font: inherit;
+  font-size: 0.88rem;
+  color: var(--brand);
+  cursor: pointer;
+}
+.link-btn:hover:not(:disabled) { text-decoration: underline; }
+.link-btn.ok { color: #15803d; }
+.link-btn.danger { color: #dc2626; }
+.link-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .btn:disabled {
   opacity: 0.55;
