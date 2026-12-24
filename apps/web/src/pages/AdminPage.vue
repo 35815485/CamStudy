@@ -3733,9 +3733,12 @@ onMounted(() => {
         </template>
       </div>
 
-      <div v-if="showProviderModal" class="provider-modal" @click.self="cancelProviderEdit">
+      <div v-if="showProviderModal" class="provider-modal">
         <div class="provider-modal-panel" role="dialog" aria-modal="true" aria-label="修改 provider">
-          <h3 class="provider-modal-title">修改 provider</h3>
+          <div class="provider-modal-head">
+            <h3 class="provider-modal-title">修改 provider</h3>
+            <button class="btn ghost" type="button" @click="cancelProviderEdit">关闭</button>
+          </div>
           <p class="small muted">编辑时 API Key 留空 → 保留原值；填写则更新。</p>
           <div class="form-grid provider-form">
             <label>名称<input v-model="providerForm.name" class="input" /></label>
@@ -3820,8 +3823,16 @@ onMounted(() => {
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
 }
 
+.provider-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
 .provider-modal-title {
-  margin: 0 0 6px;
+  margin: 0;
   font-size: 1.1rem;
 }
 
