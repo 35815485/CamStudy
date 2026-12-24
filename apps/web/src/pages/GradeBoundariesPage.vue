@@ -191,7 +191,7 @@ const NO_BOUNDARIES = 'NO_BOUNDARIES —— 当前组合未录入任何分数线
     <!-- 筛选条（所有角色可见） -->
     <div class="card filter-row">
       <label>科目
-        <select v-model="subjectCode" @change="loadBoundaries">
+        <select v-model="subjectCode" class="input" @change="loadBoundaries">
           <option value disabled>选择科目…</option>
           <option v-for="s in subjects" :key="s.code" :value="s.code">{{ subjectLabel(s) }}</option>
         </select>
@@ -242,7 +242,7 @@ const NO_BOUNDARIES = 'NO_BOUNDARIES —— 当前组合未录入任何分数线
 
       <div class="form-grid">
         <label>资格
-          <select v-model="qualification">
+          <select v-model="qualification" class="input">
             <option value="IGCSE">IGCSE</option>
             <option value="AS">AS</option>
             <option value="A-Level">A-Level</option>
@@ -253,7 +253,7 @@ const NO_BOUNDARIES = 'NO_BOUNDARIES —— 当前组合未录入任何分数线
           <input class="input" v-model.number="maxMarks" type="number" min="0" placeholder="如 80" />
         </label>
         <label>来源
-          <select v-model="source">
+          <select v-model="source" class="input">
             <option value="manual">manual · 人工录入</option>
             <option value="official">official · 官方公布</option>
           </select>
@@ -312,13 +312,6 @@ const NO_BOUNDARIES = 'NO_BOUNDARIES —— 当前组合未录入任何分数线
   font-size: 12px;
   color: var(--text-secondary, #666);
 }
-.filter-row select, .filter-row input {
-  padding: 6px 10px;
-  border: 1px solid var(--border, #ddd);
-  border-radius: 6px;
-  font-size: 14px;
-  min-width: 160px;
-}
 .save-msg {
   font-size: 13px;
   color: var(--success, #2a854c);
@@ -365,10 +358,7 @@ const NO_BOUNDARIES = 'NO_BOUNDARIES —— 当前组合未录入任何分数线
   align-items: center;
   margin-bottom: 8px;
 }
-.bands-editor input.input {
-  width: 100px;
-  padding: 4px 8px;
-}
+.bands-editor input.input { width: 100px; }
 
 .form-grid {
   display: grid;
@@ -382,11 +372,5 @@ const NO_BOUNDARIES = 'NO_BOUNDARIES —— 当前组合未录入任何分数线
   gap: 4px;
   font-size: 12px;
   color: var(--text-secondary, #666);
-}
-.form-grid input, .form-grid select {
-  padding: 6px 10px;
-  border: 1px solid var(--border, #ddd);
-  border-radius: 6px;
-  font-size: 14px;
 }
 </style>
