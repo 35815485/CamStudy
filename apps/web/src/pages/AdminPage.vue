@@ -520,6 +520,8 @@ const providerForm = ref({
 });
 /** 正在编辑的 provider id；null 表示新增模式 */
 const editingProviderId = ref<string | null>(null);
+/** 是否显示修改 provider 的弹出框 */
+const showProviderModal = ref(false);
 /** 连通性测试结果缓存：provider.id → {ok, latency_ms, status, error} */
 const providerTestResults = ref<Record<string, { ok: boolean; latency_ms: number; status?: number; error?: string }>>({});
 /** 正在跑连通性测试的 provider ids */
@@ -1878,10 +1880,10 @@ async function removeProvider(provider: ProviderItem): Promise<void> {
   });
 }
 
-/** 进入编辑模式：把 provider 数据填入表单 */
+/** 进入编辑模式：把 provider 数据填入表单，并打开弹出框 */
 function editProvider(provider: ProviderItem): void {
   editingProviderId.value = provider.id;
-  expandedSections.value = { ...expandedSections.value, 'l-form': true };
+  showProviderModal.value = true;
   providerForm.value = {
     name: provider.name,
     type: provider.type as typeof providerForm.value.type,
@@ -1891,12 +1893,12 @@ function editProvider(provider: ProviderItem): void {
     priority: provider.priority,
     capability: provider.capability as typeof providerForm.value.capability,
   };
-  window.scrollTo({ top: document.querySelector('.card h2')?.scrollTop ?? 0, behavior: 'smooth' });
 }
 
 /** 取消编辑 */
 function cancelProviderEdit(): void {
   editingProviderId.value = null;
+  showProviderModal.value = false;
   providerForm.value = {
     name: '',
     type: 'user_own',
@@ -3690,10 +3692,9 @@ onMounted(() => {
       <div class="card">
         <button class="card-toggle" type="button" @click="toggleSection('l-form')">
           <span>{{ expandedSections['l-form'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">{{ editingProviderId ? '修改 provider' : '新增 provider' }}</span>
+          <span class="card-toggle-title">新增 provider</span>
         </button>
         <template v-if="expandedSections['l-form']">
-        <p v-if="editingProviderId" class="small muted">编辑时 API Key 留空 → 保留原值；填写则更新。</p>
         <div class="form-grid provider-form">
           <label>名称<input v-model="providerForm.name" class="input" /></label>
           <label>
@@ -3727,10 +3728,47 @@ onMounted(() => {
           </div>
         </div>
         <div class="btn-row">
-          <button class="btn primary" type="button" @click="saveProvider">{{ editingProviderId ? '保存修改' : '添加' }}</button>
-          <button v-if="editingProviderId" class="btn ghost" type="button" @click="cancelProviderEdit">取消</button>
+          <button class="btn primary" type="button" @click="saveProvider">添加</button>
         </div>
         </template>
+      </div>
+
+      <div v-if="showProviderModal" class="provider-modal" @click.self="cancelProviderEdit">
+        <div class="provider-modal-panel" role="dialog" aria-modal="true" aria-label="修改 provider">
+          <h3 class="provider-modal-title">修改 provider</h3>
+          <p class="small muted">编辑时 API Key 留空 → 保留原值；填写则更新。</p>
+          <div class="form-grid provider-form">
+            <label>名称<input v-model="providerForm.name" class="input" /></label>
+            <label>
+              类型
+              <select v-model="providerForm.type" class="input">
+                <option value="user_own">user_own</option>
+                <option value="cf_worker_ai">cf_worker_ai</option>
+                <option value="third_party_free">third_party_free</option>
+              </select>
+            </label>
+            <label>Base URL<input v-model="providerForm.base_url" class="input" placeholder="https://api.example.com/v1" /></label>
+            <label>模型<input v-model="providerForm.model_name" class="input" placeholder="glm-4 / deepseek-chat / sensenova..." /></label>
+            <label>
+              API Key
+              <input v-model="providerForm.api_key" class="input" type="password" placeholder="留空保留原 Key" />
+            </label>
+            <div class="form-row-2">
+              <label>优先级<input v-model.number="providerForm.priority" class="input" type="number" min="1" /></label>
+              <label>
+                能力
+                <select v-model="providerForm.capability" class="input">
+                  <option value="strong">strong（可用作主力）</option>
+                  <option value="weak">weak（仅作降级）</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button class="btn primary" type="button" @click="saveProvider">保存修改</button>
+            <button class="btn ghost" type="button" @click="cancelProviderEdit">取消</button>
+          </div>
+        </div>
       </div>
     </template>
 
@@ -3758,6 +3796,33 @@ onMounted(() => {
 
 .card-toggle-title {
   display: inline;
+}
+
+.provider-modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1001;
+  padding: 16px;
+}
+
+.provider-modal-panel {
+  background: #fff;
+  border-radius: 12px;
+  padding: 20px;
+  width: 92vw;
+  max-width: 720px;
+  max-height: 90vh;
+  overflow-y: auto;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
+}
+
+.provider-modal-title {
+  margin: 0 0 6px;
+  font-size: 1.1rem;
 }
 
 .vocab-tabs {
