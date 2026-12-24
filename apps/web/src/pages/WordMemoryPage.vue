@@ -981,7 +981,7 @@ onUnmounted(() => {
 
 .mem-progress-fill {
   height: 100%;
-  background: #2f9e8f;
+  background: var(--brand);
   transition: width 0.2s ease;
 }
 
@@ -1099,7 +1099,7 @@ onUnmounted(() => {
   padding: 10px;
   margin-bottom: 10px;
   border-radius: 8px;
-  background: #e6f4f1;
+  background: var(--brand-soft);
   font-weight: 600;
 }
 

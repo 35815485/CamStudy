@@ -102,7 +102,7 @@ async function handleSubmit(): Promise<void> {
   border: 1px solid var(--border);
   border-radius: 12px;
   padding: 2.25rem;
-  box-shadow: 0 8px 32px rgba(31, 78, 95, 0.08);
+  box-shadow: 0 8px 32px rgba(37, 99, 235, 0.08);
 }
 .login-header .brand {
   font-weight: 700;
@@ -136,17 +136,17 @@ async function handleSubmit(): Promise<void> {
 }
 .login-form .input {
   padding: 0.6rem 0.75rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  border: 1px solid var(--border-input);
+  border-radius: 8px;
   font-size: 0.95rem;
   font-family: inherit;
   color: var(--text);
   background: #fff;
 }
 .login-form .input:focus {
-  outline: none;
-  border-color: var(--brand);
-  box-shadow: 0 0 0 2px rgba(31, 78, 95, 0.1);
+  outline: 2px solid #bfdbfe;
+  outline-offset: 1px;
+  border-color: #60a5fa;
 }
 .btn.full { width: 100%; margin-top: 0.5rem; padding: 0.7rem; font-size: 1rem; }
 .login-footer { margin-top: 1rem; text-align: center; }

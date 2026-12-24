@@ -406,7 +406,7 @@ onMounted(async () => {
   margin-top: 12px;
 }
 .error-text {
-  color: #d03050;
+  color: #dc2626;
   font-size: 13px;
 }
 .muted {

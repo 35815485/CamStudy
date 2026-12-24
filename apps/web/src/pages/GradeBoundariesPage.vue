@@ -314,7 +314,7 @@ const NO_BOUNDARIES = 'NO_BOUNDARIES —— 当前组合未录入任何分数线
 }
 .save-msg {
   font-size: 13px;
-  color: var(--success, #2a854c);
+  color: var(--success, #16a34a);
 }
 
 .empty-state {

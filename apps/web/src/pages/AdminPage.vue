@@ -3987,7 +3987,7 @@ onMounted(() => {
 }
 
 .build-unit {
-  border: 1px solid #d9e2e8;
+  border: 1px solid #e5e7eb;
   border-radius: 6px;
   margin-top: 0.5rem;
 }
@@ -4002,7 +4002,7 @@ onMounted(() => {
 }
 
 .build-unit-head.selected {
-  background: #e6f2f4;
+  background: #eff6ff;
 }
 
 .build-unit-edit {
@@ -4023,7 +4023,7 @@ onMounted(() => {
 
 .build-lo-table th,
 .build-lo-table td {
-  border: 1px solid #d9e2e8;
+  border: 1px solid #e5e7eb;
   padding: 6px 8px;
   text-align: left;
   vertical-align: top;
@@ -4031,7 +4031,7 @@ onMounted(() => {
 }
 
 .build-lo-table th {
-  background: #f4f7f9;
+  background: #f9fafb;
   font-weight: 600;
 }
 
@@ -4040,7 +4040,7 @@ onMounted(() => {
 }
 
 .build-lo-table tbody tr.selected td {
-  background: #e6f2f4;
+  background: #eff6ff;
 }
 
 .build-lo-table th:nth-child(1) { width: 14%; }
@@ -4162,7 +4162,7 @@ onMounted(() => {
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  background: #0f766e;
+  background: var(--brand);
   color: #fff;
   padding: 0.4rem 0.85rem;
   border-radius: 999px;
@@ -4177,7 +4177,7 @@ onMounted(() => {
   padding: 8px 12px;
   border: 1px dashed var(--border);
   border-radius: 8px;
-  background: #f7fafb;
+  background: #f8fafc;
   max-height: 220px;
   overflow: auto;
 }

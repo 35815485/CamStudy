@@ -1,10 +1,13 @@
 :root {
-  --brand: #1f4e5f;
-  --brand-soft: #e8f1f3;
-  --text: #1c2b2f;
-  --muted: #607d86;
-  --border: #d7e3e6;
-  --bg: #f7fafb;
+  /* 配色对齐后台管理「知识点映射校对」页面 */
+  --brand: #2563eb;
+  --brand-hover: #1d4ed8;
+  --brand-soft: #eff6ff;
+  --text: #111827;
+  --muted: #6b7280;
+  --border: #e5e7eb;
+  --border-input: #d1d5db;
+  --bg: #f8fafc;
   font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
 }
 
@@ -72,7 +75,7 @@ body {
 .card {
   background: #fff;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: 12px;
   padding: 1rem 1.25rem;
   margin-top: 1rem;
 }
@@ -91,13 +94,13 @@ body {
 }
 
 .badge.ok {
-  background: #e3f5e9;
-  color: #1d6b3a;
+  background: #dcfce7;
+  color: #166534;
 }
 
 .badge.bad {
-  background: #fdecec;
-  color: #a12d2d;
+  background: #fee2e2;
+  color: #991b1b;
 }
 
 .btn-row {
@@ -111,13 +114,20 @@ body {
 /* ---------- 通用控件 ---------- */
 .input {
   width: 100%;
-  padding: 0.42rem 0.55rem;
-  border: 1px solid var(--border);
+  padding: 7px 9px;
+  border: 1px solid var(--border-input);
   border-radius: 8px;
   font: inherit;
-  font-size: 0.9rem;
+  font-size: 13px;
   background: #fff;
   color: var(--text);
+  min-width: 0;
+}
+
+.input:focus {
+  outline: 2px solid #bfdbfe;
+  outline-offset: 1px;
+  border-color: #60a5fa;
 }
 
 .flex-1 { flex: 1 1 auto; min-width: 0; }
@@ -132,8 +142,8 @@ body {
 }
 
 label {
-  font-size: 0.82rem;
-  color: var(--muted);
+  font-size: 12px;
+  color: #4b5563;
   display: block;
 }
 
@@ -176,17 +186,18 @@ label.block {
 }
 
 .btn {
-  padding: 0.4rem 0.9rem;
+  padding: 7px 12px;
   border-radius: 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-input);
   background: #fff;
-  color: var(--text);
+  color: #374151;
   font: inherit;
-  font-size: 0.88rem;
+  font-size: 13px;
   cursor: pointer;
+  white-space: nowrap;
 }
 
-.btn:hover {
+.btn:hover:not(:disabled) {
   border-color: var(--brand);
   color: var(--brand);
 }
@@ -197,13 +208,20 @@ label.block {
   color: #fff;
 }
 
-.btn.primary:hover {
+.btn.primary:hover:not(:disabled) {
   color: #fff;
-  filter: brightness(1.08);
+  background: var(--brand-hover);
+  border-color: var(--brand-hover);
 }
 
+/* ghost：白底蓝字蓝边（对齐知识点映射校对页） */
 .btn.ghost {
-  background: transparent;
+  background: #fff;
+  color: var(--brand);
+  border-color: var(--brand);
+}
+.btn.ghost:hover:not(:disabled) {
+  background: var(--brand-soft);
 }
 
 /* ghost 与 primary 同用时保留 primary 底色：否则会是透明底 + 白字，选中态看不见 */
@@ -214,6 +232,8 @@ label.block {
 }
 
 .btn.ghost.primary:hover {
+  background: var(--brand-hover);
+  border-color: var(--brand-hover);
   color: #fff;
 }
 
@@ -229,14 +249,22 @@ label.block {
   border-color: #16a34a;
   color: #fff;
 }
-.btn.ok:hover:not(:disabled) { background: #15803d; }
+.btn.ok:hover:not(:disabled) {
+  background: #15803d;
+  border-color: #15803d;
+  color: #fff;
+}
 
 .btn.danger {
   background: #dc2626;
   border-color: #dc2626;
   color: #fff;
 }
-.btn.danger:hover:not(:disabled) { background: #b91c1c; }
+.btn.danger:hover:not(:disabled) {
+  background: #b91c1c;
+  border-color: #b91c1c;
+  color: #fff;
+}
 
 /* 仅字号/颜色的行内链接（通过/驳回/编辑/删除） */
 .link-btn {
@@ -268,8 +296,8 @@ label.block {
 }
 
 .badge.warn {
-  background: #fff4e0;
-  color: #8a5a00;
+  background: #fef3c7;
+  color: #92400e;
 }
 
 .badge.tier {
@@ -279,11 +307,11 @@ label.block {
 
 /* ---------- 导航扩展 ---------- */
 .nav-admin {
-  color: #8a5a00 !important;
+  color: #92400e !important;
   font-weight: 600;
 }
 .nav-admin.router-link-active {
-  color: #5c3c00 !important;
+  color: #78350f !important;
 }
 
 .nav-spacer {
@@ -406,7 +434,7 @@ label.block {
 }
 .stat-label {
   font-size: 0.75rem;
-  color: var(--text-muted, #888);
+  color: var(--muted);
 }
 
 /* ---------- 词汇今日复习卡片 ---------- */
@@ -431,7 +459,7 @@ label.block {
 }
 .due-label {
   font-size: 0.85rem;
-  color: var(--text-muted, #888);
+  color: var(--muted);
 }
 .due-btns {
   display: flex;
@@ -515,7 +543,7 @@ label.block {
 .progress {
   margin-left: auto;
   font-size: 0.8rem;
-  color: var(--text-muted, #888);
+  color: var(--muted);
 }
 .review-done {
   text-align: center;
@@ -664,7 +692,7 @@ label.block {
   border: 0;
   background: transparent;
   font-size: 0.7rem;
-  color: var(--text-muted, #888);
+  color: var(--muted);
   cursor: pointer;
   padding: 2px 4px;
 }
@@ -792,7 +820,7 @@ label.block {
   padding: 0.35rem 0.5rem;
   border: 1px solid transparent;
   border-radius: 8px;
-  background: #fbfdfe;
+  background: #f9fafb;
   cursor: pointer;
   font: inherit;
   font-size: 0.86rem;
@@ -818,7 +846,7 @@ label.block {
   padding: 0.1rem 0.45rem;
   margin: 0.15rem 0.25rem 0.15rem 0;
   border-radius: 999px;
-  background: #eef4f6;
+  background: #f3f4f6;
   color: var(--brand);
   font-size: 0.78rem;
 }
@@ -895,8 +923,8 @@ label.block {
 .draft-tag {
   margin-left: 0.35rem;
   font-size: 0.72rem;
-  background: #fff4e0;
-  color: #8a5a00;
+  background: #fef3c7;
+  color: #92400e;
   border-radius: 4px;
   padding: 0.05rem 0.3rem;
 }
@@ -1071,7 +1099,7 @@ label.block {
 }
 
 .say-btn.silent-btn {
-  color: #8a5a00;
+  color: #92400e;
 }
 
 .say-row {
@@ -1095,20 +1123,24 @@ label.block {
 }
 
 .tab {
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-input);
   background: #fff;
-  border-radius: 8px 8px 0 0;
-  padding: 0.35rem 0.8rem;
+  border-radius: 8px;
+  padding: 7px 12px;
   font: inherit;
-  font-size: 0.86rem;
+  font-size: 13px;
   cursor: pointer;
-  color: var(--muted);
+  color: #4b5563;
+}
+.tab:hover {
+  background: #f3f4f6;
 }
 
 .tab.active {
   background: var(--brand);
   border-color: var(--brand);
   color: #fff;
+  font-weight: 600;
 }
 
 .draft-item {
@@ -1121,7 +1153,7 @@ label.block {
 }
 
 .payload {
-  background: #f4f8f9;
+  background: #f9fafb;
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.5rem;
