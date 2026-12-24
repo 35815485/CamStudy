@@ -443,7 +443,7 @@ function totalPreview(): number { return form.value.rubric.reduce((s, r) => s + 
 .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin: 10px 0; }
 .form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-secondary, #666); }
 .form-grid .col-span-2 { grid-column: 1 / -1; }
-.input, textarea, select.input { padding: 6px 10px; border: 1px solid var(--border, #ddd); border-radius: 6px; font-size: 13px; font-family: inherit; }
+
 
 .sub-section { margin-top: 16px; border-top: 1px solid var(--border, #eee); padding-top: 12px; }
 .sub-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
