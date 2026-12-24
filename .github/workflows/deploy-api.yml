@@ -78,7 +78,10 @@ jobs:
             > /tmp/d1_tables.json
           node -e '
             const fs = require("fs");
-            const raw = JSON.parse(fs.readFileSync("/tmp/d1_tables.json", "utf8"));
+            let txt = fs.readFileSync("/tmp/d1_tables.json", "utf8").trim();
+            const start = txt.search(/[\[{]/);
+            if (start > 0) txt = txt.slice(start);
+            const raw = JSON.parse(txt);
             const rows = (Array.isArray(raw) ? raw[0] : raw).results || [];
             const names = rows.map(r => r.name).filter(n => !/_fts_(data|idx|content|docsize|config|stat)$/.test(n));
             // 逆序删除：后建的表（含子表）先删
@@ -101,6 +104,26 @@ jobs:
           quiet: false
         env:
           CI: "true"
+
+      - name: Ensure extra columns exist
+        # 兜底：旧库可能跳过了 0012 / 0019 的建列。缺列时补上，已有列则跳过。
+        run: |
+          set -euo pipefail
+          cd apps/api
+          ensure_col() {
+            table="$1"; col="$2"; ddl="$3"
+            has=$(npx wrangler d1 execute camstudy --remote --json \
+              --command "SELECT count(*) AS c FROM pragma_table_info('$table') WHERE name='$col'" \
+              2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let t=s.trim();const i=t.search(/[\[{]/);if(i>0)t=t.slice(i);const j=JSON.parse(t);const o=Array.isArray(j)?j[0]:j;console.log(o.results[0].c)})')
+            if [ "$has" = "0" ]; then
+              echo "补列 $table.$col"
+              npx wrangler d1 execute camstudy --remote --command "$ddl"
+            else
+              echo "$table.$col 已存在"
+            fi
+          }
+          ensure_col users username "ALTER TABLE users ADD COLUMN username TEXT"
+          ensure_col vocabulary category "ALTER TABLE vocabulary ADD COLUMN category TEXT"
 
       - name: Deploy Worker
         uses: cloudflare/wrangler-action@v4
