@@ -39,7 +39,8 @@ export const router = createRouter({
 
     // ===== 仅 admin =====
     { path: '/admin', name: 'admin', component: () => import('./pages/AdminPage.vue'), meta: { title: '管理后台', requiresAuth: true, roles: ['admin'] } },
-    { path: '/admin/knowledge-mappings', name: 'admin-knowledge-mappings', component: () => import('./pages/AdminKnowledgeMappingsPage.vue'), meta: { title: '知识点映射校对', requiresAuth: true, roles: ['admin'] } },
+    // 旧的「知识点映射校对」独立页已并入管理后台页签，旧链接跳到对应页签
+    { path: '/admin/knowledge-mappings', redirect: '/admin?tab=knowledge' },
   ],
 });
 

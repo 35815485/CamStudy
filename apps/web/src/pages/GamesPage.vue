@@ -11,8 +11,15 @@
     <!-- 管理端：自己填内容，调用已配置的 LLM 生成单文件 HTML 游戏 -->
     <n-card v-if="isAdmin && showForm" class="form-card" title="生成新游戏（管理员）">
       <p class="muted small">
-        填写游戏需求。系统调用管理后台已配置的 LLM（需在「LLM 配置」里启用一个 strong 模型）生成单文件 HTML，
-        生成后直接保存并出现在下方列表里。生成通常需要 10–60 秒。
+        填写游戏需求。系统调用管理后台「LLM 配置」里已启用的 strong 模型（用途含 score）生成单文件 HTML，
+        生成后直接保存并出现在列表里。生成通常需要 10–60 秒。
+        <RouterLink class="inline-link" to="/admin?tab=llm">去管理后台 LLM 配置 →</RouterLink>
+      </p>
+      <p v-if="llmLoaded && llmUsable.length === 0" class="llm-warn">
+        还没有可用的 strong 模型。请先到「LLM 配置」添加并启用一个 strong 且用途含 score 的 provider。
+      </p>
+      <p v-else-if="llmUsable.length > 0" class="llm-ok">
+        当前将使用：{{ llmUsable.map((p) => `${p.name}（${p.model_name}）`).join('、') }}
       </p>
       <div class="mode-tabs">
         <button class="tab" :class="{ active: form.mode === 'llm' }" type="button" @click="form.mode = 'llm'">LLM 生成</button>
@@ -28,7 +35,7 @@
           <select v-model="form.subject_code" class="input">
             <option value="">通用</option>
             <option v-for="item in subjects" :key="item.code" :value="item.code">
-              {{ item.code }}{{ item.name_zh ? ' · ' + item.name_zh : '' }}
+              {{ item.code }}{{ item.name_en ? ' · ' + item.name_en : item.name_zh ? ' · ' + item.name_zh : '' }}
             </option>
           </select>
         </label>
@@ -159,7 +166,14 @@ const games = ref<GameItem[]>([]);
 const selected = ref<GameItem | null>(null);
 const filterSubject = ref<string | null>(null);
 const fullscreen = ref(false);
-const subjects = ref<Array<{ code: string; name_zh: string | null }>>([]);
+const subjects = ref<Array<{ code: string; name_en?: string | null; name_zh: string | null }>>([]);
+const llmProviders = ref<Array<{ id: string; name: string; model_name: string; enabled: boolean; capability: string; allowed_use?: string[] }>>([]);
+const llmLoaded = ref(false);
+const llmUsable = computed(() =>
+  llmProviders.value.filter(
+    (p) => p.enabled && p.capability === 'strong' && (!p.allowed_use || p.allowed_use.includes('score')),
+  ),
+);
 
 const showForm = ref(false);
 const generating = ref(false);
@@ -173,7 +187,10 @@ const canSubmit = computed(() => {
 
 const subjectFilterOptions = computed(() => [
   { label: '全部科目', value: '' },
-  ...subjects.value.map((s) => ({ label: `${s.code}${s.name_zh ? ' · ' + s.name_zh : ''}`, value: s.code })),
+  ...subjects.value.map((s) => ({
+    label: `${s.code}${s.name_en || s.name_zh ? ' · ' + (s.name_en || s.name_zh) : ''}`,
+    value: s.code,
+  })),
 ]);
 
 function statusLabel(status: string): string {
@@ -191,10 +208,22 @@ function formatTime(value: string): string {
 
 async function loadSubjects(): Promise<void> {
   try {
-    const data = await api<Array<{ code: string; name_zh: string | null }>>('/subjects?limit=100');
-    subjects.value = data ?? [];
+    const data = await api<{ subjects?: Array<{ code: string; name_en?: string | null; name_zh: string | null }> } | Array<{ code: string; name_en?: string | null; name_zh: string | null }>>('/subjects');
+    subjects.value = Array.isArray(data) ? data : (data.subjects ?? []);
   } catch {
     subjects.value = [];
+  }
+}
+
+async function loadLlmProviders(): Promise<void> {
+  if (!isAdmin.value) return;
+  try {
+    const data = await api<{ providers: typeof llmProviders.value }>('/admin/llm/providers');
+    llmProviders.value = data.providers ?? [];
+  } catch {
+    llmProviders.value = [];
+  } finally {
+    llmLoaded.value = true;
   }
 }
 
@@ -298,7 +327,7 @@ async function removeGame(game: GameItem): Promise<void> {
 watch(filterSubject, loadGames);
 
 onMounted(async () => {
-  await Promise.all([loadSubjects(), loadGames()]);
+  await Promise.all([loadSubjects(), loadGames(), loadLlmProviders()]);
 });
 </script>
 
@@ -379,6 +408,27 @@ onMounted(async () => {
 }
 .muted {
   color: #888;
+}
+.inline-link {
+  color: #2263d4;
+  text-decoration: none;
+  font-weight: 600;
+}
+.inline-link:hover {
+  text-decoration: underline;
+}
+.llm-warn {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #fff4e5;
+  color: #8a4b00;
+  font-size: 13px;
+}
+.llm-ok {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: #146c3a;
 }
 .small {
   font-size: 13px;

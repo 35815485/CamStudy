@@ -229,7 +229,17 @@ interface MemTile {
 
 const MATCH_SLOTS = 16; // 4 列 x 4 行，固定棋盘
 
+interface MatchBurst {
+  id: number;
+  slot: number;
+  kind: 'en' | 'zh';
+  parts: Array<{ dx: string; dy: string; size: number; color: string; delay: string }>;
+}
+
+const BURST_COLORS = ['#ffe14d', '#ff7a59', '#ff4fa3', '#7cf7ff', '#9dff6b', '#ffffff', '#ffb347', '#c084fc'];
 const memTiles = ref<MemTile[]>([]);
+const matchBursts = ref<MatchBurst[]>([]);
+let burstSeq = 0;
 const memFirst = ref<string | null>(null);
 const memTries = ref(0);
 const memPairsTotal = ref(0);
@@ -309,6 +319,7 @@ function startMemory(): void {
   matchPaused.value = false;
   memLock = false;
   memTiles.value = [];
+  matchBursts.value = [];
   memFirst.value = null;
   memTries.value = 0;
   memPairsTotal.value = 0;
@@ -352,12 +363,44 @@ function endMatch(): void {
   clearMatchAutoTimer();
   stopMemTimer();
   memTiles.value = [];
+  matchBursts.value = [];
   memFirst.value = null;
   memWon.value = false;
 }
 
 function tileAtSlot(slot: number): MemTile | null {
   return memTiles.value.find((t) => t.slot === slot && !t.gone) ?? null;
+}
+
+function tileHue(tile: MemTile): number {
+  let h = 0;
+  for (let i = 0; i < tile.key.length; i += 1) h = (h * 31 + tile.key.charCodeAt(i)) % 1000;
+  return tile.kind === 'en' ? 24 + (h % 34) : 188 + (h % 62);
+}
+
+function createBurst(tile: MemTile): MatchBurst {
+  burstSeq += 1;
+  const parts = Array.from({ length: 10 }, (_, i) => {
+    const angle = (Math.PI * 2 * i) / 10 + Math.random() * 0.5;
+    const dist = 30 + Math.random() * 30;
+    return {
+      dx: `${Math.round(Math.cos(angle) * dist)}px`,
+      dy: `${Math.round(Math.sin(angle) * dist)}px`,
+      size: 5 + Math.floor(Math.random() * 7),
+      color: BURST_COLORS[i % BURST_COLORS.length]!,
+      delay: `${Math.round(Math.random() * 70)}ms`,
+    };
+  });
+  return { id: burstSeq, slot: tile.slot, kind: tile.kind, parts };
+}
+
+function spawnBursts(tiles: MemTile[]): void {
+  const bursts = tiles.map(createBurst);
+  matchBursts.value = [...matchBursts.value, ...bursts];
+  const ids = new Set(bursts.map((b) => b.id));
+  window.setTimeout(() => {
+    matchBursts.value = matchBursts.value.filter((b) => !ids.has(b.id));
+  }, 850);
 }
 
 function clickTile(slot: number): void {
@@ -387,7 +430,8 @@ function clickTile(slot: number): void {
   }
   memTries.value += 1;
   if (first.termId === tile.termId && first.kind !== tile.kind) {
-    // 配成一对：两张牌消掉，格子空出来
+    // 配成一对：爆炸粒子 + 两张牌消掉，格子空出来
+    spawnBursts([first, tile]);
     const keys = new Set([first.key, tile.key]);
     memTiles.value = memTiles.value.map((item) =>
       keys.has(item.key) ? { ...item, selected: false, gone: true } : item,
@@ -452,10 +496,7 @@ function memTileClass(tile: MemTile): Record<string, boolean> {
 
 /** 每张牌一个糖果色相：英文暖色、中文冷色，同类牌也略有差异 */
 function memTileStyle(tile: MemTile): Record<string, string> {
-  let h = 0;
-  for (let i = 0; i < tile.key.length; i += 1) h = (h * 31 + tile.key.charCodeAt(i)) % 1000;
-  const hue = tile.kind === 'en' ? 24 + (h % 34) : 188 + (h % 62);
-  return { '--tile-h': String(hue) };
+  return { '--tile-h': String(tileHue(tile)) };
 }
 
 /* ================= 数据加载 ================= */
@@ -465,6 +506,7 @@ function resetGames(): void {
   matchRunning.value = false;
   matchPaused.value = false;
   memTiles.value = [];
+  matchBursts.value = [];
   memFirst.value = null;
   memWon.value = false;
   cardRunning.value = false;
@@ -789,12 +831,38 @@ onUnmounted(() => {
                 :disabled="memWon || tile.gone"
                 @click="clickTile(slotIndex)"
               >
-                <span class="tile-badge">{{ tile.kind === 'en' ? 'EN' : '中' }}</span>
+                <span class="tile-badge">{{ tile.kind === 'en' ? '🔤' : '🀄' }}</span>
                 <span v-if="tile.selected" class="tile-check" aria-hidden="true">✓</span>
                 <span class="tile-text">{{ tile.text }}</span>
               </button>
               <div v-else class="match-empty" aria-hidden="true"></div>
             </template>
+            <div v-if="matchBursts.length" class="match-fx" aria-hidden="true">
+              <div
+                v-for="burst in matchBursts"
+                :key="burst.id"
+                class="match-burst"
+                :class="burst.kind"
+                :style="{ gridRow: Math.floor(burst.slot / 4) + 1, gridColumn: (burst.slot % 4) + 1 }"
+              >
+                <span class="burst-ring"></span>
+                <span class="burst-ring burst-ring-2"></span>
+                <span class="burst-star">💥</span>
+                <span
+                  v-for="(part, i) in burst.parts"
+                  :key="i"
+                  class="burst-dot"
+                  :style="{
+                    '--dx': part.dx,
+                    '--dy': part.dy,
+                    width: `${part.size}px`,
+                    height: `${part.size}px`,
+                    background: part.color,
+                    animationDelay: part.delay,
+                  }"
+                ></span>
+              </div>
+            </div>
           </div>
         </div>
         <p class="small muted">点一张英文牌和它对应的中文牌，配成一对就消掉；点错会抖动。每隔一段时间自动生成新组合，旧组向上升层。点英文牌会朗读该词。</p>
@@ -1043,15 +1111,15 @@ onUnmounted(() => {
   position: relative;
   margin: 12px 0 8px;
   padding: 16px;
-  border-radius: 22px;
+  border-radius: 28px;
+  border: 4px solid #ffffff;
   background:
-    radial-gradient(circle at 12% 12%, rgba(255, 255, 255, 0.28) 0, rgba(255, 255, 255, 0) 26%),
-    radial-gradient(circle at 88% 20%, rgba(255, 214, 102, 0.35) 0, rgba(255, 214, 102, 0) 30%),
-    radial-gradient(circle at 20% 92%, rgba(255, 94, 168, 0.35) 0, rgba(94, 168, 255, 0) 38%),
-    radial-gradient(circle at 82% 86%, rgba(0, 255, 200, 0.28) 0, rgba(0, 255, 200, 0) 34%),
-    linear-gradient(160deg, #3a2a86 0%, #1f4f9e 46%, #123c74 100%);
-  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.25), inset 0 -10px 26px rgba(0, 0, 0, 0.32),
-    0 14px 30px rgba(18, 40, 80, 0.28);
+    radial-gradient(circle at 14% 16%, rgba(255, 255, 255, 0.9) 0, rgba(255, 255, 255, 0) 18%),
+    radial-gradient(circle at 86% 12%, rgba(255, 242, 170, 0.95) 0, rgba(255, 242, 170, 0) 22%),
+    radial-gradient(circle at 82% 88%, rgba(255, 190, 226, 0.8) 0, rgba(255, 190, 226, 0) 26%),
+    radial-gradient(circle at 15% 88%, rgba(166, 244, 214, 0.8) 0, rgba(166, 244, 214, 0) 26%),
+    linear-gradient(180deg, #8fe7ff 0%, #b9f1ff 48%, #ffe7b3 100%);
+  box-shadow: 0 10px 0 #7fd0ec, 0 18px 34px rgba(30, 80, 130, 0.28), inset 0 3px 0 rgba(255, 255, 255, 0.85);
 }
 
 .match-hud {
@@ -1065,23 +1133,25 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 12px;
+  padding: 5px 13px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  color: #fff;
+  background: #ffffff;
+  border: 2px solid #ffffff;
+  color: #1c3d6e;
   font-size: 0.82rem;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
-  backdrop-filter: blur(4px);
+  font-weight: 700;
+  box-shadow: 0 3px 0 rgba(40, 100, 150, 0.25), 0 6px 12px rgba(30, 80, 130, 0.16);
 }
 
 .match-chip .chip-label {
-  opacity: 0.78;
+  opacity: 0.72;
+  font-weight: 600;
 }
 
 .match-chip strong {
   font-size: 1rem;
   letter-spacing: 0.02em;
+  font-weight: 900;
 }
 
 .match-chip strong i {
@@ -1092,26 +1162,30 @@ onUnmounted(() => {
 }
 
 .match-chip.chip-layer {
-  background: linear-gradient(180deg, #ffd86b, #ff9f1a);
-  border-color: #ffe9a8;
+  background: linear-gradient(180deg, #ffe06b, #ff9f1a);
+  border-color: #fff3c4;
   color: #4a2100;
 }
 
 .match-grid {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   grid-template-rows: repeat(4, 68px);
   gap: 10px;
   padding: 10px;
-  border-radius: 16px;
-  background: rgba(9, 22, 56, 0.42);
-  box-shadow: inset 0 4px 12px rgba(0, 0, 0, 0.35);
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.32);
+  border: 3px dashed rgba(255, 255, 255, 0.9);
+  box-shadow: inset 0 4px 12px rgba(60, 130, 180, 0.22);
+  overflow: visible;
 }
 
 .match-empty {
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.05);
-  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.28);
+  border-radius: 18px;
+  border: 2px dashed rgba(255, 255, 255, 0.75);
+  background: rgba(255, 255, 255, 0.26);
+  box-shadow: inset 0 2px 6px rgba(40, 100, 150, 0.15);
 }
 
 @media (max-width: 640px) {
@@ -1130,24 +1204,37 @@ onUnmounted(() => {
   width: 100%;
   height: 100%;
   padding: 12px 4px 4px;
-  border-radius: 12px;
-  border: none;
-  font: inherit;
-  font-size: 0.86rem;
-  font-weight: 800;
+  border-radius: 18px;
+  border: 3px solid #ffffff;
+  font-family: 'Baloo 2', 'Comic Sans MS', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  font-size: 0.9rem;
+  font-weight: 900;
   line-height: 1.15;
   cursor: pointer;
   word-break: break-word;
   overflow: hidden;
   transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease, opacity 0.25s ease;
   user-select: none;
-  animation: tile-drop 0.4s cubic-bezier(0.22, 0.9, 0.3, 1.15);
+  animation: tile-drop 0.45s cubic-bezier(0.22, 0.9, 0.3, 1.22);
+}
+
+.match-card::after {
+  content: '';
+  position: absolute;
+  top: -34%;
+  left: 8%;
+  width: 84%;
+  height: 58%;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(255, 255, 255, 0.85) 0%, rgba(255, 255, 255, 0) 72%);
+  pointer-events: none;
 }
 
 @media (max-width: 640px) {
   .match-card {
-    font-size: 0.7rem;
+    font-size: 0.72rem;
     padding: 10px 2px 2px;
+    border-radius: 14px;
   }
 }
 
@@ -1160,65 +1247,66 @@ onUnmounted(() => {
 
 .match-card .tile-badge {
   position: absolute;
-  top: 4px;
-  left: 6px;
-  z-index: 1;
-  padding: 1px 6px;
+  top: 3px;
+  left: 5px;
+  z-index: 2;
+  padding: 0 4px;
   border-radius: 999px;
-  font-size: 0.62rem;
+  font-size: 0.68rem;
+  line-height: 1.25;
   font-weight: 700;
-  letter-spacing: 0.04em;
-  opacity: 0.85;
+  opacity: 0.92;
 }
 
 .match-card.en {
-  color: #4a2200;
-  background: linear-gradient(180deg, hsl(var(--tile-h, 34) 100% 70%) 0%, hsl(var(--tile-h, 34) 95% 56%) 55%, hsl(var(--tile-h, 34) 90% 48%) 100%);
-  box-shadow: 0 6px 0 hsl(var(--tile-h, 34) 75% 34%), 0 12px 16px rgba(0, 0, 0, 0.3),
-    inset 0 2px 0 rgba(255, 255, 255, 0.6), inset 0 -6px 10px rgba(160, 70, 0, 0.18);
+  color: #5a2a00;
+  background: linear-gradient(180deg, hsl(var(--tile-h, 34) 100% 78%) 0%, hsl(var(--tile-h, 34) 96% 62%) 58%, hsl(var(--tile-h, 34) 92% 54%) 100%);
+  box-shadow: 0 6px 0 hsl(var(--tile-h, 34) 72% 40%), 0 12px 16px rgba(90, 60, 20, 0.26),
+    inset 0 -6px 10px rgba(170, 80, 0, 0.14);
 }
 
 .match-card.en .tile-badge {
-  background: rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.65);
   color: #7a3c00;
 }
 
 .match-card.en .tile-text {
-  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.45);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.6);
 }
 
 .match-card.zh {
   color: #ffffff;
-  background: linear-gradient(180deg, hsl(var(--tile-h, 208) 88% 64%) 0%, hsl(var(--tile-h, 208) 80% 48%) 55%, hsl(var(--tile-h, 208) 78% 40%) 100%);
-  box-shadow: 0 6px 0 hsl(var(--tile-h, 208) 70% 26%), 0 12px 16px rgba(0, 0, 0, 0.3),
-    inset 0 2px 0 rgba(255, 255, 255, 0.45), inset 0 -6px 10px rgba(0, 30, 80, 0.22);
+  background: linear-gradient(180deg, hsl(var(--tile-h, 208) 92% 70%) 0%, hsl(var(--tile-h, 208) 86% 55%) 58%, hsl(var(--tile-h, 208) 82% 46%) 100%);
+  box-shadow: 0 6px 0 hsl(var(--tile-h, 208) 68% 32%), 0 12px 16px rgba(20, 60, 110, 0.26),
+    inset 0 -6px 10px rgba(0, 30, 80, 0.18);
 }
 
 .match-card.zh .tile-badge {
-  background: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.35);
   color: #fff;
 }
 
 .match-card.zh .tile-text {
-  text-shadow: 0 1px 2px rgba(0, 25, 70, 0.45);
+  text-shadow: 0 2px 2px rgba(0, 30, 80, 0.5);
 }
 
 .match-card:hover:not(:disabled):not(.gone) {
-  transform: translateY(-3px);
-  filter: brightness(1.06);
+  transform: translateY(-4px) rotate(-1.5deg) scale(1.03);
+  filter: brightness(1.07);
 }
 
 .match-card:active:not(:disabled):not(.gone) {
-  transform: translateY(3px);
-  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.35), inset 0 2px 0 rgba(255, 255, 255, 0.35);
+  transform: translateY(3px) scale(0.97);
+  box-shadow: 0 2px 0 rgba(0, 0, 0, 0.3);
 }
 
 .match-card.selected {
-  transform: translateY(-3px) scale(1.06);
-  outline: 3px solid #ffe14d;
+  transform: translateY(-4px) scale(1.08) rotate(1.5deg);
+  outline: 4px solid #ffe14d;
   outline-offset: 2px;
-  box-shadow: 0 0 22px 6px rgba(255, 213, 74, 0.85), 0 8px 0 rgba(0, 0, 0, 0.3);
+  box-shadow: 0 0 24px 8px rgba(255, 213, 74, 0.9), 0 8px 0 rgba(0, 0, 0, 0.22);
   z-index: 2;
+  animation: tile-wobble 0.5s ease-in-out infinite;
 }
 
 .match-card .tile-check {
@@ -1226,26 +1314,27 @@ onUnmounted(() => {
   top: 3px;
   right: 4px;
   z-index: 2;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: 50%;
   background: #ffe14d;
+  border: 2px solid #fff;
   color: #5a3a00;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 900;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }
 
 /* 有牌被选中时，其他牌变暗，一眼看出已选 / 未选 */
 .match-grid.selecting .match-card:not(.selected):not(.gone) {
-  filter: brightness(0.62) saturate(0.7);
+  filter: brightness(0.7) saturate(0.75);
 }
 
 .match-grid.selecting .match-card:not(.selected):not(.gone):hover {
-  filter: brightness(0.9) saturate(0.9);
+  filter: brightness(0.95) saturate(0.95);
 }
 
 .match-card.wrong {
@@ -1256,22 +1345,105 @@ onUnmounted(() => {
 
 .match-card.gone {
   opacity: 0;
-  transform: scale(0.3) rotate(14deg);
+  transform: scale(0.2) rotate(18deg);
   pointer-events: none;
 }
 
 .match-card.layer-up {
-  outline: 2px solid rgba(255, 255, 255, 0.35);
+  outline: 2px solid rgba(255, 255, 255, 0.55);
   outline-offset: -2px;
 }
 
+/* ===== 消除爆炸特效（与棋盘同一套网格坐标） ===== */
+.match-fx {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-rows: repeat(4, 68px);
+  gap: 10px;
+  padding: 10px;
+  pointer-events: none;
+  z-index: 6;
+}
+
+@media (max-width: 640px) {
+  .match-fx {
+    grid-template-rows: repeat(4, 58px);
+    gap: 7px;
+    padding: 7px;
+  }
+}
+
+.match-burst {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.burst-star {
+  position: relative;
+  z-index: 2;
+  font-size: 2.1rem;
+  line-height: 1;
+  animation: burst-star 0.6s cubic-bezier(0.2, 0.9, 0.3, 1.4) forwards;
+}
+
+.burst-ring {
+  position: absolute;
+  width: 70%;
+  height: 70%;
+  border-radius: 50%;
+  border: 5px solid #fff36b;
+  box-shadow: 0 0 18px 6px rgba(255, 240, 120, 0.85);
+  animation: burst-ring 0.55s ease-out forwards;
+}
+
+.burst-ring-2 {
+  border-color: #ff8ad4;
+  border-width: 3px;
+  box-shadow: 0 0 14px 4px rgba(255, 140, 220, 0.7);
+  animation-delay: 0.06s;
+}
+
+.burst-dot {
+  position: absolute;
+  border-radius: 50%;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.6);
+  animation: burst-fly 0.7s cubic-bezier(0.15, 0.75, 0.35, 1) forwards;
+}
+
 @keyframes tile-drop {
-  0% { transform: translateY(-150px) scale(0.9); opacity: 0.25; }
-  100% { transform: translateY(0) scale(1); opacity: 1; }
+  0% { transform: translateY(-150px) scale(0.88) rotate(-4deg); opacity: 0.2; }
+  70% { transform: translateY(4px) scale(1.04) rotate(1deg); opacity: 1; }
+  100% { transform: translateY(0) scale(1) rotate(0); opacity: 1; }
+}
+
+@keyframes tile-wobble {
+  0%, 100% { transform: translateY(-4px) scale(1.08) rotate(-2deg); }
+  50% { transform: translateY(-5px) scale(1.1) rotate(2deg); }
 }
 
 @keyframes tile-shake {
   0%, 100% { transform: translateX(0); }
-  25% { transform: translateX(-5px); }
-  75% { transform: translateX(5px); }
+  25% { transform: translateX(-6px) rotate(-2deg); }
+  75% { transform: translateX(6px) rotate(2deg); }
+}
+
+@keyframes burst-ring {
+  0% { transform: scale(0.35); opacity: 1; }
+  100% { transform: scale(2.1); opacity: 0; }
+}
+
+@keyframes burst-star {
+  0% { transform: scale(0.3) rotate(-25deg); opacity: 0; }
+  35% { transform: scale(1.5) rotate(8deg); opacity: 1; }
+  100% { transform: scale(1.9) rotate(20deg); opacity: 0; }
+}
+
+@keyframes burst-fly {
+  0% { transform: translate(0, 0) scale(1); opacity: 1; }
+  75% { opacity: 1; }
+  100% { transform: translate(var(--dx), var(--dy)) scale(0.15); opacity: 0; }
 }</style>

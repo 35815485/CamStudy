@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { api as rawApi, type ApiRequestInit } from '../api';
+import AdminKnowledgeMappingsPage from './AdminKnowledgeMappingsPage.vue';
 import { currentUser, refreshSession } from '../lib/session';
 import { extractPdfText } from '../lib/pdfText';
 import { recognizeImage } from '../lib/ocr';
@@ -120,8 +122,9 @@ interface BuildJob {
   confirmed: BuildDraft | null;
 }
 
-type Tab = 'questions' | 'vocab' | 'llm' | 'build' | 'ai';
+type Tab = 'questions' | 'vocab' | 'llm' | 'build' | 'ai' | 'knowledge';
 const tab = ref<Tab>('build');
+const route = useRoute();
 const error = ref('');
 
 const message = ref('');
@@ -2480,6 +2483,9 @@ async function importExcel(): Promise<void> {
 }
 
 onMounted(() => {
+  const wanted = typeof route.query.tab === 'string' ? route.query.tab : '';
+  const allowed: Tab[] = ['questions', 'vocab', 'llm', 'build', 'ai', 'knowledge'];
+  if (allowed.includes(wanted as Tab)) tab.value = wanted as Tab;
   void loadAll();
 });
 </script>
@@ -2498,7 +2504,7 @@ onMounted(() => {
       <button class="tab" :class="{ active: tab === 'questions' }" type="button" @click="tab = 'questions'">题库管理</button>
       <button class="tab" :class="{ active: tab === 'ai' }" type="button" @click="tab = 'ai'; loadAiDrafts()">AI 批改</button>
       <button class="tab" :class="{ active: tab === 'llm' }" type="button" @click="tab = 'llm'">LLM 配置</button>
-      <RouterLink class="tab" to="/admin/knowledge-mappings" style="text-decoration: none">知识点映射校对</RouterLink>
+      <button class="tab" :class="{ active: tab === 'knowledge' }" type="button" @click="tab = 'knowledge'">知识点映射校对</button>
     </div>
 
     <p v-if="error" class="badge bad">{{ error }}</p>
@@ -3591,6 +3597,10 @@ onMounted(() => {
         </template>
       </template>
       </div></div>
+    </template>
+
+    <template v-if="tab === 'knowledge'">
+      <AdminKnowledgeMappingsPage embedded />
     </template>
 
     <template v-if="tab === 'llm'">

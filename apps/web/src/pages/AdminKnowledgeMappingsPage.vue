@@ -1,11 +1,11 @@
 <template>
-  <section class="km-page">
+  <section class="km-page" :class="{ embedded }">
     <div class="km-head">
       <div>
-        <h1>知识点映射校对</h1>
+        <h1 v-if="!embedded">知识点映射校对</h1>
         <p class="km-muted">剑桥知识点与国内知识点来源的对应关系。新录入的映射默认待校对，只有「已通过」的映射才会被学生端读取。</p>
       </div>
-      <RouterLink class="km-btn ghost" to="/admin">← 返回管理后台</RouterLink>
+      <RouterLink v-if="!embedded" class="km-btn ghost" to="/admin">← 返回管理后台</RouterLink>
     </div>
 
     <p v-if="notice" class="km-toast" :class="notice.kind">{{ notice.text }}</p>
@@ -205,6 +205,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import { api } from '../api';
+
+withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false });
 
 interface SubjectItem {
   code: string;
@@ -527,6 +529,7 @@ onMounted(async () => {
 
 <style scoped>
 .km-page { max-width: 1280px; margin: 0 auto; padding: 16px; }
+.km-page.embedded { max-width: none; padding: 0; }
 .km-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 12px; }
 .km-head h1 { margin: 0 0 4px; font-size: 22px; }
 .km-muted { color: #6b7280; font-size: 13px; margin: 0; }
