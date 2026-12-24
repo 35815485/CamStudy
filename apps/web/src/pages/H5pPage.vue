@@ -2,8 +2,19 @@
   <div class="h5p-page">
     <n-page-header @back="goHome" title="🎯 H5P 互动课堂" subtitle="通过互动组件加深对知识点的理解" />
 
+    <div class="tabs interact-tabs">
+      <button class="tab" :class="{ active: activeTab === 'list' }" type="button" @click="activeTab = 'list'; selectedContent = null">现有内容</button>
+      <button
+        v-if="isAdmin"
+        class="tab"
+        :class="{ active: activeTab === 'new' }"
+        type="button"
+        @click="activeTab = 'new'; selectedContent = null"
+      >新增</button>
+    </div>
+
     <!-- 筛选栏 -->
-    <n-card class="filter-card" size="small">
+    <n-card v-if="activeTab === 'list' && !selectedContent" class="filter-card" size="small">
       <n-grid :cols="3" :x-gap="12" :y-gap="12">
         <n-grid-item>
           <n-select
@@ -32,8 +43,41 @@
       </n-grid>
     </n-card>
 
+    <!-- 新增（管理员） -->
+    <n-card v-if="isAdmin && activeTab === 'new' && !selectedContent" class="form-card" title="新增 H5P 互动内容（管理员）">
+      <p class="muted small">创建后状态为「待审核」，在管理后台审核通过后学生可见。</p>
+      <div class="new-form">
+        <label>科目
+          <n-select v-model:value="newForm.subject_id" :options="subjectOptions" placeholder="选择科目" filterable />
+        </label>
+        <label>组件类型
+          <n-select v-model:value="newForm.library" :options="libraryOptions" placeholder="选择组件类型" />
+        </label>
+        <label>难度
+          <n-select v-model:value="newForm.difficulty" :options="difficultyOptions" />
+        </label>
+        <label>标题（中文）
+          <input v-model="newForm.title_zh" class="input" maxlength="200" placeholder="例如：二次函数开口方向" />
+        </label>
+        <label>标题（英文）
+          <input v-model="newForm.title_en" class="input" maxlength="200" placeholder="e.g. Quadratic Opening Direction" />
+        </label>
+        <label class="block">描述（中文，可选）
+          <textarea v-model="newForm.description_zh" class="input textarea" rows="2" maxlength="2000" />
+        </label>
+        <label class="block">content.json（组件配置 JSON）
+          <textarea v-model="newForm.content_json" class="input textarea mono" rows="8" placeholder='{"intro":"...","question":{...}}' />
+        </label>
+      </div>
+      <div class="form-actions">
+        <n-button type="primary" :loading="creating" :disabled="!canCreate" @click="createContent">保存</n-button>
+        <span v-if="formError" class="form-error">{{ formError }}</span>
+        <span v-if="formMsg" class="form-msg">{{ formMsg }}</span>
+      </div>
+    </n-card>
+
     <!-- 内容列表 -->
-    <div v-if="!selectedContent" class="content-list">
+    <div v-if="activeTab === 'list' && !selectedContent" class="content-list">
       <n-spin :show="loading">
         <n-empty v-if="!loading && items.length === 0" description="暂无 H5P 互动内容" />
 
@@ -67,7 +111,7 @@
     </div>
 
     <!-- 互动详情 -->
-    <div v-else class="content-detail">
+    <div v-if="selectedContent" class="content-detail">
       <n-button class="mb-3" @click="selectedContent = null">← 返回列表</n-button>
 
       <n-card>
@@ -121,7 +165,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, watch } from 'vue';
+import { computed, ref, onMounted, watch } from 'vue';
+import { currentUser } from '../lib/session';
 import {
   NPageHeader, NCard, NGrid, NGridItem, NSelect, NButton, NTag,
   NSpace, NSpin, NEmpty,
@@ -150,6 +195,8 @@ interface H5pItem {
   updated_at: string;
 }
 
+const isAdmin = computed(() => currentUser.value?.role === 'admin');
+const activeTab = ref<'list' | 'new'>('list');
 const loading = ref(false);
 const items = ref<H5pItem[]>([]);
 const selectedContent = ref<H5pItem | null>(null);
@@ -227,13 +274,65 @@ function difficultyTagType(d: string): 'success' | 'warning' | 'error' | 'defaul
 
 async function loadSubjects() {
   try {
-    const data = await api<any[]>('/subjects?limit=50');
-    subjectOptions.value = (data as any[]).map((s) => ({
-      label: `${s.code} - ${s.name_zh || s.name_en}`,
+    const data = await api<{ subjects?: Array<{ code: string; name_zh?: string | null; name_en?: string | null }> } | Array<{ code: string; name_zh?: string | null; name_en?: string | null }>>('/subjects');
+    const list = Array.isArray(data) ? data : (data.subjects ?? []);
+    subjectOptions.value = list.map((s) => ({
+      label: `${s.code}${s.name_en || s.name_zh ? ' · ' + (s.name_en || s.name_zh) : ''}`,
       value: s.code,
     }));
   } catch {
     // ignore
+  }
+}
+
+/* ===== 新增 H5P（管理员） ===== */
+const newForm = ref({
+  subject_id: '',
+  library: '',
+  difficulty: 'intermediate',
+  title_zh: '',
+  title_en: '',
+  description_zh: '',
+  content_json: '',
+});
+const creating = ref(false);
+const formError = ref('');
+const formMsg = ref('');
+const canCreate = computed(() =>
+  !!newForm.value.subject_id &&
+  !!newForm.value.library &&
+  newForm.value.title_zh.trim().length > 0 &&
+  newForm.value.title_en.trim().length > 0 &&
+  newForm.value.content_json.trim().length >= 10,
+);
+
+async function createContent() {
+  if (!canCreate.value || creating.value) return;
+  creating.value = true;
+  formError.value = '';
+  formMsg.value = '';
+  try {
+    await api('/admin/h5p/content', {
+      method: 'POST',
+      json: {
+        subject_id: newForm.value.subject_id,
+        library: newForm.value.library,
+        difficulty: newForm.value.difficulty,
+        title_zh: newForm.value.title_zh.trim(),
+        title_en: newForm.value.title_en.trim(),
+        description_zh: newForm.value.description_zh.trim() || undefined,
+        content_json: newForm.value.content_json.trim(),
+        tags_json: [],
+        vocab_ids_json: [],
+      },
+    });
+    formMsg.value = '已创建（待审核）。审核通过后学生可见。';
+    newForm.value = { subject_id: '', library: '', difficulty: 'intermediate', title_zh: '', title_en: '', description_zh: '', content_json: '' };
+    await loadContent();
+  } catch (e) {
+    formError.value = e instanceof Error ? e.message : '保存失败';
+  } finally {
+    creating.value = false;
   }
 }
 
@@ -302,6 +401,58 @@ onMounted(async () => {
 
 .filter-card {
   margin-bottom: 16px;
+}
+
+.interact-tabs {
+  margin: 4px 0 12px;
+}
+
+.new-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.new-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #666;
+}
+
+.new-form label.block {
+  grid-column: 1 / -1;
+}
+
+.input {
+  padding: 6px 10px;
+  border: 1px solid #d9d9d9;
+  border-radius: 6px;
+  font-size: 13px;
+  font-family: inherit;
+}
+
+.textarea.mono {
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+.form-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.form-error {
+  color: #b91c1c;
+  font-size: 13px;
+}
+
+.form-msg {
+  color: #166534;
+  font-size: 13px;
 }
 
 .content-list {

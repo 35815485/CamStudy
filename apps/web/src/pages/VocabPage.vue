@@ -51,6 +51,29 @@ const expandedId = ref<string | null>(null);
 /** 左侧分组 tab：当前选中的分组（科目代号 / 自定义分类 / 未分类） */
 const activeGroup = ref<string>('');
 
+/** 管理员给「未分类」词条命名分类 */
+const uncategorizedName = ref('');
+const uncategorizedBusy = ref(false);
+async function renameUncategorized(): Promise<void> {
+  const next = uncategorizedName.value.trim();
+  if (!next || uncategorizedBusy.value) return;
+  uncategorizedBusy.value = true;
+  try {
+    const res = await api<{ updated: number }>('/admin/vocab/categories/rename', {
+      method: 'PATCH',
+      json: { uncategorized: true, to: next },
+    });
+    activeGroup.value = next;
+    uncategorizedName.value = '';
+    await load();
+    showToast(`已把未分类词条改名为「${next}」，更新 ${res.updated ?? 0} 条`);
+  } catch (e) {
+    showToast(e instanceof Error ? e.message : '改名失败', 'error');
+  } finally {
+    uncategorizedBusy.value = false;
+  }
+}
+
 /** 当前查询结果：按已生效的科目与查找词过滤 */
 const filteredTerms = computed(() => {
   const kw = appliedKeyword.value.trim().toLowerCase();
@@ -274,6 +297,22 @@ onMounted(() => {
         </button>
       </nav>
       <div v-if="currentGroup" class="vocab-panel">
+        <div v-if="isAdmin && currentGroup.code === '未分类'" class="uncat-rename">
+          <span class="small">把「未分类」改名为：</span>
+          <input
+            v-model="uncategorizedName"
+            class="input"
+            maxlength="60"
+            placeholder="新分类名，例如 核心词汇"
+            @keyup.enter="renameUncategorized"
+          />
+          <button
+            class="btn small-btn"
+            type="button"
+            :disabled="uncategorizedBusy || !uncategorizedName.trim()"
+            @click="renameUncategorized"
+          >{{ uncategorizedBusy ? '保存中…' : '改名' }}</button>
+        </div>
         <div class="vocab-grid">
         <div v-for="(term, index) in currentGroup.items" :key="term.id" class="card vocab-card">
         <div class="vocab-head">
@@ -417,6 +456,22 @@ onMounted(() => {
 .vocab-panel {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+.uncat-rename {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px dashed var(--border, #d1d5db);
+  border-radius: 8px;
+  background: #fafafa;
+}
+
+.uncat-rename .input {
+  min-width: 220px;
 }
 
 @media (max-width: 720px) {

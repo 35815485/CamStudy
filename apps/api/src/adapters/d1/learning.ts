@@ -395,8 +395,13 @@ export class D1VocabRepository implements VocabRepository {
       bindings.push(filter.subjectCode);
     }
     if (filter.category) {
-      conditions.push('category = ?');
-      bindings.push(filter.category);
+      if (filter.category === '未分类') {
+        // 「未分类」= 既没有科目代号也没有自定义分类的词条
+        conditions.push("(category IS NULL OR category = '') AND (subject_code IS NULL OR subject_code = '')");
+      } else {
+        conditions.push('category = ?');
+        bindings.push(filter.category);
+      }
     }
     if (filter.q) {
       conditions.push('(lower(term_en) LIKE ? OR term_zh LIKE ?)');

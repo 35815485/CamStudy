@@ -1337,6 +1337,8 @@ function setVocabTab(next: 'extract' | 'import' | 'review' | 'all' | 'delete'): 
 
 /* ================= 自定义导入词汇（TXT / CSV / PDF / 图片 OCR） ================= */
 const vocabCategories = ref<string[]>([]);
+const vocabUncategorizedCount = ref(0);
+const uncategorizedRenameDraft = ref('');
 const categoryRenameDraft = ref<Record<string, string>>({});
 const vocabImportCategory = ref('');
 const vocabImportSubject = ref('');
@@ -1348,15 +1350,40 @@ const vocabImportResult = ref('');
 /** 拉取已有分类（未执行 0019 迁移时忽略） */
 async function loadVocabCategories(): Promise<void> {
   try {
-    const data = await api<{ categories: string[] }>('/admin/vocab/categories');
+    const data = await api<{ categories: string[]; uncategorized_count?: number }>('/admin/vocab/categories');
     vocabCategories.value = data.categories ?? [];
+    vocabUncategorizedCount.value = data.uncategorized_count ?? 0;
     const draft: Record<string, string> = {};
     for (const cat of vocabCategories.value) draft[cat] = cat;
     categoryRenameDraft.value = draft;
   } catch {
     vocabCategories.value = [];
+    vocabUncategorizedCount.value = 0;
     categoryRenameDraft.value = {};
   }
+}
+
+/** 给「未分类」词条命名分类（只影响既无科目代号也无自定义分类的词条） */
+async function renameUncategorizedVocabCategory(): Promise<void> {
+  const next = uncategorizedRenameDraft.value.trim();
+  if (!next) {
+    showToast('新分类名不能为空。', 'error');
+    return;
+  }
+  await withActionBusy('vocab-cat-uncategorized', async () => {
+    try {
+      const res = await api<{ updated: number }>('/admin/vocab/categories/rename', {
+        method: 'PATCH',
+        json: { uncategorized: true, to: next },
+      });
+      uncategorizedRenameDraft.value = '';
+      await loadVocabCategories();
+      await loadVocab();
+      showToast(`未分类词条已改名为「${next}」，更新 ${res.updated ?? 0} 条。`);
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : '改名失败', 'error');
+    }
+  });
 }
 
 /** 分类改名：该分类下全部词条一起改成新名称 */
@@ -1369,7 +1396,7 @@ async function renameVocabCategory(oldName: string): Promise<void> {
   if (next === oldName) return;
   await withActionBusy(`vocab-cat-${oldName}`, async () => {
     try {
-      const res = await api<{ updated: number }>('/admin/vocab/categories', {
+      const res = await api<{ updated: number }>('/admin/vocab/categories/rename', {
         method: 'PATCH',
         json: { from: oldName, to: next },
       });
@@ -3368,8 +3395,22 @@ onMounted(() => {
               </select>
             </label>
           </div>
-          <div v-if="vocabCategories.length > 0" class="vocab-category-manage">
+          <div v-if="vocabCategories.length > 0 || vocabUncategorizedCount > 0" class="vocab-category-manage">
             <p class="small muted">已有分类（可改名，改名后该分类下全部词条同步更新）：</p>
+            <div v-if="vocabUncategorizedCount > 0" class="btn-row">
+              <input
+                v-model="uncategorizedRenameDraft"
+                class="input inline"
+                placeholder="给未分类词条命名分类"
+                aria-label="未分类词条的新分类名"
+              />
+              <button
+                class="btn ghost small-btn"
+                type="button"
+                :disabled="isActionBusy('vocab-cat-uncategorized') || !uncategorizedRenameDraft.trim()"
+                @click="renameUncategorizedVocabCategory"
+              >{{ isActionBusy('vocab-cat-uncategorized') ? '改名中…' : `给未分类（${vocabUncategorizedCount} 词）改名` }}</button>
+            </div>
             <div v-for="cat in vocabCategories" :key="cat" class="btn-row">
               <input
                 v-model="categoryRenameDraft[cat]"

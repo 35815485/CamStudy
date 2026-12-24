@@ -1,15 +1,25 @@
 <template>
   <div class="games-page">
-    <n-page-header title="🎮 互动游戏" subtitle="用短小的互动游戏练习知识点">
-      <template #extra>
-        <n-button v-if="isAdmin" type="primary" @click="showForm = !showForm">
-          {{ showForm ? '收起生成表单' : '＋ 生成新游戏' }}
-        </n-button>
-      </template>
-    </n-page-header>
+    <n-page-header title="🎮 互动游戏" subtitle="用短小的互动游戏练习知识点" />
+
+    <div class="tabs interact-tabs">
+      <button
+        class="tab"
+        :class="{ active: activeTab === 'list' }"
+        type="button"
+        @click="activeTab = 'list'; selected = null"
+      >现有内容</button>
+      <button
+        v-if="isAdmin"
+        class="tab"
+        :class="{ active: activeTab === 'new' }"
+        type="button"
+        @click="activeTab = 'new'; selected = null"
+      >新增</button>
+    </div>
 
     <!-- 管理端：自己填内容，调用已配置的 LLM 生成单文件 HTML 游戏 -->
-    <n-card v-if="isAdmin && showForm" class="form-card" title="生成新游戏（管理员）">
+    <n-card v-if="isAdmin && !selected && activeTab === 'new'" class="form-card" title="生成新游戏（管理员）">
       <p class="muted small">
         填写游戏需求。系统调用管理后台「LLM 配置」里已启用的 strong 模型（用途含 score）生成单文件 HTML，
         生成后直接保存并出现在列表里。生成通常需要 10–60 秒。
@@ -81,7 +91,7 @@
     </n-card>
 
     <!-- 列表 -->
-    <div v-if="!selected" class="list-wrap">
+    <div v-if="!selected && activeTab === 'list'" class="list-wrap">
       <n-card class="filter-card" size="small">
         <n-select
           v-model:value="filterSubject"
@@ -118,7 +128,7 @@
     </div>
 
     <!-- 游戏播放 -->
-    <div v-else class="player-wrap">
+    <div v-if="selected" class="player-wrap">
       <div class="player-bar">
         <button class="btn ghost" type="button" @click="selected = null">← 返回列表</button>
         <strong>{{ selected.title }}</strong>
@@ -175,7 +185,7 @@ const llmUsable = computed(() =>
   ),
 );
 
-const showForm = ref(false);
+const activeTab = ref<'list' | 'new'>('list');
 const generating = ref(false);
 const genError = ref('');
 const form = ref({ mode: 'llm' as 'llm' | 'html', title: '', subject_code: '', prompt: '', html: '' });
@@ -268,7 +278,7 @@ async function generate(): Promise<void> {
       },
     });
     form.value = { mode: 'llm', title: '', subject_code: '', prompt: '', html: '' };
-    showForm.value = false;
+    activeTab.value = 'list';
     await loadGames();
     if (data.game) selected.value = data.game;
   } catch (e) {
@@ -293,7 +303,7 @@ async function importHtml(): Promise<void> {
       },
     });
     form.value = { mode: 'html', title: '', subject_code: '', prompt: '', html: '' };
-    showForm.value = false;
+    activeTab.value = 'list';
     await loadGames();
     if (data.game) selected.value = data.game;
   } catch (e) {
@@ -346,6 +356,9 @@ onMounted(async () => {
 }
 .form-card {
   margin: 12px 0 16px;
+}
+.interact-tabs {
+  margin: 4px 0 12px;
 }
 .mode-tabs {
   display: flex;

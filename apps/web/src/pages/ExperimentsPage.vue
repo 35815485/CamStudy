@@ -34,10 +34,39 @@ interface Experiment {
   status: 'draft' | 'published';
 }
 
+interface SubjectOption {
+  id: string;
+  code: string;
+  name_en: string | null;
+  name_zh?: string | null;
+}
+
 const isAdmin = computed(() => currentUser.value?.role === 'admin');
 const loading = ref(false);
 const error = ref('');
 const items = ref<Experiment[]>([]);
+const subjects = ref<SubjectOption[]>([]);
+const activeTab = ref<'list' | 'new'>('list');
+const filterSubjectId = ref('');
+
+const filteredItems = computed(() => {
+  if (!filterSubjectId.value) return items.value;
+  return items.value.filter((exp) => exp.subject_id === filterSubjectId.value);
+});
+
+function subjectLabel(subjectId: string): string {
+  const hit = subjects.value.find((s) => s.id === subjectId || s.code === subjectId);
+  return hit ? `${hit.code}${hit.name_en || hit.name_zh ? ' · ' + (hit.name_en || hit.name_zh) : ''}` : subjectId;
+}
+
+async function loadSubjects(): Promise<void> {
+  try {
+    const data = await api<{ subjects: SubjectOption[] }>('/subjects');
+    subjects.value = data.subjects ?? [];
+  } catch {
+    subjects.value = [];
+  }
+}
 const detail = ref<Experiment | null>(null);
 const viewingDetail = ref<string | null>(null);
 const saveMsg = ref('');
@@ -72,7 +101,10 @@ function closeDetail(): void {
   detail.value = null;
 }
 
-onMounted(load);
+onMounted(() => {
+  void load();
+  void loadSubjects();
+});
 
 // ===== admin 创建 / 编辑 =====
 const editing = ref<Experiment | null>(null);
@@ -93,6 +125,7 @@ const form = ref({
 function openCreate(): void {
   editing.value = null;
   showForm.value = true;
+  activeTab.value = 'new';
   form.value = {
     subject_id: '',
     paper_id: '',
@@ -110,6 +143,7 @@ function openCreate(): void {
 function openEdit(exp: Experiment): void {
   editing.value = exp;
   showForm.value = true;
+  activeTab.value = 'new';
   form.value = {
     subject_id: exp.subject_id,
     paper_id: exp.paper_id ?? '',
@@ -149,6 +183,7 @@ async function save(): Promise<void> {
     }
     showForm.value = false;
     editing.value = null;
+    activeTab.value = 'list';
     await load();
   } catch (e) {
     error.value = e instanceof Error ? e.message : '保存失败';
@@ -196,19 +231,38 @@ function totalPreview(): number { return form.value.rubric.reduce((s, r) => s + 
     <p v-if="error" class="badge bad">{{ error }}</p>
     <p v-if="saveMsg" class="badge">{{ saveMsg }}</p>
 
-    <div class="admin-bar" v-if="isAdmin">
-      <button class="btn primary" type="button" @click="openCreate">➕ 新建实验</button>
+    <div class="tabs interact-tabs">
+      <button class="tab" :class="{ active: activeTab === 'list' }" type="button" @click="activeTab = 'list'">现有内容</button>
+      <button
+        v-if="isAdmin"
+        class="tab"
+        :class="{ active: activeTab === 'new' }"
+        type="button"
+        @click="openCreate()"
+      >新增</button>
     </div>
 
     <!-- 列表 -->
+    <div v-if="activeTab === 'list'" class="list-wrap">
+      <div class="filter-row">
+        <label class="filter-field">
+          按科目筛选
+          <select v-model="filterSubjectId" class="input">
+            <option value="">全部科目</option>
+            <option v-for="s in subjects" :key="s.id" :value="s.id">
+              {{ s.code }}{{ s.name_en || s.name_zh ? ' · ' + (s.name_en || s.name_zh) : '' }}
+            </option>
+          </select>
+        </label>
+      </div>
     <div class="exp-grid">
-      <div v-for="exp in items" :key="exp.id" class="exp-card highlight-zone" :class="{ draft: exp.status === 'draft' }">
+      <div v-for="exp in filteredItems" :key="exp.id" class="exp-card highlight-zone" :class="{ draft: exp.status === 'draft' }">
         <div class="exp-header">
           <span class="exp-status">{{ exp.status === 'published' ? '📢 已发布' : '📝 草稿' }}</span>
           <h3>{{ exp.title_zh }} <span class="exp-title-en">{{ exp.title_en }}</span></h3>
         </div>
         <div class="exp-meta">
-          <span class="chip small">{{ exp.subject_id }}</span>
+          <span class="chip small">{{ subjectLabel(exp.subject_id) }}</span>
           <span v-if="exp.duration_min" class="chip small">⏱ {{ exp.duration_min }} min</span>
           <span class="chip small">✅ {{ exp.steps.length }} 步</span>
           <span class="chip small">📏 {{ exp.rubric.length }} 项</span>
@@ -226,7 +280,8 @@ function totalPreview(): number { return form.value.rubric.reduce((s, r) => s + 
         </div>
       </div>
     </div>
-    <p v-if="items.length === 0 && !loading" class="empty">暂无实验（admin 创建后才会显示）</p>
+    <p v-if="filteredItems.length === 0 && !loading" class="empty">暂无实验（admin 创建后才会显示）</p>
+    </div>
 
     <!-- 详情抽屉 -->
     <div v-if="viewingDetail && detail" class="detail-panel highlight-zone">
@@ -264,11 +319,18 @@ function totalPreview(): number { return form.value.rubric.reduce((s, r) => s + 
     </div>
 
     <!-- admin 创建/编辑表单 -->
-    <div v-if="isAdmin && showForm" class="form-modal">
+    <div v-if="isAdmin && activeTab === 'new'" class="form-inline">
       <div class="form-panel">
         <h3>{{ editing ? '编辑实验' : '新建实验' }}</h3>
         <div class="form-grid">
-          <label>科目 ID<input class="input" v-model="form.subject_id" placeholder="如 s_0625" /></label>
+          <label>科目
+            <select class="input" v-model="form.subject_id">
+              <option value="" disabled>请选择科目</option>
+              <option v-for="s in subjects" :key="s.id" :value="s.id">
+                {{ s.code }}{{ s.name_en || s.name_zh ? ' · ' + (s.name_en || s.name_zh) : '' }}
+              </option>
+            </select>
+          </label>
           <label>Paper ID（可选）<input class="input" v-model="form.paper_id" placeholder="如 p_0625_P5" /></label>
           <label>标题（中文）<input class="input" v-model="form.title_zh" placeholder="单摆测重力加速度" /></label>
           <label>标题（英文）<input class="input" v-model="form.title_en" placeholder="Simple Pendulum: Finding g" /></label>
@@ -329,7 +391,7 @@ function totalPreview(): number { return form.value.rubric.reduce((s, r) => s + 
 
         <div class="btn-row">
           <button class="btn primary" type="button" @click="save">💾 保存</button>
-          <button class="btn" type="button" @click="showForm = false; editing = null;">取消</button>
+          <button class="btn" type="button" @click="activeTab = 'list'; showForm = false; editing = null;">取消</button>
         </div>
       </div>
     </div>
@@ -337,7 +399,11 @@ function totalPreview(): number { return form.value.rubric.reduce((s, r) => s + 
 </template>
 
 <style scoped>
-.admin-bar { margin-bottom: 12px; }
+.interact-tabs { margin: 4px 0 12px; }
+.filter-row { margin-bottom: 12px; }
+.filter-field { display: inline-flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-secondary, #666); min-width: 240px; }
+.form-inline { background: var(--card-bg, #fff); border: 1px solid var(--border, #e5e5e5); border-radius: 12px; padding: 16px; }
+.form-inline .form-panel { width: auto; max-width: none; max-height: none; padding: 0; border-radius: 0; background: transparent; overflow: visible; }
 .exp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
 .exp-card { border: 1px solid var(--border, #e5e5e5); border-radius: 10px; padding: 14px; background: var(--card-bg, #fff); transition: transform .15s; }
 .exp-card:hover { transform: translateY(-1px); box-shadow: 0 2px 8px rgba(0,0,0,.06); }

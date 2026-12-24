@@ -80,10 +80,15 @@ vocabRoutes.get('/vocab/bookmarks', async (c) => {
   });
 });
 
-/** 学生端可选的自定义分类（只返回含已通过词条的分类） */
+/** 学生端可选的自定义分类（只返回含已通过词条的分类）；有未归类的词条时附带「未分类」 */
 vocabRoutes.get('/vocab/categories', async (c) => {
   const repo = c.get('ports').repositories.vocab;
   const categories = await repo.listCategories(true);
+  const uncategorized = await firstRow<{ c: number }>(
+    c.env.DB,
+    "SELECT COUNT(*) AS c FROM vocabulary WHERE status = 'approved' AND (category IS NULL OR category = '') AND (subject_code IS NULL OR subject_code = '')",
+  );
+  if (uncategorized && Number(uncategorized.c) > 0) categories.push('未分类');
   return ok({ categories });
 });
 
@@ -887,21 +892,36 @@ vocabRoutes.post('/admin/vocab/:id/delete-reject', async (c) => {
   return ok({ vocab_id: id, rejected: true });
 });
 
-/** 已有自定义词汇分类列表 */
+/** 已有自定义词汇分类列表 + 未分类词条数 */
 vocabRoutes.get('/admin/vocab/categories', async (c) => {
   await requireRole(c, ['admin']);
   const categories = await c.get('ports').repositories.vocab.listCategories();
-  return ok({ categories });
+  const uncategorized = await firstRow<{ c: number }>(
+    c.env.DB,
+    "SELECT COUNT(*) AS c FROM vocabulary WHERE (category IS NULL OR category = '') AND (subject_code IS NULL OR subject_code = '')",
+  );
+  return ok({ categories, uncategorized_count: Number(uncategorized?.c ?? 0) });
 });
 
-/** 分类改名：把该分类下所有词条改成新名称 */
-vocabRoutes.patch('/admin/vocab/categories', async (c) => {
+/** 分类改名：把该分类下所有词条改成新名称；uncategorized=true 时给「未分类」词条命名分类
+ *  路径带 /rename 避免被前面的 PATCH /admin/vocab/:id 抢先匹配 */
+vocabRoutes.patch('/admin/vocab/categories/rename', async (c) => {
   await requireRole(c, ['admin']);
   const db = c.env.DB;
-  const body = (await c.req.json()) as { from?: unknown; to?: unknown };
+  const body = (await c.req.json()) as { from?: unknown; to?: unknown; uncategorized?: unknown };
   const from = typeof body.from === 'string' ? body.from.trim().slice(0, 60) : '';
   const to = typeof body.to === 'string' ? body.to.trim().slice(0, 60) : '';
-  if (!from || !to) throw new ApiError('VALIDATION_FAIL', '原分类名和新分类名都不能为空');
+  if (!to) throw new ApiError('VALIDATION_FAIL', '原分类名和新分类名都不能为空');
+  if (body.uncategorized === true) {
+    const res = await db
+      .prepare(
+        "UPDATE vocabulary SET category = ?, updated_at = datetime('now') WHERE (category IS NULL OR category = '') AND (subject_code IS NULL OR subject_code = '')",
+      )
+      .bind(to)
+      .run();
+    return ok({ from: '未分类', to, updated: res.meta.changes ?? 0 });
+  }
+  if (!from) throw new ApiError('VALIDATION_FAIL', '原分类名和新分类名都不能为空');
   if (from === to) return ok({ from, to, updated: 0 });
   const res = await db
     .prepare("UPDATE vocabulary SET category = ?, updated_at = datetime('now') WHERE category = ?")
