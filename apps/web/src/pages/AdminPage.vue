@@ -204,6 +204,9 @@ const pendingDeleteRequests = ref<Array<{
 }>>([]);
 const providers = ref<ProviderItem[]>([]);
 const logs = ref<Array<Record<string, unknown>>>([]);
+const llmStatus = ref<Record<string, { text: string; class: string }>>({});
+const llmStatusClass = (key: string): string => llmStatus.value[key]?.class ?? 'llm-alert-empty';
+const llmStatusText = (key: string): string => llmStatus.value[key]?.text ?? '';
 
 const importText = ref('');
 const importUrl = ref('');
@@ -1487,6 +1490,7 @@ async function importVocab(): Promise<void> {
   } finally {
     vocabImportBusy.value = false;
   }
+  llmStatus.value['v-import'] = { text: '导入词汇只在缺失释义时调用 LLM，已有内容不改写。', class: 'llm-alert' };
 }
 
 type DeleteRequest = { proposal_id: string; vocab_id: string; term_en: string };
@@ -1796,20 +1800,36 @@ async function extractVocab(): Promise<void> {
   }
   await runCard('v-extract', '正在提取术语…', async () => {
     const payload: Record<string, unknown> = { code, scope: 'all' };
-    if (vocabExtractUrl.value.trim()) payload.url = vocabExtractUrl.value.trim();
+    const link = vocabExtractUrl.value.trim();
+    if (link) {
+      payload.url = link;
+      // 链接是 PDF 时：浏览器 pdf.js 提取文本（Worker 不做 PDF 解析），文本随请求带给服务端
+      if (/\/.*\.pdf(\?|#|$)/i.test(link)) {
+        const res = await fetch(link, { credentials: 'include' });
+        if (!res.ok) throw new Error(`抓取 PDF 失败（HTTP ${res.status}）`);
+        payload.extra_text = await extractPdfText(await res.arrayBuffer());
+      }
+    }
     const data = await api<{
       created: number;
       skipped_existing: number;
       sources_added?: number;
+      texts_scanned?: number;
       note?: string;
+      notes?: string[];
       created_terms?: string[];
+      llm_used?: boolean;
     }>('/admin/vocab/extract', { method: 'POST', json: payload });
     await loadVocab();
     const createdList = data.created_terms?.length ? `。新增词条：${data.created_terms.join('、')}` : '';
-    return (
-      data.note ??
-      `提取完成：新增 ${data.created}，已存在 ${data.skipped_existing}${data.sources_added !== undefined ? `，新增例句 ${data.sources_added}` : ''}${createdList}`
-    );
+    const notesText = data.notes?.length ? `。${data.notes.join('；')}` : '';
+    const sourcesText = data.sources_added !== undefined ? `,新增出处 ${data.sources_added} 条` : '';
+    const note = (data.note ?? `提取完成：扫描 ${data.texts_scanned ?? 0} 段文本，新增 ${data.created} 条（待审核），已存在 ${data.skipped_existing} 条${sourcesText}${createdList}`) + notesText;
+    const llmNote = data.llm_used
+      ? '已调用 LLM 提取术语，产出仍需人工校对（新词条为 pending）。'
+      : '未调用 LLM：LLM 不可用或文本不足，已只用科目术语表。';
+    llmStatus.value['v-extract'] = { text: llmNote, class: 'llm-alert' };
+    return note;
   });
 }
 
@@ -2400,6 +2420,7 @@ async function loadAiDrafts(): Promise<void> {
     aiDrafts.value = data.drafts ?? [];
     aiFinal.value = Object.fromEntries(aiDrafts.value.map((draft) => [draft.id, draft.draft_marks]));
   });
+  llmStatus.value['ai-drafts'] = { text: 'AI 建议分会调用 LLM（只有配置了可用 LLM 时才生效），产出仍需人工确认。', class: 'llm-alert' };
 }
 
 /** AI 只给建议分，人工确认后才写 marks_gained */
@@ -3306,10 +3327,11 @@ onMounted(() => {
           <span class="card-toggle-title">AI 批改（{{ aiDrafts.length }}）</span>
         </button>
         <template v-if="expandedSections['a-drafts']">
-        <p class="small muted">
-          AI 只产出待发布草稿（ai_score_drafts）；只有人工点「确认写入」才会写 attempt_answers.marks_gained。
+        <p class="small muted">AI 只产出待发布草稿（ai_score_drafts）；只有人工点「确认写入」才会写 attempt_answers.marks_gained。
           弱模型不参与主观评分（AI_SCORE_UNAVAILABLE）。
         </p>
+        <p class="small llm-alert">⚠️ 本操作使用 LLM：点「刷新人工确认」或「确认写入」前，AI 建议分由 LLM 模型生成，未配置可用 LLM 时不生效。</p>
+        <p v-if="llmStatusText('ai-drafts')" class="small" :class="llmStatusClass('ai-drafts')">{{ llmStatusText('ai-drafts') }}</p>
         <div class="btn-row">
           <button class="btn ghost" type="button" @click="loadAiDrafts">刷新人工确认</button>
         </div>
@@ -3352,24 +3374,25 @@ onMounted(() => {
             </select>
           </label>
           <label class="build-combo-field">
-            链接地址（可空，填网页地址，不是 PDF）
-            <input v-model="vocabExtractUrl" class="input" placeholder="https://..." />
+            链接地址（可空，填网页地址，或者 PDF 链接地址）
+            <input v-model="vocabExtractUrl" class="input" placeholder="可空，例如 https://.../某词表页面" />
           </label>
           <button class="btn primary build-row-btn" type="button" :disabled="!!busyFor('v-extract')" @click="extractVocab">提取术语</button>
         </div>
-        <p class="small muted">填 HTML 页面地址，不是 PDF。填了只抓取该网页文本抽取术语；留空则扫描该科目的大纲与题目。</p>
+        <p class="small muted">按科目代码提取该科目的大纲（learning outcomes）和题目里的术语；链接地址可不填，填了会额外抓取该网页一起提取（不要填网站首页）。提取使用科目术语表 + LLM，未配置 LLM 或调用失败时只用术语表。新增词条是 pending，需要到「待审核词条」点「校对」才对页面上线；新增出处挂在对应词条的出处里。</p>
+        <p class="small llm-alert">⚠️ 本操作使用 LLM：点「提取术语」时会调用 LLM 从大纲和题目里提取术语，LLM 不可用时只用科目术语表。</p>
+        <p v-if="llmStatusText('v-extract')" class="small" :class="llmStatusClass('v-extract')">{{ llmStatusText('v-extract') }}</p>
         <p v-if="busyFor('v-extract')" class="small card-busy" role="status">{{ busyFor('v-extract') }}</p>
         <p v-if="lastResult('v-extract')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('v-extract') }">{{ lastResult('v-extract') }}</p>
-        <p class="small muted">新增词条是 pending，需要到「待审核词条」点「校对」才对页面上线；新增例句挂在对应词条的出处里。</p>
       </div>
       </template>
 
       <template v-if="vocabTab === 'import'">
       <div class="card">
         <strong>自定义导入词汇</strong>
-          <p class="small muted">
-            支持 TXT / CSV / PDF / 图片 OCR。支持两种写法：① 每行一条：英文,中文释义（或 Tab 分隔；CSV 可带表头 term_en,term_zh,definition_en,definition_zh,ipa）；② PDF 词表：英文 中文 或 英文 / 中文，多对用 / 隔开（如 base / collector / 基极 / 集电极 会拆成两条）；中文后面的英文解释会存为英文释义。页码、页眉、纯英文段落会自动跳过。导入会分批发送，不限总条数。导入分类可直接输入新名称。
-          </p>
+          <p class="small muted">支持 TXT / CSV / PDF / 图片 OCR。支持三种写法：① 词表释义：英文：英文释义/中文释义；多条用 ； 分隔（如 transistor：a semiconductor device/晶体管；）。导入的英文释义和中文释义按原文保存，这是专用学术翻译，不会再自动翻译；只有缺少英文释义或中文释义时，才会用 LLM 自动补齐。② 每行一条：英文,中文释义（或 Tab 分隔；CSV 可带表头 term_en,term_zh,definition_en,definition_zh,ipa）；③ PDF 词表：英文 中文 或 英文 / 中文，多对用 / 隔开（如 base / collector / 基极 / 集电极 会拆成两条）；中文后面的英文解释会存为英文释义。页码、页眉、纯英文段落会自动跳过。导入会分批发送，不限总条数。导入分类可直接输入新名称。</p>
+        <p class="small llm-alert">⚠️ 本操作使用 LLM：点「导入」时，若词条缺少英文释义或中文释义，会用 LLM 自动补齐；已有内容不改写。</p>
+        <p v-if="llmStatusText('v-import')" class="small" :class="llmStatusClass('v-import')">{{ llmStatusText('v-import') }}</p>
           <div class="form-grid">
             <label>
               导入分类（可新建）
@@ -3428,8 +3451,8 @@ onMounted(() => {
             </div>
           </div>
           <label class="block">
-            词条文本（每行：英文,中文释义；或从 PDF 提取后直接核对）
-            <textarea v-model="vocabImportText" class="input textarea big" placeholder="abiotic factor,非生物因素&#10;biodiversity,生物多样性" />
+            词条文本（每行：英文：英文释义/中文释义；或 英文,中文释义；或从 PDF 提取后直接核对）
+            <textarea v-model="vocabImportText" class="input textarea big" placeholder="transistor：a semiconductor device used to amplify signals/晶体管；&#10;abiotic factor,非生物因素&#10;biodiversity,生物多样性" />
           </label>
           <div v-if="vocabImportItems.length > 0" class="vocab-import-preview">
             <p class="small">
@@ -3438,8 +3461,9 @@ onMounted(() => {
             <ul class="small">
               <li v-for="(item, i) in vocabImportItems.slice(0, 10)" :key="i">
                 <strong>{{ item.term_en }}</strong>
-                <span class="muted"> → {{ item.term_zh || '（无中文）' }}</span>
+                <span class="muted"> → {{ item.term_zh || '（无中文，导入时自动补齐）' }}</span>
                 <span v-if="item.definition_en" class="muted"> ｜ 英释：{{ item.definition_en }}</span>
+                <span v-else class="muted"> ｜ 英释：（无，导入时自动补齐）</span>
               </li>
             </ul>
           </div>
@@ -3648,12 +3672,43 @@ onMounted(() => {
 
     <template v-if="tab === 'llm'">
       <div class="card">
-        <button class="card-toggle" type="button" @click="toggleSection('l-list')">
-          <span>{{ expandedSections['l-list'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">已配置 provider（{{ providers.length }}）</span>
-        </button>
-        <template v-if="expandedSections['l-list']">
-        <p class="small muted">调度：priority 升序，先试启用的 user_own；全部失败后按 LLM_ALLOW_3P_FALLBACK 决定是否降级第三方。</p>
+        <p class="small llm-alert">⚠️ 本页管理 LLM：这些 Provider 会被词汇补齐、术语提取、AI 建议分等操作调用。新增/编辑/测试/日志都会影响 LLM 是否可用，改动后请用「测试」验证连通性。</p>
+        <div class="llm-toolbar">
+          <p class="small muted">调度：priority 升序，先试启用的 user_own；全部失败后按 LLM_ALLOW_3P_FALLBACK 决定是否降级第三方。</p>
+          <button class="btn primary" type="button" @click="toggleSection('l-form')">{{ expandedSections['l-form'] ? '收起' : '新增' }}</button>
+        </div>
+        <div v-if="expandedSections['l-form']" class="provider-add-form">
+          <div class="form-grid provider-form">
+            <label>名称<input v-model="providerForm.name" class="input" /></label>
+            <label>
+              类型
+              <select v-model="providerForm.type" class="input">
+                <option value="user_own">user_own</option>
+                <option value="cf_worker_ai">cf_worker_ai</option>
+                <option value="third_party_free">third_party_free</option>
+              </select>
+            </label>
+            <label>Base URL<input v-model="providerForm.base_url" class="input" placeholder="https://api.example.com/v1" /></label>
+            <label>模型<input v-model="providerForm.model_name" class="input" placeholder="glm-4 / deepseek-chat / sensenova..." /></label>
+            <label>
+              API Key
+              <input v-model="providerForm.api_key" class="input" type="password" placeholder="sk-..." />
+            </label>
+            <div class="form-row-2">
+              <label>优先级<input v-model.number="providerForm.priority" class="input" type="number" min="1" /></label>
+              <label>
+                能力
+                <select v-model="providerForm.capability" class="input">
+                  <option value="strong">strong（可用作主力）</option>
+                  <option value="weak">weak（仅作降级）</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <div class="btn-row">
+            <button class="btn primary" type="button" @click="saveProvider">添加</button>
+          </div>
+        </div>
         <div v-for="provider in providers" :key="provider.id" class="draft-item">
           <div class="small muted">
             #{{ provider.priority }} · {{ provider.type }} · {{ provider.capability }} ·
@@ -3685,52 +3740,8 @@ onMounted(() => {
             <button class="btn ghost" type="button" @click="loadLogs">日志</button>
           </div>
         </div>
+        <p v-if="!providers.length" class="small muted">还没有配置 provider。</p>
         <pre v-if="logs.length" class="payload">{{ JSON.stringify(logs.slice(0, 10), null, 2) }}</pre>
-        </template>
-      </div>
-
-      <div class="card">
-        <button class="card-toggle" type="button" @click="toggleSection('l-form')">
-          <span>{{ expandedSections['l-form'] ? '▾' : '▸' }}</span>
-          <span class="card-toggle-title">新增 provider</span>
-        </button>
-        <template v-if="expandedSections['l-form']">
-        <div class="form-grid provider-form">
-          <label>名称<input v-model="providerForm.name" class="input" /></label>
-          <label>
-            类型
-            <select v-model="providerForm.type" class="input">
-              <option value="user_own">user_own</option>
-              <option value="cf_worker_ai">cf_worker_ai</option>
-              <option value="third_party_free">third_party_free</option>
-            </select>
-          </label>
-          <label>Base URL<input v-model="providerForm.base_url" class="input" placeholder="https://api.example.com/v1" /></label>
-          <label>模型<input v-model="providerForm.model_name" class="input" placeholder="glm-4 / deepseek-chat / sensenova..." /></label>
-          <label>
-            API Key
-            <input
-              v-model="providerForm.api_key"
-              class="input"
-              type="password"
-              :placeholder="editingProviderId ? '留空保留原 Key' : 'sk-...'"
-            />
-          </label>
-          <div class="form-row-2">
-            <label>优先级<input v-model.number="providerForm.priority" class="input" type="number" min="1" /></label>
-            <label>
-              能力
-              <select v-model="providerForm.capability" class="input">
-                <option value="strong">strong（可用作主力）</option>
-                <option value="weak">weak（仅作降级）</option>
-              </select>
-            </label>
-          </div>
-        </div>
-        <div class="btn-row">
-          <button class="btn primary" type="button" @click="saveProvider">添加</button>
-        </div>
-        </template>
       </div>
 
       <div v-if="showProviderModal" class="provider-modal">
@@ -3799,6 +3810,25 @@ onMounted(() => {
 
 .card-toggle-title {
   display: inline;
+}
+
+.llm-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.llm-toolbar p {
+  margin: 0;
+}
+
+.provider-add-form {
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: #f8fafc;
+  border-radius: 10px;
 }
 
 .provider-modal {
@@ -4111,6 +4141,21 @@ onMounted(() => {
 
 .card-result-error {
   color: #b91c1c;
+}
+
+/* LLM 提醒：突出显示，提醒用户操作涉及 LLM */
+.llm-alert {
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #92400e;
+  padding: 0.45rem 0.7rem;
+  border-radius: 6px;
+  font-weight: 600;
+  margin-top: 0.5rem;
+}
+
+.llm-alert-empty {
+  color: #6b7280;
 }
 
 .busy-indicator {

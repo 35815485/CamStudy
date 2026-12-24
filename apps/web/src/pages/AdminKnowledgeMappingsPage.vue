@@ -10,6 +10,14 @@
 
     <p v-if="notice" class="km-toast" :class="notice.kind">{{ notice.text }}</p>
 
+    <div class="km-shell">
+      <nav class="km-side">
+        <button class="km-side-tab" :class="{ active: kmTab === 'main' }" type="button" @click="kmTab = 'main'">映射校对</button>
+        <button class="km-side-tab" :class="{ active: kmTab === 'guide' }" type="button" @click="kmTab = 'guide'">使用说明</button>
+      </nav>
+      <div class="km-body">
+      <template v-if="kmTab === 'main'">
+
     <!-- 筛选与同步 -->
     <div class="km-card">
       <div class="km-row">
@@ -199,6 +207,26 @@
         </div>
       </div>
     </div>
+
+      </template>
+
+      <template v-else>
+        <div class="km-card km-guide">
+          <h2>使用说明</h2>
+          <p class="km-muted">这个页面用来建立「剑桥知识点」与「国内知识点来源」的对应关系。新录入的映射默认是待校对，只有已通过的映射会被学生端读取。</p>
+          <ol class="km-guide-list">
+            <li><b>选择科目</b>：顶部「科目」下拉选择要处理的科目；选「全部科目」可以一次看所有科目。</li>
+            <li><b>同步知识点节点</b>：点「从剑桥知识点同步节点」，把该科目已通过的剑桥知识点导入为节点。已存在的不会重复添加。</li>
+            <li><b>登记来源</b>：在「来源登记」填写来源名称（如人教版数学七年级上册、国家中小学智慧教育平台），选择来源类型，可填主页链接和版权说明，再点「新增来源」。删除来源会同时删除它下面的所有映射。</li>
+            <li><b>添加映射</b>：在「映射表 → 新增映射」选择知识点节点和来源，填写来源内位置（如第3章第2节）、来源条目标题、来源链接、对应类型、把握（0–100）和备注，点「添加（待校对）」。</li>
+            <li><b>校对映射</b>：在「待校对 / 已通过 / 已驳回 / 全部」之间切换，对单条记录点「通过」「驳回」「退回」或「编辑」「删除」。也可以勾选多条后点「批量通过」或「批量驳回」。</li>
+            <li><b>按节点查看</b>：左侧「知识点节点」列出每个节点及其待校对、已通过数量，点节点可只看该节点的映射。</li>
+          </ol>
+          <p class="km-muted">提示：「所有科目」下登记来源时不会绑定科目；如需按科目区分，请先在上方选择具体科目再登记。</p>
+        </div>
+      </template>
+      </div>
+    </div>
   </section>
 </template>
 
@@ -259,6 +287,7 @@ const busy = ref(false);
 const notice = ref<{ text: string; kind: 'ok' | 'error' } | null>(null);
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 
+const kmTab = ref<'main' | 'guide'>('main');
 const nodeSearch = ref('');
 const mappingSearch = ref('');
 const filterNodeId = ref('');
@@ -533,6 +562,15 @@ onMounted(async () => {
 .km-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 12px; }
 .km-head h1 { margin: 0 0 4px; font-size: 22px; }
 .km-muted { color: #6b7280; font-size: 13px; margin: 0; }
+.km-shell { display: flex; align-items: flex-start; gap: 16px; }
+.km-side { display: flex; flex-direction: column; gap: 6px; flex: 0 0 180px; width: 180px; position: sticky; top: 12px; }
+.km-side-tab { border: 1px solid #d1d5db; background: #fff; color: #374151; border-radius: 10px; padding: 8px 12px; font-size: 14px; text-align: left; cursor: pointer; }
+.km-side-tab:hover { background: #f3f4f6; }
+.km-side-tab.active { background: #2563eb; border-color: #2563eb; color: #fff; font-weight: 600; }
+.km-body { flex: 1 1 auto; min-width: 0; }
+.km-body > .km-card:first-child { margin-top: 0; }
+@media (max-width: 720px) { .km-shell { flex-direction: column; } .km-side { flex-direction: row; flex-wrap: wrap; flex-basis: auto; position: static; width: 100%; } }
+.km-guide-list { margin: 12px 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; color: #374151; line-height: 1.6; }
 .km-small { font-size: 11px; }
 .km-toast { padding: 8px 12px; border-radius: 8px; font-size: 14px; margin: 0 0 12px; }
 .km-toast.ok { background: #e8f7ee; color: #146c3a; border: 1px solid #a7e0bc; }

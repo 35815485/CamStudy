@@ -247,6 +247,8 @@ export const vocabExtractSchema = z.object({
   subject_id: z.string().trim().optional(),
   scope: z.enum(['lo', 'question', 'all']).default('all'),
   url: z.string().trim().url().optional(),
+  /** 浏览器端 PDF 提取的文本；提供时跳过服务端 URL 抓取（Worker 不做 PDF 解析） */
+  extra_text: z.string().trim().max(200_000).optional(),
 });
 
 export const ttsBatchSchema = z.object({

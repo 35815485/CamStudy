@@ -179,6 +179,42 @@ export function parseGlossaryLine(line: string): VocabImportItem[] {
   return items;
 }
 
+/**
+ * 「英文：英文释义/中文释义；」格式：
+ * - 一行可写多条，用 ； / ; 分隔；
+ * - 冒号后按 / 分成英文释义和中文释义（含中文的一段为中文释义），按原文保存，不翻译；
+ * - 缺少英文释义或中文释义时留空，由导入接口自动补齐。
+ * 不符合该格式返回 null，交给其他解析方式。
+ */
+function parseColonFormatLine(line: string): VocabImportItem[] | null {
+  if (!/[:：]/.test(line)) return null;
+  const parts = line.split(/[；;]/).map((s) => s.trim()).filter(Boolean);
+  if (parts.length === 0) return null;
+  const out: VocabImportItem[] = [];
+  for (const part of parts) {
+    const m = /^([^:：]+?)\s*[:：]\s*(.+)$/.exec(part);
+    if (!m) return null;
+    const termRaw = m[1]!.trim();
+    const rest = m[2]!.trim();
+    if (CJK.test(termRaw) || !/^[A-Za-z]/.test(termRaw)) return null;
+    const term = cleanTermEn(termRaw);
+    if (!term) return null;
+    const segs = rest.split(/\s*[\/／]\s*/).map((s) => s.trim()).filter(Boolean);
+    let defEn = '';
+    let zh = '';
+    for (const seg of segs) {
+      if (CJK.test(seg)) zh = zh ? `${zh}；${seg}` : seg;
+      else defEn = defEn ? `${defEn}/${seg}` : seg;
+    }
+    if (!defEn && !zh) return null;
+    const item: VocabImportItem = { term_en: term };
+    if (zh) item.term_zh = zh;
+    if (defEn) item.definition_en = defEn;
+    out.push(item);
+  }
+  return out.length > 0 ? out : null;
+}
+
 /** 逗号 / Tab / 竖线分隔的单行词条（TXT / CSV / 粘贴） */
 function looksLikeCsvLine(line: string): boolean {
   if (/\s[\/／｜|]\s/.test(line)) return false;
@@ -263,6 +299,11 @@ export function parseVocabImportText(text: string): VocabImportItem[] {
   }
 
   for (const line of lines) {
+    const colonItems = parseColonFormatLine(line);
+    if (colonItems) {
+      items.push(...colonItems);
+      continue;
+    }
     if (looksLikeCsvLine(line)) {
       const item = parseCsvLine(line);
       if (item) items.push(item);

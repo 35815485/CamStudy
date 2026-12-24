@@ -419,9 +419,6 @@ vocabRoutes.post('/admin/vocab/extract', async (c) => {
   if (!subject) throw new ApiError('NOT_FOUND', '科目不存在');
 
   const terms = TERM_DICT[subject.code] ?? [];
-  if (terms.length === 0) {
-    return ok({ subject_code: subject.code, scanned: 0, created: 0, skipped_existing: 0, note: '该科目暂无阶段 1 术语表' });
-  }
 
   interface Source {
     source_type: string;
@@ -429,37 +426,19 @@ vocabRoutes.post('/admin/vocab/extract', async (c) => {
     text: string;
   }
   const texts: Source[] = [];
+  const notes: string[] = [];
   const pageUrl = input.url?.trim();
 
-  if (pageUrl) {
-    // 提供了链接地址：只抓该网页文本并抽取术语
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 20_000);
-    try {
-      const response = await fetch(pageUrl, {
-        signal: controller.signal,
-        headers: { accept: 'text/html,text/plain;q=0.9', 'user-agent': 'CamStudy/1.0 (+admin-vocab)' },
-        redirect: 'follow',
-      });
-      if (!response.ok) throw new ApiError('FETCH_FAIL', `抓取网页失败：HTTP ${response.status}`, 422);
-      const html = await response.text();
-      texts.push({ source_type: 'manual', source_id: pageUrl, text: htmlToText(html).slice(0, 200_000) });
-    } catch (e) {
-      if (e instanceof ApiError) throw e;
-      throw new ApiError('FETCH_FAIL', `抓取网页失败：${e instanceof Error ? e.message : '未知错误'}`, 422);
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  if (!pageUrl && (input.scope === 'lo' || input.scope === 'all')) {
+  // 始终扫描该科目的大纲（learning outcomes）和题目
+  if (input.scope === 'lo' || input.scope === 'all') {
     const rows = await ports.repositories.syllabus.listLearningOutcomeTexts(subject.id);
     for (const row of rows) {
-      texts.push({ source_type: 'lo', source_id: row.id, text: `${row.content_en ?? ''} ${row.content_zh ?? ''}` });
+      const text = `${row.content_en ?? ''} ${row.content_zh ?? ''}`.trim();
+      if (text) texts.push({ source_type: 'lo', source_id: row.id, text });
     }
   }
 
-  if (!pageUrl && (input.scope === 'question' || input.scope === 'all')) {
+  if (input.scope === 'question' || input.scope === 'all') {
     const rows = await ports.repositories.questions.listBySubject(subject.id);
     for (const row of rows) {
       // 扫：题干 + 选项 + 答案 + 评分标准 + 解析
@@ -467,9 +446,58 @@ vocabRoutes.post('/admin/vocab/extract', async (c) => {
       const answers = parseJsonSafe(row.mark_scheme_en_json ?? '');
       const optText = Array.isArray(options) ? options.map((o: unknown) => typeof o === 'string' ? o : JSON.stringify(o)).join(' ') : '';
       const ansText = Array.isArray(answers) ? answers.map((a: unknown) => typeof a === 'string' ? a : JSON.stringify(a)).join(' ') : (row.correct_answer ?? '');
-      const fullText = [row.stem_en, row.stem_zh, optText, ansText, row.explanation_en ?? ''].join(' ');
-      texts.push({ source_type: 'question', source_id: row.id, text: fullText });
+      const fullText = [row.stem_en, row.stem_zh, optText, ansText, row.explanation_en ?? ''].join(' ').trim();
+      if (fullText) texts.push({ source_type: 'question', source_id: row.id, text: fullText });
     }
+  }
+
+  // 链接地址作为额外来源；浏览器已提取的 PDF 文本优先使用（Worker 不做 PDF 解析）
+  if (input.extra_text) {
+    texts.push({ source_type: 'manual', source_id: pageUrl ?? 'manual-link', text: input.extra_text });
+    notes.push(`链接提供了 PDF/网页文本（${input.extra_text.length} 字），已一起提取`);
+  } else if (pageUrl) {
+    let isSiteRoot = false;
+    try {
+      const u = new URL(pageUrl);
+      isSiteRoot = u.pathname === '/' || u.pathname === '';
+    } catch { /* 忽略非法地址 */ }
+    if (isSiteRoot) {
+      notes.push('链接是网站首页，不含学科词汇，已跳过，改为提取该科目大纲与题目');
+    } else {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 20_000);
+      try {
+        const response = await fetch(pageUrl, {
+          signal: controller.signal,
+          headers: { accept: 'text/html,text/plain;q=0.9', 'user-agent': 'CamStudy/1.0 (+admin-vocab)' },
+          redirect: 'follow',
+        });
+        if (!response.ok) {
+          notes.push(`抓取网页失败：HTTP ${response.status}，已只用大纲与题目提取`);
+        } else {
+          const html = await response.text();
+          const bodyText = htmlToText(html).slice(0, 200_000).trim();
+          if (bodyText) texts.push({ source_type: 'manual', source_id: pageUrl, text: bodyText });
+          else notes.push('该网页没有可用文本，已只用大纲与题目提取');
+        }
+      } catch (e) {
+        notes.push(`抓取网页失败：${e instanceof Error ? e.message : '未知错误'}，已只用大纲与题目提取`);
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  }
+
+  if (texts.length === 0) {
+    return ok({
+      subject_code: subject.code,
+      texts_scanned: 0,
+      created: 0,
+      skipped_existing: 0,
+      sources_added: 0,
+      created_terms: [],
+      notes: [...notes, '该科目还没有大纲或题目，请先构建大纲，或到「导入词汇」粘贴词表'],
+    });
   }
 
   const qualification = (JSON.parse(subject.qualification_set_json) as string[])[0] ?? null;
@@ -478,64 +506,164 @@ vocabRoutes.post('/admin/vocab/extract', async (c) => {
   let sourcesAdded = 0;
   const createdTerms: string[] = [];
 
+  interface Candidate {
+    term_en: string;
+    term_zh: string | null;
+    definition_en: string | null;
+    definition_zh: string | null;
+    ipa: string | null;
+    pos: string | null;
+    source_type: string;
+    source_id: string;
+    excerpt: string;
+  }
+  const candidates: Candidate[] = [];
+
+  // 1）科目术语表命中
+  for (const { source_type, source_id, text } of texts) {
+    for (const hit of findTerms(text, terms)) {
+      candidates.push({
+        term_en: hit.term.term_en,
+        term_zh: hit.term.term_zh,
+        definition_en: hit.term.definition_en,
+        definition_zh: hit.term.definition_zh,
+        ipa: hit.term.ipa ?? null,
+        pos: hit.term.pos ?? null,
+        source_type,
+        source_id,
+        excerpt: hit.excerpt,
+      });
+    }
+  }
+
+  // 2）LLM 从大纲 / 题目 / 网页文本里提取学科术语（不再受内置小词典限制）
+  const sourceText = texts.map((t) => t.text).join('\n').slice(0, 24_000);
+  let llmUsed = false;
+  try {
+    const messages = [
+      {
+        role: 'system' as const,
+        content: '你是剑桥课程词汇编辑。从给定文本中提取本学科的专业术语和考点词汇，用于制作学生词汇表。' +
+          '只输出一个 JSON 对象，不要输出其他任何文字：' +
+          '{"terms":[{"term_en":"英文术语","term_zh":"中文释义","definition_en":"一句英文释义","definition_zh":"一句中文释义"}]}。' +
+          '要求：只提取学科术语，不要普通词汇、人名、地名、考试名称；term_en 用英文原形；中英文释义都要给；最多 60 条，不要重复。',
+      },
+      {
+        role: 'user' as const,
+        content: `科目代码：${subject.code}\n文本：\n${sourceText}\n\n输出 JSON 对象：`,
+      },
+    ];
+    const result = await ports.llm.completeScore({ purpose: 'score', messages, stream: false });
+    if (!result.ok) {
+      notes.push(`LLM 自动提取不可用（${result.message}），已只用科目术语表`);
+    } else {
+      llmUsed = true;
+      const start = result.content.indexOf('{');
+      const end = result.content.lastIndexOf('}');
+      let parsedTerms: unknown[] = [];
+      if (start !== -1 && end > start) {
+        try {
+          const obj = JSON.parse(result.content.slice(start, end + 1)) as { terms?: unknown };
+          parsedTerms = Array.isArray(obj.terms) ? obj.terms : [];
+        } catch { /* 解析失败按空处理 */ }
+      }
+      const clean = (value: unknown, max: number): string | null => {
+        if (typeof value !== 'string') return null;
+        const s = value.trim();
+        return s ? s.slice(0, max) : null;
+      };
+      for (const raw of parsedTerms.slice(0, 80)) {
+        if (typeof raw !== 'object' || raw === null) continue;
+        const it = raw as Record<string, unknown>;
+        const termEn = typeof it.term_en === 'string' ? it.term_en.trim().replace(/\s+/g, ' ') : '';
+        if (!termEn || termEn.length > 120 || !/[A-Za-z]/.test(termEn) || /[\u3400-\u9fff]/.test(termEn)) continue;
+        const termZh = clean(it.term_zh, 300);
+        const defEn = clean(it.definition_en, 1000);
+        const defZh = clean(it.definition_zh, 1000);
+        if (!termZh && !defEn) continue;
+        const lower = termEn.toLowerCase();
+        const src = texts.find((t) => t.text.toLowerCase().includes(lower)) ?? texts[0]!;
+        const idx = src.text.toLowerCase().indexOf(lower);
+        const excerpt = idx >= 0
+          ? src.text.slice(Math.max(0, idx - 60), idx + termEn.length + 60).replace(/\s+/g, ' ').trim()
+          : termEn;
+        candidates.push({
+          term_en: termEn,
+          term_zh: termZh,
+          definition_en: defEn,
+          definition_zh: defZh,
+          ipa: null,
+          pos: null,
+          source_type: src.source_type,
+          source_id: src.source_id,
+          excerpt,
+        });
+      }
+    }
+  } catch (e) {
+    notes.push(`LLM 自动提取不可用（${e instanceof Error ? e.message : '未知错误'}），已只用科目术语表`);
+  }
+
   // 提前加载所有已有词汇的 term_en → id 映射，避免 N+1 查询
   const allVocab = await ports.repositories.vocab.list({ onlyApproved: false, limit: 5000 });
   const existingMap = new Map<string, string>();
   for (const v of allVocab) existingMap.set(v.term_en.toLowerCase(), v.id);
+  const createdThisRun = new Set<string>();
 
-  for (const { source_type, source_id, text } of texts) {
-    for (const hit of findTerms(text, terms)) {
-      const existingId = existingMap.get(hit.term.term_en.toLowerCase());
+  for (const cand of candidates) {
+    const key = cand.term_en.toLowerCase();
+    if (createdThisRun.has(key)) continue;
+    const existingId = existingMap.get(key);
 
-      if (existingId) {
-        // 词汇已存在：追加 source（去重），不跳过
-        const existingSources = await ports.repositories.vocab.listSources(existingId);
-        const alreadyLinked = existingSources.some(
-          (s) => s.source_type === source_type && s.source_id === source_id,
-        );
-        if (!alreadyLinked) {
-          await ports.repositories.vocab.insertSource({
-            id: `vs_${randomHex(8)}`,
-            vocabId: existingId,
-            sourceType: source_type,
-            sourceId: source_id,
-            excerptEn: hit.excerpt,
-          });
-          sourcesAdded++;
-        }
-        skipped++;
-        continue;
+    if (existingId) {
+      // 词汇已存在：追加 source（去重），不跳过
+      const existingSources = await ports.repositories.vocab.listSources(existingId);
+      const alreadyLinked = existingSources.some(
+        (s) => s.source_type === cand.source_type && s.source_id === cand.source_id,
+      );
+      if (!alreadyLinked) {
+        await ports.repositories.vocab.insertSource({
+          id: `vs_${randomHex(8)}`,
+          vocabId: existingId,
+          sourceType: cand.source_type,
+          sourceId: cand.source_id,
+          excerptEn: cand.excerpt,
+        });
+        sourcesAdded++;
       }
-
-      const id = `v_${subject.code}_${randomHex(6)}`;
-      await ports.repositories.vocab.insert({
-        id,
-        termEn: hit.term.term_en,
-        termZh: hit.term.term_zh,
-        ipa: hit.term.ipa ?? null,
-        pos: hit.term.pos ?? null,
-        definitionEn: hit.term.definition_en,
-        definitionZh: hit.term.definition_zh,
-        subjectCode: subject.code,
-        qualification,
-        sourceType: 'auto_extract',
-        translationStatus: 'machine',
-        status: 'pending',
-        audioStatus: 'none',
-        category: null,
-      });
-      await ports.repositories.vocab.insertSource({
-        id: `vs_${randomHex(8)}`,
-        vocabId: id,
-        sourceType: source_type,
-        sourceId: source_id,
-        excerptEn: hit.excerpt,
-      });
-      existingMap.set(hit.term.term_en.toLowerCase(), id);
-      created++;
-      sourcesAdded++;
-      createdTerms.push(hit.term.term_en);
+      skipped++;
+      continue;
     }
+
+    const id = `v_${subject.code}_${randomHex(6)}`;
+    await ports.repositories.vocab.insert({
+      id,
+      termEn: cand.term_en,
+      termZh: cand.term_zh,
+      ipa: cand.ipa,
+      pos: cand.pos,
+      definitionEn: cand.definition_en,
+      definitionZh: cand.definition_zh,
+      subjectCode: subject.code,
+      qualification,
+      sourceType: 'auto_extract',
+      translationStatus: 'machine',
+      status: 'pending',
+      audioStatus: 'none',
+      category: null,
+    });
+    await ports.repositories.vocab.insertSource({
+      id: `vs_${randomHex(8)}`,
+      vocabId: id,
+      sourceType: cand.source_type,
+      sourceId: cand.source_id,
+      excerptEn: cand.excerpt,
+    });
+    existingMap.set(key, id);
+    createdThisRun.add(key);
+    created++;
+    sourcesAdded++;
+    createdTerms.push(cand.term_en);
   }
 
   return ok({
@@ -545,6 +673,8 @@ vocabRoutes.post('/admin/vocab/extract', async (c) => {
     skipped_existing: skipped,
     sources_added: sourcesAdded,
     created_terms: [...new Set(createdTerms)],
+    llm_used: llmUsed,
+    notes: notes.length > 0 ? notes : undefined,
   });
 });
 
@@ -1024,8 +1154,8 @@ vocabRoutes.post('/admin/vocab/import', async (c) => {
       continue;
     }
     seen.add(key);
-    const termZh = typeof item.term_zh === 'string' && item.term_zh.trim() ? item.term_zh.trim().slice(0, 300) : null;
-    const definitionEn = typeof item.definition_en === 'string' && item.definition_en.trim() ? item.definition_en.trim().slice(0, 1000) : null;
+    let termZh = typeof item.term_zh === 'string' && item.term_zh.trim() ? item.term_zh.trim().slice(0, 300) : null;
+    let definitionEn = typeof item.definition_en === 'string' && item.definition_en.trim() ? item.definition_en.trim().slice(0, 1000) : null;
     const definitionZh = typeof item.definition_zh === 'string' && item.definition_zh.trim() ? item.definition_zh.trim().slice(0, 1000) : null;
     const ipa = typeof item.ipa === 'string' && item.ipa.trim() ? item.ipa.trim().slice(0, 120) : null;
     const pos = typeof item.pos === 'string' && item.pos.trim() ? item.pos.trim().slice(0, 40) : null;
@@ -1035,6 +1165,33 @@ vocabRoutes.post('/admin/vocab/import', async (c) => {
       skippedExisting += 1;
       continue;
     }
+
+    // 导入的英文释义 / 中文释义按原文保存，不额外翻译；只在缺失其中一项时用 LLM 补齐
+    const hadZh = Boolean(termZh);
+    if (!termZh || !definitionEn) {
+      try {
+        const messages = [
+          {
+            role: 'system' as const,
+            content: '你是学科术语词典编辑。根据给定的英文术语和已有释义，只补齐缺失的英文释义或中文释义，已有的内容必须原样保留、不得改写。只输出一个 JSON 对象，不要输出其他任何文字：' +
+              '{"term_zh":"中文释义","definition_en":"英文释义"}',
+          },
+          {
+            role: 'user' as const,
+            content: `英文术语：${termEn}\n英文释义：${definitionEn ?? ''}\n中文释义：${termZh ?? ''}\n\n输出 JSON 对象：`,
+          },
+        ];
+        const llmResult = await ports.llm.completeScore({ purpose: 'score', messages, stream: false });
+        if (llmResult.ok && llmResult.content) {
+          const parsed = parseVocabDefinition(llmResult.content);
+          if (!termZh && parsed.zh) termZh = parsed.zh.slice(0, 300);
+          if (!definitionEn && parsed.definitionEn) definitionEn = parsed.definitionEn.slice(0, 1000);
+        }
+      } catch {
+        // LLM 不可用 → 保留缺失，后台人工补
+      }
+    }
+
     const id = `v_${prefix}_${randomHex(6)}`;
     await repo.insert({
       id,
@@ -1047,7 +1204,7 @@ vocabRoutes.post('/admin/vocab/import', async (c) => {
       subjectCode,
       qualification: null,
       sourceType: 'custom_import',
-      translationStatus: termZh ? 'human' : 'machine',
+      translationStatus: hadZh ? 'human' : 'machine',
       status: status === 'approved' ? 'approved' : 'pending',
       audioStatus: 'none',
       category,
