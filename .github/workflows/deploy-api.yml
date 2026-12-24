@@ -53,6 +53,9 @@ jobs:
           SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
 
       - name: Report migration state (info only)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           cd apps/api
           echo "=== migrations list ==="
@@ -69,6 +72,9 @@ jobs:
         # WARNING: deletes all users, exams, questions, attempts...
         # Only runs when RESET_D1 = true or the manual run sets reset_d1 = true.
         if: ${{ env.RESET_D1 == 'true' || inputs.reset_d1 == true }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           cd apps/api
@@ -103,6 +109,9 @@ jobs:
 
       - name: Ensure extra columns exist
         # 兜底：旧库可能跳过了 0012 / 0019 的建列。缺列时补上，已有列则跳过。
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
           cd apps/api
