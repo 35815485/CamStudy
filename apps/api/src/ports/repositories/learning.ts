@@ -236,7 +236,7 @@ export interface VocabRow {
   status: string;
   audio_r2_key: string | null;
   audio_status: string;
-  /** 数据库插入顺序（rowid），仅列表查询返回；用于待审核词条「按单词顺序」排序 */
+  /** 词条原始导入/添加顺序（import_seq，缺省回退 rowid），仅列表查询返回；用于待审核词条「按单词顺序」排序 */
   seq?: number;
   /** 自定义分类（管理后台导入词汇时创建，可空） */
   category?: string | null;
@@ -300,6 +300,7 @@ export interface VocabRepository {
     category?: string;
     q?: string;
     limit: number;
+    offset?: number;
   }): Promise<VocabRow[]>;
   findById(id: string): Promise<VocabRow | null>;
   listSources(vocabId: string): Promise<VocabSourceRow[]>;

@@ -1286,11 +1286,15 @@ async function reviewDraft(draft: DraftItem, action: 'approve' | 'reject'): Prom
 async function loadVocab(): Promise<void> {
   void loadVocabCategories();
   await guard(async () => {
-    const [all, requests] = await Promise.all([
-      api<{ vocab: VocabItem[] }>('/vocab?limit=2000&include_pending=1'),
+    // 待审核词条单独按状态拉取，避免总词条超过 2000 时按导入顺序被截断
+    const [pendingData, approvedData, requests] = await Promise.all([
+      api<{ vocab: VocabItem[] }>('/vocab?limit=2000&include_pending=1&status=pending'),
+      api<{ vocab: VocabItem[] }>('/vocab?limit=2000'),
       api<{ requests: typeof pendingDeleteRequests.value }>('/admin/vocab/delete-requests'),
     ]);
-    allVocab.value = all.vocab ?? [];
+    const merged = new Map<string, VocabItem>();
+    for (const item of [...(pendingData.vocab ?? []), ...(approvedData.vocab ?? [])]) merged.set(item.id, item);
+    allVocab.value = [...merged.values()];
     pendingDeleteRequests.value = requests.requests ?? [];
   });
 }
@@ -1624,10 +1628,12 @@ function sortReviewVocab(items: VocabItem[]): VocabItem[] {
     arr.sort((a, b) => a.term_en.toLowerCase().localeCompare(b.term_en.toLowerCase()));
   } else {
     arr.sort((a, b) => {
-      const sa = a.seq ?? Number.MAX_SAFE_INTEGER;
-      const sb = b.seq ?? Number.MAX_SAFE_INTEGER;
-      if (sa !== sb) return sa - sb;
-      return a.term_en.toLowerCase().localeCompare(b.term_en.toLowerCase());
+      const sa = typeof a.seq === 'number' ? a.seq : null;
+      const sb = typeof b.seq === 'number' ? b.seq : null;
+      if (sa !== null && sb !== null) return sa - sb;
+      if (sa !== null) return -1;
+      if (sb !== null) return 1;
+      return 0;
     });
   }
   return arr;

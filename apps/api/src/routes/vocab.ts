@@ -48,6 +48,7 @@ vocabRoutes.get('/vocab', async (c) => {
     category: query.category,
     q: query.q,
     limit: query.limit ?? 300,
+    offset: query.offset ?? 0,
   });
   // 管理端需要看到词条的出处/例句（提取时写入 vocab_sources），学生端不返回。
   // 一次批量查询全部出处，不能逐条查（条目多时会超过 Worker 单次调用的请求上限）。

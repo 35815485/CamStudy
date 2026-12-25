@@ -70,6 +70,7 @@ interface LoadedBall {
 }
 
 const zumaRoot = ref<HTMLElement | null>(null);
+const zumaStageEl = ref<HTMLElement | null>(null);
 const isFullscreen = ref(false);
 const stageW = ref(0);
 const stageH = ref(0);
@@ -85,6 +86,8 @@ const wave = ref(0);
 const ballCount = ref(0);
 const loaded = ref<LoadedBall | null>(null);
 const nextLoaded = ref<LoadedBall | null>(null);
+/** 鼠标悬停在球上时显示的放大文字（含对应中/英文） */
+const hoverInfo = ref<{ termId: string; kind: Kind; text: string; other: string } | null>(null);
 
 let chain: ChainBall[] = [];
 let shots: Shot[] = [];
@@ -121,8 +124,8 @@ function ballHue(termId: string, kind: Kind): number {
 
 function ballRadius(): number {
   const m = Math.min(stageW.value, stageH.value);
-  // 4 圈轨道需要更小的球，否则圈与圈会重叠
-  return Math.max(12, Math.min(40, Math.round(m / 25)));
+  // 球体放大，让球上的单词/释义更清楚；4 圈轨道仍保持不重叠
+  return Math.max(16, Math.min(52, Math.round(m / 20)));
 }
 
 function spacingPx(): number {
@@ -668,8 +671,8 @@ function layoutTwoLines(
   const l1 = text.slice(0, cut).trim();
   const l2 = text.slice(cut).trim();
   if (!l1 || !l2) return null;
-  const maxW = r * 1.62;
-  let size = Math.max(10, Math.round(r * 0.5));
+  const maxW = r * 1.7;
+  let size = Math.max(11, Math.round(r * 0.56));
   ctx.font = ballFont(size);
   while (size > 9 && (ctx.measureText(l1).width > maxW || ctx.measureText(l2).width > maxW)) {
     size -= 1;
@@ -685,8 +688,8 @@ function layoutBallText(
   text: string,
   r: number,
 ): { lines: string[]; size: number } {
-  const singleMaxW = r * 1.74;
-  let size = Math.max(11, Math.round(r * 0.64));
+  const singleMaxW = r * 1.84;
+  let size = Math.max(12, Math.round(r * 0.72));
   ctx.font = ballFont(size);
   while (size > 8 && ctx.measureText(text).width > singleMaxW) {
     size -= 1;
@@ -769,18 +772,6 @@ function drawBall(
     ctx.strokeText(line, x, ly);
     ctx.fillText(line, x, ly);
   });
-
-  // 类型小标
-  if (r >= 17) {
-    ctx.font = `700 ${Math.max(8, Math.round(r * 0.32))}px system-ui, sans-serif`;
-    ctx.lineWidth = 1.8;
-    ctx.strokeStyle = isEn ? 'rgba(255,247,228,0.75)' : 'rgba(3,16,42,0.85)';
-    ctx.fillStyle = isEn ? 'rgba(70,30,0,0.95)' : 'rgba(255,255,255,0.97)';
-    const tag = isEn ? 'EN' : '中';
-    const ty = y - r * 0.66;
-    ctx.strokeText(tag, x, ty);
-    ctx.fillText(tag, x, ty);
-  }
   ctx.restore();
 }
 
@@ -1123,6 +1114,7 @@ function renderLoop(now: number): void {
   const dt = Math.min(50, Math.max(0, now - lastTime));
   lastTime = now;
   tick(dt);
+  refreshHover();
   const canvas = document.querySelector<HTMLCanvasElement>('#zuma-stage canvas');
   const ctx = canvas?.getContext('2d');
   if (ctx) draw(ctx);
@@ -1151,6 +1143,56 @@ function onCanvasMouse(e: MouseEvent): void {
   aimX = e.clientX - rect.left;
   aimY = e.clientY - rect.top;
   hasPointer = true;
+  const el = zumaStageEl.value;
+  if (el) {
+    el.style.setProperty('--zuma-hover-x', `${aimX}px`);
+    el.style.setProperty('--zuma-hover-y', `${aimY}px`);
+  }
+  refreshHover();
+}
+
+function onCanvasLeave(): void {
+  hasPointer = false;
+  hoverInfo.value = null;
+}
+
+/** 根据鼠标位置找最近的球，更新悬浮放大文字 */
+function refreshHover(): void {
+  if (!hasPointer || !running.value || paused.value || ended.value) {
+    if (hoverInfo.value) hoverInfo.value = null;
+    return;
+  }
+  const r = ballRadius();
+  let best = r * r;
+  let found: { termId: string; kind: Kind; text: string } | null = null;
+  for (const b of chain) {
+    const p = pointAt(b.s);
+    const d = (p.x - aimX) ** 2 + (p.y - aimY) ** 2;
+    if (d <= best) {
+      best = d;
+      found = b;
+    }
+  }
+  for (const sh of shots) {
+    const d = (sh.x - aimX) ** 2 + (sh.y - aimY) ** 2;
+    if (d <= best) {
+      best = d;
+      found = sh;
+    }
+  }
+  if (!found) {
+    if (hoverInfo.value) hoverInfo.value = null;
+    return;
+  }
+  const cur = hoverInfo.value;
+  if (cur && cur.termId === found.termId && cur.kind === found.kind && cur.text === found.text) return;
+  const w = props.words.find((x) => x.id === found!.termId);
+  hoverInfo.value = {
+    termId: found.termId,
+    kind: found.kind,
+    text: found.text,
+    other: w ? (found.kind === 'en' ? zhOf(w) : w.term_en) : '',
+  };
 }
 
 function onCanvasClick(e: MouseEvent): void {
@@ -1261,8 +1303,19 @@ const waveLabel = computed(() => (wave.value > 0 ? `第 ${wave.value} 波` : '-'
       </div>
     </div>
 
-    <div id="zuma-stage" class="zuma-stage" @mousemove="onCanvasMouse" @click="onCanvasClick">
+    <div
+      id="zuma-stage"
+      ref="zumaStageEl"
+      class="zuma-stage"
+      @mousemove="onCanvasMouse"
+      @mouseleave="onCanvasLeave"
+      @click="onCanvasClick"
+    >
       <canvas></canvas>
+      <div v-if="hoverInfo" class="zuma-hover" :class="hoverInfo.kind">
+        <strong>{{ hoverInfo.text }}</strong>
+        <span v-if="hoverInfo.other">{{ hoverInfo.other }}</span>
+      </div>
       <div v-if="words.length < MIN_WORDS" class="zuma-hint">
         <span class="small muted">该科目可用词汇不足（至少需要 {{ MIN_WORDS }} 个词条）</span>
       </div>
@@ -1401,6 +1454,48 @@ const waveLabel = computed(() => (wave.value > 0 ? `第 ${wave.value} 波` : '-'
   min-height: 0;
   aspect-ratio: auto;
   margin-top: 10px;
+}
+
+.zuma-hover {
+  position: absolute;
+  left: var(--zuma-hover-x, 50%);
+  top: var(--zuma-hover-y, 50%);
+  transform: translate(-50%, 16px);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  max-width: min(78%, 520px);
+  padding: 8px 16px;
+  border-radius: 12px;
+  background: rgba(6, 16, 32, 0.92);
+  border: 2px solid #ffb35c;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  text-align: center;
+  line-height: 1.2;
+}
+
+.zuma-hover.zh {
+  border-color: #5fa8ff;
+}
+
+.zuma-hover strong {
+  font-size: 26px;
+  font-weight: 800;
+  color: #ffe1a8;
+  word-break: break-word;
+}
+
+.zuma-hover.zh strong {
+  color: #d6ecff;
+}
+
+.zuma-hover span {
+  font-size: 16px;
+  color: rgba(255, 255, 255, 0.88);
+  word-break: break-word;
 }
 
 .zuma-hint {

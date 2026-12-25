@@ -235,6 +235,7 @@ export const vocabQuerySchema = z.object({
   category: z.string().trim().optional(),
   status: z.enum(['pending', 'approved', 'rejected']).optional(),
   limit: z.coerce.number().int().min(1).max(2000).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
 });
 
 export const vocabStatusSchema = z.object({

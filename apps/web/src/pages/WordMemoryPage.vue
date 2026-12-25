@@ -534,8 +534,16 @@ async function loadTerms(): Promise<void> {
     const param = kind === 'cat'
       ? `category=${encodeURIComponent(value)}`
       : `subject_code=${encodeURIComponent(value)}`;
-    const data = await api<{ vocab: WordItem[] }>(`/vocab?${param}&limit=300`);
-    words.value = (data.vocab ?? []).filter((item) => item.term_en && zhOf(item));
+    // 分页拉取该科目/分类下的全部词条（后端单次上限 2000，这里每页 1000 直到拉完）
+    const PAGE = 1000;
+    const all: WordItem[] = [];
+    for (let offset = 0; ; offset += PAGE) {
+      const data = await api<{ vocab: WordItem[] }>(`/vocab?${param}&limit=${PAGE}&offset=${offset}`);
+      const batch = data.vocab ?? [];
+      all.push(...batch);
+      if (batch.length < PAGE) break;
+    }
+    words.value = all.filter((item) => item.term_en && zhOf(item));
     resetRange();
   } catch (e) {
     words.value = [];

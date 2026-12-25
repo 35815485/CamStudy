@@ -382,6 +382,7 @@ export class D1VocabRepository implements VocabRepository {
     category?: string;
     q?: string;
     limit: number;
+    offset?: number;
   }): Promise<VocabRow[]> {
     const conditions: string[] = [];
     const bindings: unknown[] = [];
@@ -408,10 +409,12 @@ export class D1VocabRepository implements VocabRepository {
       bindings.push(`%${filter.q.toLowerCase()}%`, `%${filter.q}%`);
     }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    // 默认按词条原始导入/添加顺序（import_seq，缺省回退 rowid）返回；审核页再按所选顺序在前端排序
     return allRows<VocabRow>(
       this.db,
-      `SELECT rowid AS seq, * FROM vocabulary ${where} ORDER BY lower(term_en) LIMIT ${filter.limit}`,
-      bindings,
+      `SELECT COALESCE(import_seq, rowid) AS seq, * FROM vocabulary ${where}
+       ORDER BY COALESCE(import_seq, rowid), rowid LIMIT ? OFFSET ?`,
+      [...bindings, filter.limit, filter.offset ?? 0],
     );
   }
 
@@ -566,8 +569,8 @@ export class D1VocabRepository implements VocabRepository {
       await runSql(
         this.db,
         `INSERT INTO vocabulary (id, term_en, term_zh, ipa, pos, definition_en, definition_zh, subject_code, qualification,
-          source_type, translation_status, status, audio_status, category)
-         VALUES (?,?,?,?,?,?,?,?,?, ?, ?, ?, ?, ?)`,
+          source_type, translation_status, status, audio_status, category, import_seq)
+         VALUES (?,?,?,?,?,?,?,?,?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(import_seq), 0) + 1 FROM vocabulary))`,
         [...baseValues, record.category ?? null],
       );
     } catch (error) {
@@ -591,18 +594,29 @@ export class D1VocabRepository implements VocabRepository {
     );
     const existingSet = new Set(existing.map((r) => r.t));
 
+    // 本次导入按传入顺序（即原始文件顺序）重写 import_seq；更新已有词条时也更新，保证审核顺序与最新导入顺序一致
+    let seqBase = 0;
+    try {
+      const maxRow = await firstRow<{ m: number | null }>(
+        this.db,
+        'SELECT MAX(import_seq) AS m FROM vocabulary',
+      );
+      seqBase = Number(maxRow?.m ?? 0) || 0;
+    } catch {
+      // 尚未执行 0022 迁移（缺 import_seq 列）时忽略，回退旧行为
+    }
     const buildStatements = (withCategory: boolean) =>
-      records.map((record) => {
+      records.map((record, index) => {
         const cols = [
           'id', 'term_en', 'term_zh', 'ipa', 'pos', 'definition_en', 'definition_zh', 'subject_code',
           'qualification', 'source_type', 'translation_status', 'status', 'audio_status',
-          ...(withCategory ? ['category'] : []),
+          ...(withCategory ? ['category', 'import_seq'] : []),
         ];
         const values = [
           record.id, record.termEn, record.termZh, record.ipa, record.pos, record.definitionEn,
           record.definitionZh, record.subjectCode, record.qualification, record.sourceType,
           record.translationStatus, record.status, record.audioStatus,
-          ...(withCategory ? [record.category ?? null] : []),
+          ...(withCategory ? [record.category ?? null, seqBase + index + 1] : []),
         ];
         const updates = [
           'term_en = excluded.term_en',
@@ -612,7 +626,7 @@ export class D1VocabRepository implements VocabRepository {
           'definition_en = COALESCE(excluded.definition_en, vocabulary.definition_en)',
           'definition_zh = COALESCE(excluded.definition_zh, vocabulary.definition_zh)',
           'subject_code = COALESCE(excluded.subject_code, vocabulary.subject_code)',
-          ...(withCategory ? ['category = excluded.category'] : []),
+          ...(withCategory ? ['category = excluded.category', 'import_seq = excluded.import_seq'] : []),
           'source_type = excluded.source_type',
           'translation_status = excluded.translation_status',
           'status = excluded.status',
