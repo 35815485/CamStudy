@@ -238,10 +238,15 @@ label.block {
 }
 
 .btn.ghost.danger {
+  background: #fff;
   color: #dc2626;
   border-color: #fecaca;
 }
-.btn.ghost.danger:hover { background: #fef2f2; border-color: #dc2626; }
+.btn.ghost.danger:hover:not(:disabled) {
+  background: #fef2f2;
+  border-color: #dc2626;
+  color: #dc2626;
+}
 
 /* 绿（通过/批量通过）与红（驳回/批量驳回）按钮：页面自定义重复，提到全局供多处复用 */
 .btn.ok {
