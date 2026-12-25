@@ -551,12 +551,16 @@ const buildTabs = [
   { key: 'draft' as const, label: '待审核清单' },
   { key: 'combos' as const, label: '待发布卷组' },
 ];
-/** 科目建档子页签：大纲知识点提取 / 补充知识点提取 / 待发布清单 / 管理知识点 */
-const buildMode = ref<'index' | 'main' | 'import' | 'drafts' | 'loReview' | 'outline'>('main');
+/** 科目建档子页签：大纲知识点提取 / 补充知识点提取 / 管理知识点 */
+const buildMode = ref<'index' | 'main' | 'import' | 'outline'>('main');
+/** 补充知识点提取的子标签：知识点提取 / 待审核清单 */
+const importLoView = ref<'extract' | 'drafts'>('extract');
 const buildUnits = ref<EditableUnit[]>([]);
 /** 大纲知识点清单：单元默认折叠；点击行选中后，用公共按钮编辑/删除 */
 const buildUnitOpen = ref<Record<number, boolean>>({});
 const buildSelected = ref<{ unitIndex: number; loIndex: number | null } | null>(null);
+/** 解析草稿多选删除：已勾选的草稿知识点（键：单元下标:知识点下标） */
+const buildCheckedLos = ref<Record<string, boolean>>({});
 const buildEditing = ref<{ unitIndex: number; loIndex: number | null } | null>(null);
 const outlineCode = ref('0580');
 const outlineUnits = ref<OutlineUnit[]>([]);
@@ -582,9 +586,10 @@ const loRejectProgress = ref<{ done: number; total: number }>({ done: 0, total: 
 /** 待发布清单：可修改的 JSON 文本（按草稿 id） */
 const loPayloadEdit = ref<Record<string, string>>({});
 
-/** 页面打开时，先加载 0580 已发布大纲的顺序和状态 */
+/** 页面打开时，先加载 0580 已发布大纲的顺序和状态，并恢复该科目最近的建档任务 */
 onMounted(() => {
   void loadOutline();
+  void restoreBuildJob();
 });
 
 const paperSubject = ref('9709');
@@ -1087,7 +1092,7 @@ async function submitText(target: 'question' | 'lo' = 'question'): Promise<void>
     await loadDrafts();
     // 解析完直接切到草稿列表，避免看到旧的「0」计数
     if (data.drafts.length > 0) {
-      if (target === 'lo') buildMode.value = 'drafts';
+      if (target === 'lo') importLoView.value = 'drafts';
       else importMode.value = 'drafts';
     }
     return `解析出 ${data.drafts.length} 条草稿（job ${data.job_id}）`;
@@ -1117,7 +1122,7 @@ async function submitUrl(target: 'question' | 'lo' = 'question'): Promise<void> 
     importUrl.value = '';
     await loadDrafts();
     if (data.drafts.length > 0) {
-      if (target === 'lo') buildMode.value = 'drafts';
+      if (target === 'lo') importLoView.value = 'drafts';
       else importMode.value = 'drafts';
     }
     return `从网页解析出 ${data.drafts.length} 条草稿（job ${data.job_id}）`;
@@ -2076,6 +2081,7 @@ async function buildIndex(): Promise<void> {
 
 function syncBuildForm(job: BuildJob): void {
   buildJob.value = job;
+  buildCheckedLos.value = {};
   const draft = job.confirmed ?? job.draft;
   buildVersion.value = draft?.syllabus_version?.version ?? job.syllabus_version ?? '';
   buildExamYears.value = (draft?.syllabus_version?.exam_years ?? []).join(',');
@@ -2100,6 +2106,30 @@ function syncBuildForm(job: BuildJob): void {
   buildUnitOpen.value = {};
   buildSelected.value = null;
   buildEditing.value = null;
+}
+
+/** 恢复当前科目代码最近的建档任务（刷新页面后仍可进入任务状态/待审核清单/待发布卷组） */
+async function restoreBuildJob(): Promise<void> {
+  const code = buildCode.value.trim();
+  buildJob.value = null;
+  buildUnits.value = [];
+  buildCheckedLos.value = {};
+  buildCombos.value = [];
+  buildText.value = '';
+  buildUnitOpen.value = {};
+  buildSelected.value = null;
+  buildEditing.value = null;
+  if (!code) return;
+  try {
+    const data = await api<{ jobs: BuildJob[] }>(`/admin/subjects/build?code=${encodeURIComponent(code)}`);
+    const job = data.jobs?.[0];
+    if (!job) return;
+    syncBuildForm(job);
+    outlineCode.value = job.subject_code;
+    await loadOutline();
+  } catch {
+    // 恢复失败不影响新提取
+  }
 }
 
 function sameBuildRow(
@@ -2150,6 +2180,60 @@ function deleteBuildSelected(): void {
   buildSelected.value = null;
   buildEditing.value = null;
   buildUnitOpen.value = {};
+  buildCheckedLos.value = {};
+}
+
+function buildLosCheckedKey(unitIndex: number, loIndex: number): string {
+  return `${unitIndex}:${loIndex}`;
+}
+
+const buildTotalLoCount = computed(() => buildUnits.value.reduce((sum, unit) => sum + unit.los.length, 0));
+const buildCheckedLoCount = computed(() => {
+  let count = 0;
+  buildUnits.value.forEach((unit, unitIndex) => {
+    unit.los.forEach((_, loIndex) => {
+      if (buildCheckedLos.value[buildLosCheckedKey(unitIndex, loIndex)]) count += 1;
+    });
+  });
+  return count;
+});
+const buildAllLosChecked = computed(() => buildTotalLoCount.value > 0 && buildCheckedLoCount.value === buildTotalLoCount.value);
+
+function toggleBuildLoCheck(unitIndex: number, loIndex: number): void {
+  const key = buildLosCheckedKey(unitIndex, loIndex);
+  buildCheckedLos.value = { ...buildCheckedLos.value, [key]: !buildCheckedLos.value[key] };
+}
+
+function toggleBuildLosSelectAll(): void {
+  if (buildAllLosChecked.value) {
+    buildCheckedLos.value = {};
+    return;
+  }
+  const next: Record<string, boolean> = {};
+  buildUnits.value.forEach((unit, unitIndex) => {
+    unit.los.forEach((_, loIndex) => {
+      next[buildLosCheckedKey(unitIndex, loIndex)] = true;
+    });
+  });
+  buildCheckedLos.value = next;
+}
+
+/** 从解析草稿里移除勾选的知识点（保存并发布时才写入后端） */
+function deleteCheckedBuildLos(): void {
+  if (buildCheckedLoCount.value === 0) return;
+  let removed = 0;
+  buildUnits.value = buildUnits.value.map((unit, unitIndex) => ({
+    ...unit,
+    los: unit.los.filter((_, loIndex) => {
+      const keep = !buildCheckedLos.value[buildLosCheckedKey(unitIndex, loIndex)];
+      if (!keep) removed += 1;
+      return keep;
+    }),
+  }));
+  buildCheckedLos.value = {};
+  buildSelected.value = null;
+  buildEditing.value = null;
+  showToast(`已从草稿移除 ${removed} 个知识点`);
 }
 
 function addBuildUnit(): void {
@@ -3153,8 +3237,6 @@ onMounted(() => {
         <button class="tab" :class="{ active: buildMode === 'index' }" type="button" @click="buildMode = 'index'">代码索引</button>
         <button class="tab" :class="{ active: buildMode === 'main' }" type="button" @click="buildMode = 'main'">大纲知识点提取</button>
         <button class="tab" :class="{ active: buildMode === 'import' }" type="button" @click="buildMode = 'import'">补充知识点提取</button>
-        <button class="tab" :class="{ active: buildMode === 'drafts' }" type="button" @click="buildMode = 'drafts'; loadDrafts()">待审核清单（{{ loDrafts.length }}）</button>
-        <button class="tab" :class="{ active: buildMode === 'loReview' }" type="button" @click="buildMode = 'loReview'; loadOutline()">待审核知识点（{{ outlinePendingCount }}）</button>
         <button class="tab" :class="{ active: buildMode === 'outline' }" type="button" @click="buildMode = 'outline'">管理知识点</button>
       </nav>
       <div class="admin-sub-body">
@@ -3176,7 +3258,7 @@ onMounted(() => {
         <div class="build-main-row">
           <label class="build-combo-field">
             科目代码
-            <select v-model="buildCode" class="input">
+            <select v-model="buildCode" class="input" @change="restoreBuildJob">
               <option v-for="item in subjectOptionsWith(buildCode)" :key="item.code" :value="item.code">{{ item.code }}{{ item.label ? ' · ' + item.label : '' }}</option>
             </select>
           </label>
@@ -3226,12 +3308,14 @@ onMounted(() => {
             <label>考试年份（逗号分隔）<input v-model="buildExamYears" class="input" /></label>
           </div>
           <h3>待审核清单</h3>
-          <p class="small muted">解析结果可以直接增删改；标题留空的单元或知识点会在保存时忽略。已存在的同顺序单元和同编号知识点会更新，不会重复创建。点击单元行或知识点行选中，再用上方按钮编辑或删除。</p>
+          <p class="small muted">解析结果可以直接增删改；标题留空的单元或知识点会在保存时忽略。已存在的同顺序单元和同编号知识点会更新，不会重复创建。点击单元行或知识点行选中，再用上方按钮编辑或删除；勾选知识点前的框可多选，再点「全选」或「删除所选」。</p>
           <div class="btn-row">
             <button class="btn" type="button" @click="addBuildUnit">新增单元</button>
             <button class="btn" type="button" :disabled="!buildSelected" @click="addBuildLo">新增知识点</button>
             <button class="btn" type="button" :disabled="!buildSelected" @click="editBuildSelected">编辑</button>
             <button class="btn ghost danger" type="button" :disabled="!buildSelected" @click="deleteBuildSelected">删除</button>
+            <button class="btn" type="button" :disabled="buildTotalLoCount === 0" @click="toggleBuildLosSelectAll">{{ buildAllLosChecked ? '取消全选' : '全选' }}</button>
+            <button class="btn ghost danger" type="button" :disabled="buildCheckedLoCount === 0" @click="deleteCheckedBuildLos">删除所选（{{ buildCheckedLoCount }}）</button>
           </div>
           <p v-if="buildUnits.length === 0" class="small muted">暂无单元，点「新增单元」添加。</p>
           <div v-for="(unit, unitIndex) in buildUnits" :key="unitIndex" class="build-unit">
@@ -3256,6 +3340,7 @@ onMounted(() => {
               <table class="build-lo-table">
                 <thead>
                   <tr>
+                    <th aria-label="选择"></th>
                     <th>知识点编号</th>
                     <th>标题（英文）</th>
                     <th>标题（中文）</th>
@@ -3269,6 +3354,14 @@ onMounted(() => {
                     :class="{ selected: isBuildSelected(unitIndex, loIndex) }"
                     @click="selectBuildRow(unitIndex, loIndex)"
                   >
+                    <td @click.stop>
+                      <input
+                        type="checkbox"
+                        :checked="!!buildCheckedLos[buildLosCheckedKey(unitIndex, loIndex)]"
+                        :aria-label="`选择草稿知识点 ${lo.code || lo.title_en}`"
+                        @change="toggleBuildLoCheck(unitIndex, loIndex)"
+                      />
+                    </td>
                     <template v-if="isBuildEditing(unitIndex, loIndex)">
                       <td><input v-model="lo.code" class="input" :placeholder="`${buildJob.subject_code}.1.1`" /></td>
                       <td><input v-model="lo.title_en" class="input" /></td>
@@ -3283,7 +3376,7 @@ onMounted(() => {
                     </template>
                   </tr>
                   <tr v-if="unit.los.length === 0">
-                    <td colspan="4" class="small muted">暂无知识点</td>
+                    <td colspan="5" class="small muted">暂无知识点</td>
                   </tr>
                 </tbody>
               </table>
@@ -3291,6 +3384,53 @@ onMounted(() => {
           </div>
           </template>
           <p v-else class="small muted">还没有草稿。在「任务状态」里点「解析 PDF」，再点「生成草稿」。</p>
+
+          <h3 style="margin-top: 20px;">待审核知识点（{{ outlinePendingCount }}）</h3>
+          <p class="small muted">
+            发布后的新知识点默认 pending，只在这里显示。勾选后点「通过所选」，或点「全部通过」，通过后才会进入「管理知识点」并对学生可见。
+          </p>
+          <p v-if="busyFor('build-outline')" class="small card-busy" role="status">{{ busyFor('build-outline') }}</p>
+          <p v-if="lastResult('build-outline')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('build-outline') }">{{ lastResult('build-outline') }}</p>
+          <div class="build-outline-row">
+            <div class="outline-top">
+              <label class="build-combo-field">
+                科目代码
+                <select v-model="outlineCode" class="input">
+                  <option v-for="item in subjectOptionsWith(outlineCode)" :key="item.code" :value="item.code">{{ item.code }}{{ item.label ? ' · ' + item.label : '' }}</option>
+                </select>
+              </label>
+              <button class="btn" type="button" @click="loadOutline">刷新大纲</button>
+            </div>
+            <div class="btn-row outline-actions">
+              <button class="btn" type="button" :disabled="outlinePendingCount === 0" @click="toggleOutlinePendingSelectAll">
+                {{ outlinePendingAllSelected ? '取消全选' : '全选' }}
+              </button>
+              <button class="btn primary" type="button" :disabled="outlinePendingSelectedIds.length === 0 || isActionBusy('outline-approve-selected')" @click="approveSelectedPendingLo">
+                {{ isActionBusy('outline-approve-selected') ? '通过中…' : `通过所选（${outlinePendingSelectedIds.length}）` }}
+              </button>
+              <button class="btn ghost danger" type="button" :disabled="outlinePendingSelectedIds.length === 0 || isActionBusy('outline-pending-delete-selected')" @click="deleteSelectedPendingLo">
+                {{ isActionBusy('outline-pending-delete-selected') ? '删除中…' : `删除所选（${outlinePendingSelectedIds.length}）` }}
+              </button>
+              <button class="btn primary" type="button" :disabled="outlinePendingCount === 0 || isActionBusy('outline-approve-all')" @click="approveAllPendingLo">
+                {{ isActionBusy('outline-approve-all') ? '通过中…' : `全部通过（${outlinePendingCount}）` }}
+              </button>
+            </div>
+          </div>
+          <p v-if="outlinePendingCount === 0" class="muted small">没有待审核知识点。</p>
+          <div v-for="unit in outlinePendingUnits" :key="unit.id" class="draft-item">
+            <div class="small muted">{{ unit.title_en }}<span v-if="unit.title_zh"> · {{ unit.title_zh }}</span></div>
+            <div v-for="lo in unit.los" :key="lo.id" class="draft-item">
+              <div class="btn-row">
+                <input
+                  type="checkbox"
+                  :checked="!!outlinePendingSelected[lo.id]"
+                  :aria-label="`选择知识点 ${lo.code}`"
+                  @change="toggleOutlinePendingSelect(lo.id)"
+                />
+                <span class="small">{{ lo.code }} · {{ lo.title_en }} <span v-if="lo.title_zh" class="muted">/ {{ lo.title_zh }}</span></span>
+              </div>
+            </div>
+          </div>
         </template>
 
         <template v-if="buildTab === 'combos'">
@@ -3327,8 +3467,13 @@ onMounted(() => {
         </template>
 
         <template v-if="buildMode === 'import'">
+          <div class="tabs">
+            <button class="tab" :class="{ active: importLoView === 'extract' }" type="button" @click="importLoView = 'extract'">知识点提取</button>
+            <button class="tab" :class="{ active: importLoView === 'drafts' }" type="button" @click="importLoView = 'drafts'; loadDrafts(); loadImportUnits()">待审核清单（{{ loDrafts.length }}）</button>
+          </div>
+          <template v-if="importLoView === 'extract'">
           <p class="small muted">
-            用来零散补充或修订科目大纲里的单个知识点（LO），不用于整份大纲建档。流程：选科目 → 填网页 URL 点「网页解析」把网页正文填入文本框，或直接粘贴文本（每块之间空一行）→ 点「生成草稿」：每块生成一条待审核草稿，第一行当作英文标题，整块内容当作正文。在「待审核清单」里给每条草稿选「所属单元」、填「知识点编号」（如 0580.1.4），点「通过入库」才会写入科目大纲，「驳回」则丢弃。新写入的知识点默认是 pending，学生看不到，要到「管理知识点」里点「通过」才对页面上线。注意：网页解析只抓网页，不解析 PDF；整份 0580 大纲请用上面的「大纲知识点提取」。
+            用来零散补充或修订科目大纲里的单个知识点（LO），不用于整份大纲建档。流程：选科目 → 填网页 URL 点「网页解析」把网页正文填入文本框，或直接粘贴文本（每块之间空一行）→ 点「生成草稿」：每块生成一条待审核草稿，第一行当作英文标题，整块内容当作正文。在下方「待审核清单」标签里给每条草稿选「所属单元」、填「知识点编号」（如 0580.1.4），点「通过入库」才会写入科目大纲，「驳回」则丢弃。新写入的知识点默认是 pending，学生看不到，要到「管理知识点」里点「通过」才对页面上线。注意：网页解析只抓网页，不解析 PDF；整份 0580 大纲请用上面的「大纲知识点提取」。
           </p>
           <div class="build-import-row">
             <label class="build-combo-field">
@@ -3350,9 +3495,9 @@ onMounted(() => {
             文本内容
             <textarea v-model="importText" class="input textarea big" placeholder="知识点编号 / 标题 / 正文" />
           </label>
-        </template>
+          </template>
 
-        <template v-if="buildMode === 'drafts'">
+          <template v-if="importLoView === 'drafts'">
           <p v-if="loDrafts.length === 0" class="muted small">暂无待发布草稿。</p>
           <template v-else>
             <p class="small muted">按 job 分组，默认折叠；点组标题展开后，勾选前面的框多选，再点「通过所选」或「删除所选」。</p>
@@ -3425,61 +3570,14 @@ onMounted(() => {
               </template>
             </div>
           </template>
-        </template>
-
-        <template v-if="buildMode === 'loReview'">
-        <p v-if="busyFor('build-outline')" class="small card-busy" role="status">{{ busyFor('build-outline') }}</p>
-        <p v-if="lastResult('build-outline')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('build-outline') }">{{ lastResult('build-outline') }}</p>
-        <p class="small muted">
-          发布后的新知识点默认 pending，只在这里显示。勾选后点「通过所选」，或点「全部通过」，通过后才会进入「管理知识点」并对学生可见。
-        </p>
-        <div class="build-outline-row">
-          <div class="outline-top">
-            <label class="build-combo-field">
-              科目代码
-              <select v-model="outlineCode" class="input">
-                <option v-for="item in subjectOptionsWith(outlineCode)" :key="item.code" :value="item.code">{{ item.code }}{{ item.label ? ' · ' + item.label : '' }}</option>
-              </select>
-            </label>
-            <button class="btn" type="button" @click="loadOutline">刷新大纲</button>
-          </div>
-          <div class="btn-row outline-actions">
-            <button class="btn" type="button" :disabled="outlinePendingCount === 0" @click="toggleOutlinePendingSelectAll">
-              {{ outlinePendingAllSelected ? '取消全选' : '全选' }}
-            </button>
-            <button class="btn primary" type="button" :disabled="outlinePendingSelectedIds.length === 0 || isActionBusy('outline-approve-selected')" @click="approveSelectedPendingLo">
-              {{ isActionBusy('outline-approve-selected') ? '通过中…' : `通过所选（${outlinePendingSelectedIds.length}）` }}
-            </button>
-            <button class="btn ghost danger" type="button" :disabled="outlinePendingSelectedIds.length === 0 || isActionBusy('outline-pending-delete-selected')" @click="deleteSelectedPendingLo">
-              {{ isActionBusy('outline-pending-delete-selected') ? '删除中…' : `删除所选（${outlinePendingSelectedIds.length}）` }}
-            </button>
-            <button class="btn primary" type="button" :disabled="outlinePendingCount === 0 || isActionBusy('outline-approve-all')" @click="approveAllPendingLo">
-              {{ isActionBusy('outline-approve-all') ? '通过中…' : `全部通过（${outlinePendingCount}）` }}
-            </button>
-          </div>
-        </div>
-        <p v-if="outlinePendingCount === 0" class="muted small">没有待审核知识点。</p>
-        <div v-for="unit in outlinePendingUnits" :key="unit.id" class="draft-item">
-          <div class="small muted">{{ unit.title_en }}<span v-if="unit.title_zh"> · {{ unit.title_zh }}</span></div>
-          <div v-for="lo in unit.los" :key="lo.id" class="draft-item">
-            <div class="btn-row">
-              <input
-                type="checkbox"
-                :checked="!!outlinePendingSelected[lo.id]"
-                :aria-label="`选择知识点 ${lo.code}`"
-                @change="toggleOutlinePendingSelect(lo.id)"
-              />
-              <span class="small">{{ lo.code }} · {{ lo.title_en }} <span v-if="lo.title_zh" class="muted">/ {{ lo.title_zh }}</span></span>
-            </div>
-          </div>
-        </div>
+          </template>
         </template>
 
         <template v-if="buildMode === 'outline'">
         <p v-if="busyFor('build-outline')" class="small card-busy" role="status">{{ busyFor('build-outline') }}</p>
         <p v-if="lastResult('build-outline')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('build-outline') }">{{ lastResult('build-outline') }}</p>
         <p class="small muted">
-          只显示已通过（approved）的知识点；待审核知识点请到「待审核知识点」里通过。
+          只显示已通过（approved）的知识点；待审核知识点请在「大纲知识点提取 → 待审核清单」里通过。
         </p>
         <div class="build-outline-row">
           <div class="outline-top">
