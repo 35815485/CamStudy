@@ -3007,6 +3007,7 @@ onMounted(() => {
               </select>
             </label>
             <button class="btn ghost" type="button" @click="loadQuestions">刷新</button>
+            <div class="toolbar-break" aria-hidden="true"></div>
             <button class="btn" type="button" :disabled="questionSubjectTotal() === 0" @click="toggleQuestionSubjectSelectAll">
               {{ questionSubjectAllSelected() ? '取消全选' : '全选' }}
             </button>
@@ -3064,6 +3065,7 @@ onMounted(() => {
             </select>
           </label>
           <button class="btn ghost" type="button" @click="loadQuestions">刷新</button>
+          <div class="toolbar-break" aria-hidden="true"></div>
           <button class="btn" type="button" :disabled="manageQuestionsFiltered().length === 0" @click="toggleManageQuestionSelectAll">
             {{ manageQuestionAllSelected() ? '取消全选' : '全选' }}
           </button>
@@ -3410,14 +3412,16 @@ onMounted(() => {
           发布后的新知识点默认 pending，只在这里显示。勾选后点「通过所选」，或点「全部通过」，通过后才会进入「管理知识点」并对学生可见。
         </p>
         <div class="build-outline-row">
-          <label class="build-combo-field">
-            科目代码
-            <select v-model="outlineCode" class="input">
-              <option v-for="item in subjectOptionsWith(outlineCode)" :key="item.code" :value="item.code">{{ item.code }}{{ item.label ? ' · ' + item.label : '' }}</option>
-            </select>
-          </label>
-          <div class="btn-row outline-actions">
+          <div class="outline-top">
+            <label class="build-combo-field">
+              科目代码
+              <select v-model="outlineCode" class="input">
+                <option v-for="item in subjectOptionsWith(outlineCode)" :key="item.code" :value="item.code">{{ item.code }}{{ item.label ? ' · ' + item.label : '' }}</option>
+              </select>
+            </label>
             <button class="btn" type="button" @click="loadOutline">刷新大纲</button>
+          </div>
+          <div class="btn-row outline-actions">
             <button class="btn" type="button" :disabled="outlinePendingCount === 0" @click="toggleOutlinePendingSelectAll">
               {{ outlinePendingAllSelected ? '取消全选' : '全选' }}
             </button>
@@ -3456,14 +3460,16 @@ onMounted(() => {
           只显示已通过（approved）的知识点；待审核知识点请到「待审核知识点」里通过。
         </p>
         <div class="build-outline-row">
-          <label class="build-combo-field">
-            科目代码
-            <select v-model="outlineCode" class="input">
-              <option v-for="item in subjectOptionsWith(outlineCode)" :key="item.code" :value="item.code">{{ item.code }}{{ item.label ? ' · ' + item.label : '' }}</option>
-            </select>
-          </label>
-          <div class="btn-row outline-actions">
+          <div class="outline-top">
+            <label class="build-combo-field">
+              科目代码
+              <select v-model="outlineCode" class="input">
+                <option v-for="item in subjectOptionsWith(outlineCode)" :key="item.code" :value="item.code">{{ item.code }}{{ item.label ? ' · ' + item.label : '' }}</option>
+              </select>
+            </label>
             <button class="btn" type="button" @click="loadOutline">刷新大纲</button>
+          </div>
+          <div class="btn-row outline-actions">
             <button class="btn" type="button" :disabled="outlineUnits.length === 0" @click="toggleOutlineSelectAll">
               {{ outlineAllSelected ? '取消全选' : '全选' }}
             </button>
@@ -3724,6 +3730,7 @@ onMounted(() => {
               </select>
             </label>
             <button class="btn ghost" type="button" @click="loadVocab">刷新</button>
+            <div class="toolbar-break" aria-hidden="true"></div>
             <button class="btn" type="button" :disabled="filterByVocabSubject(group.pending, vocabTab).length === 0" @click="toggleSubjectVocabSelectAll(group.pending, vocabTab)">
               {{ filterByVocabSubject(group.pending, vocabTab).length > 0 && filterByVocabSubject(group.pending, vocabTab).every((it) => vocabSelected[it.id]) ? '取消全选' : '全选' }}
             </button>
@@ -3791,6 +3798,7 @@ onMounted(() => {
               </select>
             </label>
             <button class="btn ghost" type="button" @click="loadVocab">刷新</button>
+            <div class="toolbar-break" aria-hidden="true"></div>
             <button class="btn" type="button" :disabled="visibleVocab(group.items, vocabTab).length === 0" @click="toggleVocabSelectAll(visibleVocab(group.items, vocabTab))">
               {{ vocabAllSelectedFor(visibleVocab(group.items, vocabTab)) ? '取消全选' : '全选' }}
             </button>
@@ -3862,6 +3870,7 @@ onMounted(() => {
               </select>
             </label>
             <button class="btn ghost" type="button" @click="loadVocab">刷新</button>
+            <div class="toolbar-break" aria-hidden="true"></div>
             <button class="btn" type="button" :disabled="filterRequestsBySubject(group.requests, vocabTab).length === 0" @click="toggleSubjectDeleteRequestSelectAll(group.requests, vocabTab)">
               {{ deleteRequestAllSelectedFor(filterRequestsBySubject(group.requests, vocabTab)) ? '取消全选' : '全选' }}
             </button>
@@ -4196,6 +4205,13 @@ onMounted(() => {
   white-space: nowrap;
 }
 
+/* 强制换行：下拉框 + 刷新按钮留在第一行，其余批量按钮换到下一行 */
+.toolbar-break {
+  flex-basis: 100%;
+  height: 0;
+  margin: -8px 0 0;
+}
+
 .manage-status {
   width: 140px;
   flex: 0 0 auto;
@@ -4333,10 +4349,18 @@ onMounted(() => {
 
 .build-outline-row {
   display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  margin: 10px 0;
+}
+
+/* 科目下拉 + 刷新大纲按钮在第一行 */
+.outline-top {
+  display: flex;
   align-items: flex-end;
   gap: 10px;
   flex-wrap: wrap;
-  margin: 10px 0;
 }
 
 .build-outline-row .build-combo-field {
