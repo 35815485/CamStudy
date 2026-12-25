@@ -427,6 +427,29 @@ export class D1VocabRepository implements VocabRepository {
     );
   }
 
+  async listSourcesByVocabIds(vocabIds: string[]): Promise<Map<string, VocabSourceRow[]>> {
+    const map = new Map<string, VocabSourceRow[]>();
+    if (vocabIds.length === 0) return map;
+    // 每批 80 个 id，控制单条 SQL 的绑定参数数量，也控制 Worker 内的查询次数
+    const CHUNK = 80;
+    for (let i = 0; i < vocabIds.length; i += CHUNK) {
+      const chunk = vocabIds.slice(i, i + CHUNK);
+      const placeholders = chunk.map(() => '?').join(',');
+      const rows = await allRows<VocabSourceRow & { vocab_id: string }>(
+        this.db,
+        `SELECT vocab_id, source_type, source_id, excerpt_en, excerpt_zh FROM vocab_sources WHERE vocab_id IN (${placeholders})`,
+        chunk,
+      );
+      for (const row of rows) {
+        const { vocab_id, ...source } = row;
+        const list = map.get(vocab_id) ?? [];
+        list.push(source);
+        map.set(vocab_id, list);
+      }
+    }
+    return map;
+  }
+
   async listCategories(onlyApproved = false): Promise<string[]> {
     const rows = await allRows<{ category: string }>(
       this.db,

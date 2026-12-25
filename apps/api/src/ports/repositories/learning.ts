@@ -301,6 +301,8 @@ export interface VocabRepository {
   }): Promise<VocabRow[]>;
   findById(id: string): Promise<VocabRow | null>;
   listSources(vocabId: string): Promise<VocabSourceRow[]>;
+  /** 批量取多条词条的出处/例句，按 vocab_id 分组（避免逐条查询触发 Worker 请求上限） */
+  listSourcesByVocabIds(vocabIds: string[]): Promise<Map<string, VocabSourceRow[]>>;
   /** 已有自定义分类列表（去重）；onlyApproved=true 时只统计已通过词条 */
   listCategories(onlyApproved?: boolean): Promise<string[]>;
   findAudioMeta(id: string): Promise<{ status: string; audio_r2_key: string | null } | null>;

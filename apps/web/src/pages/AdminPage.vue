@@ -3508,6 +3508,14 @@ onMounted(() => {
                 <option value="approved">直接通过（approved，学生可见）</option>
               </select>
             </label>
+            <label>
+              字段分隔符（英文词 / 英文释义 / 中文释义之间）
+              <input v-model="vocabImportFieldSep" class="input" placeholder="@" aria-label="字段分隔符" />
+            </label>
+            <label>
+              每条结尾分隔符
+              <input v-model="vocabImportRecordSep" class="input" placeholder="<br>" aria-label="每条结尾分隔符" />
+            </label>
           </div>
           <div v-if="vocabCategories.length > 0 || vocabUncategorizedCount > 0" class="vocab-category-manage">
             <p class="small muted">已有分类（可改名，改名后该分类下全部词条同步更新）：</p>
@@ -3538,16 +3546,6 @@ onMounted(() => {
                 @click="renameVocabCategory(cat)"
               >{{ isActionBusy(`vocab-cat-${cat}`) ? '改名中…' : '改名' }}</button>
             </div>
-          </div>
-          <div class="btn-row">
-            <label class="block">
-              字段分隔符（英文词 / 英文释义 / 中文释义之间）
-              <input v-model="vocabImportFieldSep" class="input inline" placeholder="@" aria-label="字段分隔符" />
-            </label>
-            <label class="block">
-              每条结尾分隔符
-              <input v-model="vocabImportRecordSep" class="input inline" placeholder="<br>" aria-label="每条结尾分隔符" />
-            </label>
           </div>
           <label class="block">
             词条文本（每条用「每条结尾分隔符」分开，默认 &lt;br&gt; 或换行；每条内用「字段分隔符」分开，默认 @：英文词@英文释义@中文释义；也兼容 英文：英文释义/中文释义；或 英文,中文释义）

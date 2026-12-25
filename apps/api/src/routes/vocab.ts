@@ -46,11 +46,11 @@ vocabRoutes.get('/vocab', async (c) => {
     q: query.q,
     limit: query.limit ?? 300,
   });
-  // 管理端需要看到词条的出处/例句（提取时写入 vocab_sources），学生端不返回
-  const vocab = await Promise.all(
-    rows.map(async (row) =>
-      isStaff ? { ...mapVocab(row), sources: await repo.listSources(row.id) } : mapVocab(row),
-    ),
+  // 管理端需要看到词条的出处/例句（提取时写入 vocab_sources），学生端不返回。
+  // 一次批量查询全部出处，不能逐条查（条目多时会超过 Worker 单次调用的请求上限）。
+  const sourceMap = isStaff ? await repo.listSourcesByVocabIds(rows.map((row) => row.id)) : null;
+  const vocab = rows.map((row) =>
+    sourceMap ? { ...mapVocab(row), sources: sourceMap.get(row.id) ?? [] } : mapVocab(row),
   );
   return ok({ vocab, total: rows.length });
 });
