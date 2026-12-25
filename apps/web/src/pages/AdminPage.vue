@@ -989,6 +989,12 @@ function toggleManageQuestionSelectAll(): void {
 function manageQuestionSelectedCount(): number {
   return manageQuestionsFiltered().filter((q) => manageSelected.value[q.id]).length;
 }
+/** 公共「编辑」按钮：只选中 1 道题时进入编辑 */
+function editSelectedManageQuestion(): void {
+  const list = manageQuestionsFiltered().filter((q) => manageSelected.value[q.id]);
+  if (list.length !== 1) return;
+  startEditQuestion(list[0]);
+}
 async function removeQuestion(id: string): Promise<void> {
   await withActionBusy(`q-del-${id}`, async () => {
     error.value = '';
@@ -1569,6 +1575,13 @@ function toggleVocabSelectAll(list: VocabItem[]): void {
   const next: Record<string, boolean> = {};
   for (const item of list) next[item.id] = true;
   vocabSelected.value = next;
+}
+/** 公共「编辑」按钮：只选中 1 个词条时进入编辑 */
+function editSelectedVocab(list: VocabItem[]): void {
+  const ids = vocabSelectedIdsFor(list);
+  if (ids.length !== 1) return;
+  const item = list.find((it) => it.id === ids[0]);
+  if (item) startEditVocab(item);
 }
 
 /** 词汇管理各卡片的筛选值：'all' / 'subject:代码' / 'category:分类名' */
@@ -2155,6 +2168,14 @@ async function reloadOutline(): Promise<void> {
     for (const lo of unit.los) if (outlineSelected.value[lo.id]) alive[lo.id] = true;
   }
   outlineSelected.value = alive;
+  // 待审核知识点勾选也只保留仍存在的
+  const alivePending: Record<string, boolean> = {};
+  for (const unit of outlineUnits.value) {
+    for (const lo of unit.los) {
+      if (lo.status !== 'approved' && outlinePendingSelected.value[lo.id]) alivePending[lo.id] = true;
+    }
+  }
+  outlinePendingSelected.value = alivePending;
 }
 
 async function loadOutline(): Promise<void> {
@@ -2297,6 +2318,67 @@ function toggleOutlineSelectAll(): void {
   for (const unit of outlineUnits.value) nextUnit[unit.id] = true;
   outlineSelected.value = nextLo;
   outlineSelectedUnits.value = nextUnit;
+}
+
+/** 待审核知识点勾选（与「管理知识点」的勾选分开） */
+const outlinePendingSelected = ref<Record<string, boolean>>({});
+function toggleOutlinePendingSelect(id: string): void {
+  outlinePendingSelected.value = { ...outlinePendingSelected.value, [id]: !outlinePendingSelected.value[id] };
+}
+const outlinePendingSelectedIds = computed(() =>
+  outlinePendingUnits.value.flatMap((u) => u.los).filter((lo) => outlinePendingSelected.value[lo.id]).map((lo) => lo.id),
+);
+const outlinePendingAllSelected = computed(() =>
+  outlinePendingCount.value > 0 && outlinePendingSelectedIds.value.length === outlinePendingCount.value,
+);
+function toggleOutlinePendingSelectAll(): void {
+  if (outlinePendingAllSelected.value) {
+    outlinePendingSelected.value = {};
+    return;
+  }
+  const next: Record<string, boolean> = {};
+  for (const u of outlinePendingUnits.value) for (const lo of u.los) next[lo.id] = true;
+  outlinePendingSelected.value = next;
+}
+async function approveSelectedPendingLo(): Promise<void> {
+  const ids = outlinePendingSelectedIds.value;
+  if (ids.length === 0) return;
+  await withActionBusy('outline-approve-selected', async () => {
+    let done = 0;
+    let failed = 0;
+    for (const id of ids) {
+      try {
+        await api(`/admin/los/${id}/status`, { method: 'PATCH', json: { status: 'approved' } });
+        done += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    outlinePendingSelected.value = {};
+    await reloadOutline();
+    if (failed > 0) showToast(`已通过 ${done} 个知识点，${failed} 个失败。`, 'error');
+    else showToast(`已通过 ${done} 个知识点。`);
+  });
+}
+async function deleteSelectedPendingLo(): Promise<void> {
+  const ids = outlinePendingSelectedIds.value;
+  if (ids.length === 0) return;
+  await withActionBusy('outline-pending-delete-selected', async () => {
+    let done = 0;
+    let failed = 0;
+    for (const id of ids) {
+      try {
+        await api(`/admin/los/${id}`, { method: 'DELETE' });
+        done += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+    outlinePendingSelected.value = {};
+    await reloadOutline();
+    if (failed > 0) showToast(`已删除 ${done} 个，${failed} 个删除失败。`, 'error');
+    else showToast(`已删除 ${done} 个。`);
+  });
 }
 
 /** 多选删除：逐个删除勾选的单元（连同其下知识点）和知识点，不弹 msgbox，结果用 toast 提示 */
@@ -2963,10 +3045,6 @@ onMounted(() => {
                 </div>
                 <p class="small">{{ question.stem_en }}</p>
                 <p class="small muted">{{ question.stem_zh }}</p>
-                <div class="btn-row">
-                  <button class="btn primary" type="button" @click="reviewQuestion(question.id, 'approved')">通过</button>
-                  <button class="btn ghost" type="button" @click="reviewQuestion(question.id, 'rejected')">驳回</button>
-                </div>
               </div>
             </template>
           </div>
@@ -2989,6 +3067,7 @@ onMounted(() => {
           <button class="btn" type="button" :disabled="manageQuestionsFiltered().length === 0" @click="toggleManageQuestionSelectAll">
             {{ manageQuestionAllSelected() ? '取消全选' : '全选' }}
           </button>
+          <button class="btn" type="button" :disabled="manageQuestionSelectedCount() !== 1" title="勾选 1 道题后可编辑" @click="editSelectedManageQuestion">编辑所选</button>
           <button class="btn ghost danger" type="button" :disabled="manageQuestionSelectedCount() === 0 || isActionBusy('q-delete-selected')" @click="removeSelectedQuestions">
             {{ isActionBusy('q-delete-selected') ? '删除中…' : `删除所选（${manageQuestionSelectedCount()}）` }}
           </button>
@@ -3006,12 +3085,6 @@ onMounted(() => {
           </div>
           <p class="small">{{ question.stem_en }}</p>
           <p class="small muted">{{ question.stem_zh }}</p>
-          <div class="btn-row">
-            <button class="btn ghost" type="button" @click="startEditQuestion(question)">编辑</button>
-            <button class="btn ghost danger" type="button" :disabled="isActionBusy(`q-del-${question.id}`)" @click="removeQuestion(question.id)">
-              {{ isActionBusy(`q-del-${question.id}`) ? '删除中…' : '删除' }}
-            </button>
-          </div>
           <div v-if="editingQuestionId === question.id" class="card vocab-edit">
             <div class="form-grid">
               <label>资格<input v-model="editQuestion.qualification" class="input" /></label>
@@ -3334,7 +3407,7 @@ onMounted(() => {
         <p v-if="busyFor('build-outline')" class="small card-busy" role="status">{{ busyFor('build-outline') }}</p>
         <p v-if="lastResult('build-outline')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('build-outline') }">{{ lastResult('build-outline') }}</p>
         <p class="small muted">
-          发布后的新知识点默认 pending，只在这里显示。逐个点「通过」或点「全部通过」后，才会进入「管理知识点」并对学生可见。
+          发布后的新知识点默认 pending，只在这里显示。勾选后点「通过所选」，或点「全部通过」，通过后才会进入「管理知识点」并对学生可见。
         </p>
         <div class="build-outline-row">
           <label class="build-combo-field">
@@ -3345,6 +3418,15 @@ onMounted(() => {
           </label>
           <div class="btn-row outline-actions">
             <button class="btn" type="button" @click="loadOutline">刷新大纲</button>
+            <button class="btn" type="button" :disabled="outlinePendingCount === 0" @click="toggleOutlinePendingSelectAll">
+              {{ outlinePendingAllSelected ? '取消全选' : '全选' }}
+            </button>
+            <button class="btn primary" type="button" :disabled="outlinePendingSelectedIds.length === 0 || isActionBusy('outline-approve-selected')" @click="approveSelectedPendingLo">
+              {{ isActionBusy('outline-approve-selected') ? '通过中…' : `通过所选（${outlinePendingSelectedIds.length}）` }}
+            </button>
+            <button class="btn ghost danger" type="button" :disabled="outlinePendingSelectedIds.length === 0 || isActionBusy('outline-pending-delete-selected')" @click="deleteSelectedPendingLo">
+              {{ isActionBusy('outline-pending-delete-selected') ? '删除中…' : `删除所选（${outlinePendingSelectedIds.length}）` }}
+            </button>
             <button class="btn primary" type="button" :disabled="outlinePendingCount === 0 || isActionBusy('outline-approve-all')" @click="approveAllPendingLo">
               {{ isActionBusy('outline-approve-all') ? '通过中…' : `全部通过（${outlinePendingCount}）` }}
             </button>
@@ -3355,8 +3437,13 @@ onMounted(() => {
           <div class="small muted">{{ unit.title_en }}<span v-if="unit.title_zh"> · {{ unit.title_zh }}</span></div>
           <div v-for="lo in unit.los" :key="lo.id" class="draft-item">
             <div class="btn-row">
+              <input
+                type="checkbox"
+                :checked="!!outlinePendingSelected[lo.id]"
+                :aria-label="`选择知识点 ${lo.code}`"
+                @change="toggleOutlinePendingSelect(lo.id)"
+              />
               <span class="small">{{ lo.code }} · {{ lo.title_en }} <span v-if="lo.title_zh" class="muted">/ {{ lo.title_zh }}</span></span>
-              <button class="btn primary" type="button" :disabled="isActionBusy(`lo-approve-${lo.id}`)" @click="approveLo(lo.id)">通过</button>
             </div>
           </div>
         </div>
@@ -3431,7 +3518,6 @@ onMounted(() => {
                 <span v-if="lo.title_zh" class="muted"> / {{ lo.title_zh }}</span>
                 <span v-if="lo.status !== 'approved'" class="badge warn">{{ lo.status }}</span>
               </span>
-              <button v-if="lo.status !== 'approved'" class="btn primary" type="button" @click="approveLo(lo.id)">通过</button>
             </div>
             <div v-if="outlineEditingId === lo.id" class="card">
               <div class="form-grid">
@@ -3641,6 +3727,7 @@ onMounted(() => {
             <button class="btn" type="button" :disabled="filterByVocabSubject(group.pending, vocabTab).length === 0" @click="toggleSubjectVocabSelectAll(group.pending, vocabTab)">
               {{ filterByVocabSubject(group.pending, vocabTab).length > 0 && filterByVocabSubject(group.pending, vocabTab).every((it) => vocabSelected[it.id]) ? '取消全选' : '全选' }}
             </button>
+            <button class="btn" type="button" :disabled="vocabSelectedIdsFor(filterByVocabSubject(group.pending, vocabTab)).length !== 1" title="勾选 1 个词条后可编辑" @click="editSelectedVocab(filterByVocabSubject(group.pending, vocabTab))">编辑所选</button>
             <button class="btn primary" type="button" :disabled="vocabSelectedIdsFor(filterByVocabSubject(group.pending, vocabTab)).length === 0 || isActionBusy('vocab-approve-selected')" @click="approveSelectedVocab(filterByVocabSubject(group.pending, vocabTab))">
               {{ isActionBusy('vocab-approve-selected') ? '校对中…' : `校对所选（${vocabSelectedIdsFor(filterByVocabSubject(group.pending, vocabTab)).length}）` }}
             </button>
@@ -3667,13 +3754,6 @@ onMounted(() => {
               <ul v-if="item.sources?.length" class="small muted vocab-examples">
                 <li v-for="(src, i) in item.sources" :key="i">〔{{ src.source_type }}〕{{ src.excerpt_en }}</li>
               </ul>
-              <div class="btn-row">
-                <button class="btn primary" type="button" :disabled="isActionBusy(`vocab-status-${item.id}`)" @click="setVocabStatus(item, 'approved')">校对</button>
-                <button class="btn ghost" type="button" @click="startEditVocab(item)">编辑</button>
-                <button class="btn ghost danger" type="button" :disabled="isActionBusy(`vocab-del-${item.id}`)" @click="deleteVocabItem(item)">
-                  {{ isActionBusy(`vocab-del-${item.id}`) ? '删除中…' : '删除' }}
-                </button>
-              </div>
               <div v-if="editingVocabId === item.id" class="card vocab-edit">
                 <div class="form-grid">
                   <label>英文词<input v-model="vocabEdit.term_en" class="input" /></label>
@@ -3714,6 +3794,7 @@ onMounted(() => {
             <button class="btn" type="button" :disabled="visibleVocab(group.items, vocabTab).length === 0" @click="toggleVocabSelectAll(visibleVocab(group.items, vocabTab))">
               {{ vocabAllSelectedFor(visibleVocab(group.items, vocabTab)) ? '取消全选' : '全选' }}
             </button>
+            <button class="btn" type="button" :disabled="vocabSelectedIdsFor(filterByVocabSubject(group.items, vocabTab)).length !== 1" title="勾选 1 个词条后可编辑" @click="editSelectedVocab(filterByVocabSubject(group.items, vocabTab))">编辑所选</button>
             <button class="btn" type="button" title="调用 LLM 只补全缺少的中文释义、英文释义和中文解释，已有内容不改写" :disabled="vocabSelectedIdsFor(visibleVocab(group.items, vocabTab)).length === 0 || isActionBusy('vocab-complete-selected')" @click="completeSelectedVocab(visibleVocab(group.items, vocabTab))">
               {{ isActionBusy('vocab-complete-selected') ? '补全中…' : `LLM 补全所选（${vocabSelectedIdsFor(visibleVocab(group.items, vocabTab)).length}）` }}
             </button>
@@ -3746,12 +3827,6 @@ onMounted(() => {
                 <strong>{{ item.term_en }}</strong> · {{ item.term_zh ?? '（无中文）' }}
                 <span v-if="item.definition_zh" class="muted"> · {{ item.definition_zh }}</span>
               </p>
-              <div class="btn-row">
-                <button class="btn ghost" type="button" @click="startEditVocab(item)">编辑</button>
-                <button class="btn ghost danger" type="button" :disabled="isActionBusy(`vocab-del-${item.id}`)" @click="deleteVocabItem(item)">
-                  {{ isActionBusy(`vocab-del-${item.id}`) ? '删除中…' : '删除' }}
-                </button>
-              </div>
               <div v-if="editingVocabId === item.id && item.status !== 'pending'" class="card vocab-edit">
                 <div class="form-grid">
                   <label>英文词<input v-model="vocabEdit.term_en" class="input" /></label>
