@@ -12,6 +12,8 @@ syllabusRoutes.get('/subjects/:id/syllabus', async (c) => {
   const ports = c.get('ports');
   const user = await getSessionUser(c);
   const isStaff = user?.role === 'admin' || user?.role === 'tutor';
+  // 学生端/词汇表只显示已通过（approved）的知识点；管理端需要看全部时用 /admin/subjects/:code/syllabus
+  const includePending = isStaff && new URL(c.req.url).searchParams.get('include_pending') === '1';
   const subject = await ports.repositories.subjects.findDetailByIdOrCode(c.req.param('id'));
   if (!subject) throw new ApiError('NOT_FOUND', '科目不存在');
 
@@ -20,7 +22,7 @@ syllabusRoutes.get('/subjects/:id/syllabus', async (c) => {
 
   const units = [];
   for (const unit of unitRows) {
-    const loRows = await ports.repositories.syllabus.listLearningOutcomes(unit.id, { onlyApproved: !isStaff });
+    const loRows = await ports.repositories.syllabus.listLearningOutcomes(unit.id, { onlyApproved: !includePending });
     units.push({
       id: unit.id,
       syllabus_version_id: unit.syllabus_version_id,

@@ -38,8 +38,10 @@ vocabRoutes.get('/vocab', async (c) => {
   const query = parseQuery(params, vocabQuerySchema);
 
   const repo = c.get('ports').repositories.vocab;
+  // 默认只返回已通过（approved）的词条；管理后台需要看待审核词条时显式传 include_pending=1
+  const includePending = isStaff && (params.include_pending === '1' || params.include_pending === 'true');
   const rows = await repo.list({
-    onlyApproved: !isStaff,
+    onlyApproved: !includePending,
     status: query.status,
     subjectCode: query.subject_code,
     category: query.category,

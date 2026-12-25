@@ -550,7 +550,7 @@ const buildTabs = [
   { key: 'combos' as const, label: '待发布卷组' },
 ];
 /** 科目建档子页签：大纲知识点提取 / 补充知识点提取 / 待发布清单 / 管理知识点 */
-const buildMode = ref<'index' | 'main' | 'import' | 'drafts' | 'outline'>('main');
+const buildMode = ref<'index' | 'main' | 'import' | 'drafts' | 'loReview' | 'outline'>('main');
 const buildUnits = ref<EditableUnit[]>([]);
 /** 大纲知识点清单：单元默认折叠；点击行选中后，用公共按钮编辑/删除 */
 const buildUnitOpen = ref<Record<number, boolean>>({});
@@ -1274,7 +1274,7 @@ async function loadVocab(): Promise<void> {
   void loadVocabCategories();
   await guard(async () => {
     const [all, requests] = await Promise.all([
-      api<{ vocab: VocabItem[] }>('/vocab?limit=2000'),
+      api<{ vocab: VocabItem[] }>('/vocab?limit=2000&include_pending=1'),
       api<{ requests: typeof pendingDeleteRequests.value }>('/admin/vocab/delete-requests'),
     ]);
     allVocab.value = all.vocab ?? [];
@@ -1287,7 +1287,8 @@ const manageGroups = computed(() => [
   {
     key: 'review' as const,
     label: '词条',
-    items: allVocab.value,
+    // 管理词条只显示已通过（approved）；待审核词条只在「待审核词条」里显示
+    items: allVocab.value.filter((item) => item.status === 'approved'),
     pending: allVocab.value.filter((item) => item.status === 'pending'),
     requests: pendingDeleteRequests.value,
   },
@@ -2168,10 +2169,20 @@ async function loadOutline(): Promise<void> {
 }
 
 async function approveLo(id: string): Promise<void> {
-  await guard(async () => {
+  await withActionBusy(`lo-approve-${id}`, async () => {
     await api(`/admin/los/${id}/status`, { method: 'PATCH', json: { status: 'approved' } });
     await reloadOutline();
     message.value = '知识点已通过，学生现在可以看到。';
+  });
+}
+
+async function approveAllPendingLo(): Promise<void> {
+  const code = outlineCode.value.trim();
+  if (!code) return;
+  await withActionBusy('outline-approve-all', async () => {
+    await api(`/admin/subjects/${encodeURIComponent(code)}/approve-los`, { method: 'POST' });
+    await reloadOutline();
+    message.value = '全部待审核知识点已通过，学生现在可以看到。';
   });
 }
 
@@ -2239,6 +2250,16 @@ function toggleOutlineSelect(id: string): void {
 function toggleOutlineSelectUnit(id: string): void {
   outlineSelectedUnits.value = { ...outlineSelectedUnits.value, [id]: !outlineSelectedUnits.value[id] };
 }
+
+const outlinePendingUnits = computed(() => {
+  return outlineUnits.value
+    .map((unit) => ({ ...unit, los: unit.los.filter((lo) => lo.status !== 'approved') }))
+    .filter((unit) => unit.los.length > 0);
+});
+const outlinePendingCount = computed(() => outlinePendingUnits.value.reduce((sum, unit) => sum + unit.los.length, 0));
+const outlineApprovedUnits = computed(() =>
+  outlineUnits.value.map((unit) => ({ ...unit, los: unit.los.filter((lo) => lo.status === 'approved') })),
+);
 
 const outlineSelectedIds = computed(() =>
   Object.entries(outlineSelected.value)
@@ -3036,6 +3057,7 @@ onMounted(() => {
         <button class="tab" :class="{ active: buildMode === 'main' }" type="button" @click="buildMode = 'main'">大纲知识点提取</button>
         <button class="tab" :class="{ active: buildMode === 'import' }" type="button" @click="buildMode = 'import'">补充知识点提取</button>
         <button class="tab" :class="{ active: buildMode === 'drafts' }" type="button" @click="buildMode = 'drafts'; loadDrafts()">待审核清单（{{ loDrafts.length }}）</button>
+        <button class="tab" :class="{ active: buildMode === 'loReview' }" type="button" @click="buildMode = 'loReview'; loadOutline()">待审核知识点（{{ outlinePendingCount }}）</button>
         <button class="tab" :class="{ active: buildMode === 'outline' }" type="button" @click="buildMode = 'outline'">管理知识点</button>
       </nav>
       <div class="admin-sub-body">
@@ -3308,11 +3330,43 @@ onMounted(() => {
           </template>
         </template>
 
+        <template v-if="buildMode === 'loReview'">
+        <p v-if="busyFor('build-outline')" class="small card-busy" role="status">{{ busyFor('build-outline') }}</p>
+        <p v-if="lastResult('build-outline')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('build-outline') }">{{ lastResult('build-outline') }}</p>
+        <p class="small muted">
+          发布后的新知识点默认 pending，只在这里显示。逐个点「通过」或点「全部通过」后，才会进入「管理知识点」并对学生可见。
+        </p>
+        <div class="build-outline-row">
+          <label class="build-combo-field">
+            科目代码
+            <select v-model="outlineCode" class="input">
+              <option v-for="item in subjectOptionsWith(outlineCode)" :key="item.code" :value="item.code">{{ item.code }}{{ item.label ? ' · ' + item.label : '' }}</option>
+            </select>
+          </label>
+          <div class="btn-row outline-actions">
+            <button class="btn" type="button" @click="loadOutline">刷新大纲</button>
+            <button class="btn primary" type="button" :disabled="outlinePendingCount === 0 || isActionBusy('outline-approve-all')" @click="approveAllPendingLo">
+              {{ isActionBusy('outline-approve-all') ? '通过中…' : `全部通过（${outlinePendingCount}）` }}
+            </button>
+          </div>
+        </div>
+        <p v-if="outlinePendingCount === 0" class="muted small">没有待审核知识点。</p>
+        <div v-for="unit in outlinePendingUnits" :key="unit.id" class="draft-item">
+          <div class="small muted">{{ unit.title_en }}<span v-if="unit.title_zh"> · {{ unit.title_zh }}</span></div>
+          <div v-for="lo in unit.los" :key="lo.id" class="draft-item">
+            <div class="btn-row">
+              <span class="small">{{ lo.code }} · {{ lo.title_en }} <span v-if="lo.title_zh" class="muted">/ {{ lo.title_zh }}</span></span>
+              <button class="btn primary" type="button" :disabled="isActionBusy(`lo-approve-${lo.id}`)" @click="approveLo(lo.id)">通过</button>
+            </div>
+          </div>
+        </div>
+        </template>
+
         <template v-if="buildMode === 'outline'">
         <p v-if="busyFor('build-outline')" class="small card-busy" role="status">{{ busyFor('build-outline') }}</p>
         <p v-if="lastResult('build-outline')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('build-outline') }">{{ lastResult('build-outline') }}</p>
         <p class="small muted">
-          发布后的新知识点默认 pending，学生看不到。在这里查看科目大纲，逐个点「通过」。
+          只显示已通过（approved）的知识点；待审核知识点请到「待审核知识点」里通过。
         </p>
         <div class="build-outline-row">
           <label class="build-combo-field">
@@ -3339,7 +3393,7 @@ onMounted(() => {
           </div>
         </div>
         <p v-if="outlineUnits.length === 0" class="muted small">输入科目代码并点「刷新大纲」。</p>
-        <div v-for="unit in outlineUnits" :key="unit.id" class="draft-item">
+        <div v-for="unit in outlineApprovedUnits" :key="unit.id" class="draft-item">
           <div class="btn-row outline-unit-head">
             <input
               type="checkbox"
@@ -3450,7 +3504,7 @@ onMounted(() => {
         <button class="tab" :class="{ active: vocabTab === 'import' }" type="button" @click="setVocabTab('import')">导入词汇</button>
         <button class="tab" :class="{ active: vocabTab === 'review' }" type="button" @click="setVocabTab('review')">待审核词条（{{ pendingVocab.length }}）</button>
         <button class="tab" :class="{ active: vocabTab === 'delete' }" type="button" @click="setVocabTab('delete')">待删除词条（{{ pendingDeleteRequests.length }}）</button>
-        <button class="tab" :class="{ active: vocabTab === 'all' }" type="button" @click="setVocabTab('all')">管理词条（{{ allVocab.length }}）</button>
+        <button class="tab" :class="{ active: vocabTab === 'all' }" type="button" @click="setVocabTab('all')">管理词条（{{ allVocab.filter((item) => item.status === 'approved').length }}）</button>
       </nav>
       <div class="admin-sub-body">
 
