@@ -410,7 +410,7 @@ export class D1VocabRepository implements VocabRepository {
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
     return allRows<VocabRow>(
       this.db,
-      `SELECT * FROM vocabulary ${where} ORDER BY lower(term_en) LIMIT ${filter.limit}`,
+      `SELECT rowid AS seq, * FROM vocabulary ${where} ORDER BY lower(term_en) LIMIT ${filter.limit}`,
       bindings,
     );
   }

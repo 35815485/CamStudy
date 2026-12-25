@@ -52,6 +52,8 @@ interface VocabItem {
   category?: string | null;
   status: string;
   translation_status: string;
+  /** 数据库插入顺序（rowid），用于「按单词顺序」排序待审核词条 */
+  seq?: number | null;
   sources?: Array<{ source_type: string; source_id: string; excerpt_en: string | null }>;
 }
 
@@ -1608,10 +1610,30 @@ function matchesVocabFilter(item: { subject_code: string | null; category?: stri
   if (value.startsWith('category:')) return (item.category ?? '') === value.slice('category:'.length);
   return true;
 }
+/** 待审核词条的审核保存顺序：word=按单词顺序（导入/添加的先后），alpha=按字母顺序 */
+const vocabReviewOrder = ref<'word' | 'alpha'>('word');
+/** 按选择的审核顺序排序待审核词条 */
+function sortReviewVocab(items: VocabItem[]): VocabItem[] {
+  const arr = [...items];
+  if (vocabReviewOrder.value === 'alpha') {
+    arr.sort((a, b) => a.term_en.toLowerCase().localeCompare(b.term_en.toLowerCase()));
+  } else {
+    arr.sort((a, b) => {
+      const sa = a.seq ?? Number.MAX_SAFE_INTEGER;
+      const sb = b.seq ?? Number.MAX_SAFE_INTEGER;
+      if (sa !== sb) return sa - sb;
+      return a.term_en.toLowerCase().localeCompare(b.term_en.toLowerCase());
+    });
+  }
+  return arr;
+}
 /** 按当前下拉筛选值过滤列表 */
 function filterByVocabSubject(list: VocabItem[], groupKey: string): VocabItem[] {
   const value = vocabSubjectFor(groupKey);
-  return list.filter((item) => matchesVocabFilter(item, value));
+  const filtered = list.filter((item) => matchesVocabFilter(item, value));
+  // 待审核词条按选择的审核顺序排序；批量审核保存也按这个顺序提交
+  if (groupKey === 'review') return sortReviewVocab(filtered);
+  return filtered;
 }
 /** 按当前下拉筛选值过滤删除申请列表 */
 function filterRequestsBySubject(
@@ -3616,7 +3638,7 @@ onMounted(() => {
           </label>
           <button class="btn primary build-row-btn" type="button" :disabled="!!busyFor('v-extract')" @click="extractVocab">提取术语</button>
         </div>
-        <p class="small muted">按科目代码提取该科目的大纲（learning outcomes）和题目里的术语；链接地址可不填，填了会额外抓取该网页一起提取（不要填网站首页）。提取使用科目术语表 + LLM，未配置 LLM 或调用失败时只用术语表。新增词条是 pending，需要到「待审核词条」点「校对」才对页面上线；新增出处挂在对应词条的出处里。</p>
+        <p class="small muted">按科目代码提取该科目的大纲（learning outcomes）和题目里的术语；链接地址可不填，填了会额外抓取该网页一起提取（不要填网站首页）。提取使用科目术语表 + LLM，未配置 LLM 或调用失败时只用术语表。新增词条是 pending，需要到「待审核词条」点「审核所选」才对页面上线；新增出处挂在对应词条的出处里。</p>
         <p class="small llm-alert">⚠️ 本操作使用 LLM：点「提取术语」时会调用 LLM 从大纲和题目里提取术语，LLM 不可用时只用科目术语表。</p>
         <p v-if="llmStatusText('v-extract')" class="small" :class="llmStatusClass('v-extract')">{{ llmStatusText('v-extract') }}</p>
         <p v-if="busyFor('v-extract')" class="small card-busy" role="status">{{ busyFor('v-extract') }}</p>
@@ -3729,6 +3751,13 @@ onMounted(() => {
                 <option v-for="opt in vocabFilterOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
               </select>
             </label>
+            <label class="manage-subject-field manage-review-order-field">
+              审核顺序
+              <select v-model="vocabReviewOrder" class="input" aria-label="审核保存顺序">
+                <option value="word">按单词顺序</option>
+                <option value="alpha">按字母顺序</option>
+              </select>
+            </label>
             <button class="btn ghost" type="button" @click="loadVocab">刷新</button>
             <div class="toolbar-break" aria-hidden="true"></div>
             <button class="btn" type="button" :disabled="filterByVocabSubject(group.pending, vocabTab).length === 0" @click="toggleSubjectVocabSelectAll(group.pending, vocabTab)">
@@ -3736,7 +3765,7 @@ onMounted(() => {
             </button>
             <button class="btn" type="button" :disabled="vocabSelectedIdsFor(filterByVocabSubject(group.pending, vocabTab)).length !== 1" title="勾选 1 个词条后可编辑" @click="editSelectedVocab(filterByVocabSubject(group.pending, vocabTab))">编辑所选</button>
             <button class="btn primary" type="button" :disabled="vocabSelectedIdsFor(filterByVocabSubject(group.pending, vocabTab)).length === 0 || isActionBusy('vocab-approve-selected')" @click="approveSelectedVocab(filterByVocabSubject(group.pending, vocabTab))">
-              {{ isActionBusy('vocab-approve-selected') ? '校对中…' : `校对所选（${vocabSelectedIdsFor(filterByVocabSubject(group.pending, vocabTab)).length}）` }}
+              {{ isActionBusy('vocab-approve-selected') ? '审核中…' : `审核所选（${vocabSelectedIdsFor(filterByVocabSubject(group.pending, vocabTab)).length}）` }}
             </button>
             <button class="btn" type="button" title="调用 LLM 只补全缺少的中文释义、英文释义和中文解释，已有内容不改写" :disabled="vocabSelectedIdsFor(filterByVocabSubject(group.pending, vocabTab)).length === 0 || isActionBusy('vocab-complete-selected')" @click="completeSelectedVocab(filterByVocabSubject(group.pending, vocabTab))">
               {{ isActionBusy('vocab-complete-selected') ? '补全中…' : `LLM 补全所选（${vocabSelectedIdsFor(filterByVocabSubject(group.pending, vocabTab)).length}）` }}
@@ -4194,6 +4223,13 @@ onMounted(() => {
   width: auto;
   height: 36px;
   box-sizing: border-box;
+}
+
+/* 待审核词条的「审核顺序」下拉框：按内容宽度，不抢占第一行剩余空间 */
+.manage-review-order-field {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: none;
 }
 
 .manage-toolbar .btn {

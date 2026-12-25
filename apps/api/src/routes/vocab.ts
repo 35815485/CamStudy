@@ -27,6 +27,7 @@ function mapVocab(row: VocabRow) {
     audio_status: row.audio_status,
     source_type: row.source_type ?? null,
     category: row.category ?? null,
+    seq: row.seq ?? null,
     audio_url: row.audio_r2_key && row.audio_status === 'ready' ? `/api/v1/vocab/${row.id}/audio` : null,
   };
 }
