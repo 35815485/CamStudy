@@ -289,17 +289,71 @@ function dedupeItems(items: VocabImportItem[]): VocabImportItem[] {
 }
 
 /**
- * 把文本框内容解析成词条：
- * - 首行是表头（含 term_en / word / english / 英文 / 单词）则按表头列映射；
- * - 否则自动识别两种行：逗号/Tab 分隔的每行一条，或 PDF 词表行（英文与中文成对、多对用 / 隔开）。
- * 页码、页眉、"English 中文" 表头、纯英文段落会被自动跳过。
+ * 自定义分隔符格式：英文词 + fieldSep + 英文释义 + fieldSep + 中文释义。
+ * 缺的部分留空（之后可在词条管理里用「LLM 补全所选」补全）。不符合返回 null。
  */
-export function parseVocabImportText(text: string): VocabImportItem[] {
-  const lines = text
+function parseSepFormatLine(line: string, fieldSep: string): VocabImportItem | null {
+  if (!fieldSep || !line.includes(fieldSep)) return null;
+  const parts = line.split(fieldSep).map((s) => s.trim());
+  if (parts.length < 2) return null;
+  const termRaw = parts[0] ?? '';
+  if (!termRaw || CJK.test(termRaw) || !/^[A-Za-z]/.test(termRaw)) return null;
+  const term = cleanTermEn(termRaw);
+  if (!term) return null;
+  const item: VocabImportItem = { term_en: term };
+  if (parts.length === 2) {
+    // 两段：第二段含中文当作中文释义，否则当作英文释义
+    const second = parts[1] ?? '';
+    if (CJK.test(second)) item.term_zh = second;
+    else if (second) item.definition_en = second;
+  } else {
+    const second = parts[1] ?? '';
+    const third = parts.slice(2).map((s) => s.trim()).filter(Boolean).join(fieldSep);
+    if (second) item.definition_en = second;
+    if (third) item.term_zh = third;
+  }
+  if (!item.term_zh && !item.definition_en) return null;
+  return item;
+}
+
+export interface VocabImportOptions {
+  /** 英文词 / 英文释义 / 中文释义之间的分隔符，默认 @ */
+  fieldSep?: string;
+  /** 每条词条结尾的分隔符，默认 <br>（也兼容 <br/>、<br /> 和换行） */
+  recordSep?: string;
+}
+
+/** 把每条结尾的分隔符统一替换成换行 */
+function splitRecords(text: string, recordSep: string): string[] {
+  let normalized = text;
+  const sep = recordSep.trim();
+  if (sep && sep.toLowerCase() !== '\\n' && sep.toLowerCase() !== 'newline') {
+    if (/^<br\s*\/?>$/i.test(sep)) {
+      normalized = normalized.replace(/<br\s*\/?>/gi, '\n');
+    } else {
+      const escaped = sep.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      normalized = normalized.replace(new RegExp(escaped, 'g'), '\n');
+    }
+  }
+  return normalized
     .split(/\r?\n/)
     .map((line) => line.replace(/\u00a0/g, ' ').replace(/\u3000/g, ' ').trim())
     .filter(Boolean)
     .filter((line) => !isNoiseLine(line));
+}
+
+/**
+ * 把文本框内容解析成词条：
+ * - 先按「每条结尾分隔符」（默认 <br>，也支持换行）切分记录；
+ * - 每条记录内按「字段分隔符」（默认 @）切出 英文词 / 英文释义 / 中文释义；
+ * - 首行是表头（含 term_en / word / english / 英文 / 单词）则按表头列映射；
+ * - 没有字段分隔符时，仍兼容旧格式：冒号格式、逗号/Tab/竖线分隔、PDF 词表行。
+ * 页码、页眉、"English 中文" 表头、纯英文段落会被自动跳过。
+ */
+export function parseVocabImportText(text: string, options: VocabImportOptions = {}): VocabImportItem[] {
+  const fieldSep = options.fieldSep === undefined ? '@' : options.fieldSep;
+  const recordSep = options.recordSep === undefined ? '<br>' : options.recordSep;
+  const lines = splitRecords(text, recordSep);
   if (lines.length === 0) return [];
 
   const header = splitVocabLine(lines[0]!).map((cell) => cell.toLowerCase());
@@ -330,6 +384,11 @@ export function parseVocabImportText(text: string): VocabImportItem[] {
   }
 
   for (const line of lines) {
+    const sepItem = parseSepFormatLine(line, fieldSep);
+    if (sepItem) {
+      items.push(sepItem);
+      continue;
+    }
     const atItem = parseAtFormatLine(line);
     if (atItem) {
       items.push(atItem);

@@ -1350,6 +1350,10 @@ const categoryRenameDraft = ref<Record<string, string>>({});
 const vocabImportCategory = ref('');
 const vocabImportSubject = ref('');
 const vocabImportText = ref('');
+/** 字段分隔符：英文词 / 英文释义 / 中文释义之间 */
+const vocabImportFieldSep = ref('@');
+/** 每条词条结尾的分隔符 */
+const vocabImportRecordSep = ref('<br>');
 const vocabImportStatus = ref<'pending' | 'approved'>('pending');
 const vocabImportBusy = ref(false);
 const vocabImportResult = ref('');
@@ -1418,7 +1422,12 @@ async function renameVocabCategory(oldName: string): Promise<void> {
 
 /** 每批最多发送的条数（后端单次上限是 2000，这里分批发送，总条数不受限） */
 const VOCAB_IMPORT_BATCH = 200;
-const vocabImportItems = computed(() => parseVocabImportText(vocabImportText.value));
+const vocabImportItems = computed(() =>
+  parseVocabImportText(vocabImportText.value, {
+    fieldSep: vocabImportFieldSep.value,
+    recordSep: vocabImportRecordSep.value,
+  }),
+);
 /** 解析结果可手工修改；文本框或文件变化时重新解析生成 */
 const vocabImportEdits = ref<VocabImportItem[]>([]);
 watch(
@@ -3530,9 +3539,19 @@ onMounted(() => {
               >{{ isActionBusy(`vocab-cat-${cat}`) ? '改名中…' : '改名' }}</button>
             </div>
           </div>
+          <div class="btn-row">
+            <label class="block">
+              字段分隔符（英文词 / 英文释义 / 中文释义之间）
+              <input v-model="vocabImportFieldSep" class="input inline" placeholder="@" aria-label="字段分隔符" />
+            </label>
+            <label class="block">
+              每条结尾分隔符
+              <input v-model="vocabImportRecordSep" class="input inline" placeholder="<br>" aria-label="每条结尾分隔符" />
+            </label>
+          </div>
           <label class="block">
-            词条文本（每行：单词@英文释义@中文释义；或 英文：英文释义/中文释义；或 英文,中文释义；或从 PDF 提取后直接核对）
-            <textarea v-model="vocabImportText" class="input textarea big" placeholder="inert@Does not react easily@惰性的；不活泼的&#10;transistor：a semiconductor device used to amplify signals/晶体管；&#10;abiotic factor,非生物因素" />
+            词条文本（每条用「每条结尾分隔符」分开，默认 &lt;br&gt; 或换行；每条内用「字段分隔符」分开，默认 @：英文词@英文释义@中文释义；也兼容 英文：英文释义/中文释义；或 英文,中文释义）
+            <textarea v-model="vocabImportText" class="input textarea big" placeholder="inert@Does not react easily@惰性的；不活泼的<br>transistor@a semiconductor device used to amplify signals@晶体管<br>abiotic factor,非生物因素" />
           </label>
           <div v-if="vocabImportEdits.length > 0" class="vocab-import-preview">
             <p class="small">
