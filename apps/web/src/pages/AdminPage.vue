@@ -1503,6 +1503,10 @@ async function importVocab(): Promise<void> {
     if (!vocabCategories.value.includes(category)) vocabCategories.value = [...vocabCategories.value, category].sort();
     if (created + updated > 0) vocabImportText.value = '';
     await loadVocab();
+    if (vocabImportStatus.value === 'pending' && created + updated > 0) {
+      setVocabTab('review');
+      showToast(`已导入 ${created + updated} 条，已进入待审核列表`);
+    }
   } catch (e) {
     vocabImportResult.value = `导入失败（已处理 ${created + updated} 条）：${e instanceof Error ? e.message : '未知错误'}`;
   } finally {

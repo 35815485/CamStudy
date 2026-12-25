@@ -148,6 +148,7 @@ async function load(): Promise<void> {
   error.value = '';
   try {
     const query = new URLSearchParams();
+    query.set('limit', '2000');
     if (subjectCode.value) query.set('subject_code', subjectCode.value);
     if (appliedKeyword.value.trim()) query.set('q', appliedKeyword.value.trim());
     const data = await api<{ vocab: VocabTerm[] }>(`/vocab?${query.toString()}`);

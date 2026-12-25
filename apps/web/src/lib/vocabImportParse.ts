@@ -48,6 +48,10 @@ function cleanTermEn(raw: string): string {
   if (m) s = m[1]!.trim();
   s = s.replace(/[\s,;:]+$/, '');
   if (s.length > 80) return '';
+  // 必须以字母开头，过滤 "3+" 这类从释义里拆出来的碎片
+  if (!/^[A-Za-z]/.test(s)) return '';
+  // 含分号 / @ 或斜杠结尾的多半是句子碎片，不是词条
+  if (/[;@]/.test(s) || /[\/／]$/.test(s)) return '';
   return s;
 }
 
