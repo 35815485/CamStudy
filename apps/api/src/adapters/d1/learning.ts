@@ -557,6 +557,74 @@ export class D1VocabRepository implements VocabRepository {
     }
   }
 
+  /** 导入批量 upsert：用 db.batch 一次提交多条语句（只算 1 次查询），避免逐条调用耗尽 Worker 调用额度 */
+  async upsertMany(records: VocabInsertRecord[]): Promise<{ created: number; updated: number }> {
+    if (records.length === 0) return { created: 0, updated: 0 };
+    const keys = [...new Set(records.map((r) => r.termEn.toLowerCase()))];
+    const existing = await allRows<{ t: string }>(
+      this.db,
+      'SELECT lower(term_en) AS t FROM vocabulary WHERE lower(term_en) IN (SELECT value FROM json_each(?))',
+      [JSON.stringify(keys)],
+    );
+    const existingSet = new Set(existing.map((r) => r.t));
+
+    const buildStatements = (withCategory: boolean) =>
+      records.map((record) => {
+        const cols = [
+          'id', 'term_en', 'term_zh', 'ipa', 'pos', 'definition_en', 'definition_zh', 'subject_code',
+          'qualification', 'source_type', 'translation_status', 'status', 'audio_status',
+          ...(withCategory ? ['category'] : []),
+        ];
+        const values = [
+          record.id, record.termEn, record.termZh, record.ipa, record.pos, record.definitionEn,
+          record.definitionZh, record.subjectCode, record.qualification, record.sourceType,
+          record.translationStatus, record.status, record.audioStatus,
+          ...(withCategory ? [record.category ?? null] : []),
+        ];
+        const updates = [
+          'term_en = excluded.term_en',
+          'term_zh = COALESCE(excluded.term_zh, vocabulary.term_zh)',
+          'ipa = COALESCE(excluded.ipa, vocabulary.ipa)',
+          'pos = COALESCE(excluded.pos, vocabulary.pos)',
+          'definition_en = COALESCE(excluded.definition_en, vocabulary.definition_en)',
+          'definition_zh = COALESCE(excluded.definition_zh, vocabulary.definition_zh)',
+          'subject_code = COALESCE(excluded.subject_code, vocabulary.subject_code)',
+          ...(withCategory ? ['category = excluded.category'] : []),
+          'source_type = excluded.source_type',
+          'translation_status = excluded.translation_status',
+          'status = excluded.status',
+          "updated_at = datetime('now')",
+        ];
+        return this.db
+          .prepare(
+            `INSERT INTO vocabulary (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})\n` +
+              `ON CONFLICT DO UPDATE SET ${updates.join(', ')}`,
+          )
+          .bind(...values);
+      });
+
+    const runChunks = async (withCategory: boolean) => {
+      const statements = buildStatements(withCategory);
+      for (let i = 0; i < statements.length; i += 50) {
+        await this.db.batch(statements.slice(i, i + 50));
+      }
+    };
+    try {
+      await runChunks(true);
+    } catch (error) {
+      // 未执行 0019 迁移（缺 category 列）时退回旧字段，避免阻断导入
+      if (/no such column/i.test(error instanceof Error ? error.message : String(error))) {
+        await runChunks(false);
+      } else {
+        throw error;
+      }
+    }
+
+    let updated = 0;
+    for (const key of keys) if (existingSet.has(key)) updated += 1;
+    return { created: keys.length - updated, updated };
+  }
+
   async insertSource(record: {
     id: string;
     vocabId: string;

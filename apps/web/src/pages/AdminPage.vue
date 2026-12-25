@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { api as rawApi, type ApiRequestInit } from '../api';
 import AdminKnowledgeMappingsPage from './AdminKnowledgeMappingsPage.vue';
 import { currentUser, refreshSession } from '../lib/session';
 import { extractPdfText } from '../lib/pdfText';
 import { recognizeImage } from '../lib/ocr';
-import { parseVocabImportText } from '../lib/vocabImportParse';
+import { parseVocabImportText, type VocabImportItem } from '../lib/vocabImportParse';
 
 interface SubjectDto {
   id: string;
@@ -558,6 +558,8 @@ const buildSelected = ref<{ unitIndex: number; loIndex: number | null } | null>(
 const buildEditing = ref<{ unitIndex: number; loIndex: number | null } | null>(null);
 const outlineCode = ref('0580');
 const outlineUnits = ref<OutlineUnit[]>([]);
+/** 已展开的单元 id（默认折叠） */
+const outlineOpenUnit = ref<Record<string, boolean>>({});
 /** 已展开正文的 LO id */
 const outlineOpenLo = ref<Record<string, boolean>>({});
 /** 正在编辑的 LO id；null 表示没有 */
@@ -1417,6 +1419,20 @@ async function renameVocabCategory(oldName: string): Promise<void> {
 /** 每批最多发送的条数（后端单次上限是 2000，这里分批发送，总条数不受限） */
 const VOCAB_IMPORT_BATCH = 200;
 const vocabImportItems = computed(() => parseVocabImportText(vocabImportText.value));
+/** 解析结果可手工修改；文本框或文件变化时重新解析生成 */
+const vocabImportEdits = ref<VocabImportItem[]>([]);
+watch(
+  vocabImportItems,
+  (items) => {
+    vocabImportEdits.value = items.map((item) => ({
+      ...item,
+      term_zh: item.term_zh ?? '',
+      definition_en: item.definition_en ?? '',
+      definition_zh: item.definition_zh ?? '',
+    }));
+  },
+  { flush: 'sync' },
+);
 
 async function onVocabImportFile(event: Event): Promise<void> {
   const input = event.target as HTMLInputElement;
@@ -1453,22 +1469,24 @@ async function importVocab(): Promise<void> {
     vocabImportResult.value = '导入失败：请填写或选择导入分类。';
     return;
   }
-  const items = vocabImportItems.value;
+  const items = vocabImportEdits.value
+    .map((item) => ({ ...item, term_en: item.term_en.trim() }))
+    .filter((item) => item.term_en);
   if (items.length === 0) {
-    vocabImportResult.value = '导入失败：没有解析到词条，请检查文本格式（每行：英文 中文释义，或 英文,中文释义）。';
+    vocabImportResult.value = '导入失败：没有解析到词条，请检查文本格式（单词@英文释义@中文释义，或 英文,中文释义）。';
     return;
   }
   vocabImportBusy.value = true;
   vocabImportResult.value = '';
   let created = 0;
-  let skippedExisting = 0;
+  let updated = 0;
   let skippedInvalid = 0;
   try {
-    // 分批发送，总条数不受后端单次上限限制
+    // 分批发送，总条数不受后端单次上限限制；同名词条由后端覆盖更新，不调 LLM
     for (let i = 0; i < items.length; i += VOCAB_IMPORT_BATCH) {
       const chunk = items.slice(i, i + VOCAB_IMPORT_BATCH);
       vocabImportResult.value = `导入中… 第 ${i + 1}–${i + chunk.length} 条 / 共 ${items.length} 条`;
-      const data = await api<{ created: number; skipped_existing: number; skipped_invalid: number }>('/admin/vocab/import', {
+      const data = await api<{ created: number; updated?: number; skipped_invalid: number }>('/admin/vocab/import', {
         method: 'POST',
         json: {
           category,
@@ -1478,19 +1496,18 @@ async function importVocab(): Promise<void> {
         },
       });
       created += data.created;
-      skippedExisting += data.skipped_existing;
+      updated += data.updated ?? 0;
       skippedInvalid += data.skipped_invalid;
     }
-    vocabImportResult.value = `导入完成：新增 ${created} 条，已存在跳过 ${skippedExisting} 条，无效跳过 ${skippedInvalid} 条。`;
+    vocabImportResult.value = `导入完成：新增 ${created} 条，覆盖 ${updated} 条，无效跳过 ${skippedInvalid} 条。`;
     if (!vocabCategories.value.includes(category)) vocabCategories.value = [...vocabCategories.value, category].sort();
-    if (created > 0) vocabImportText.value = '';
+    if (created + updated > 0) vocabImportText.value = '';
     await loadVocab();
   } catch (e) {
-    vocabImportResult.value = `导入失败（已导入 ${created} 条）：${e instanceof Error ? e.message : '未知错误'}`;
+    vocabImportResult.value = `导入失败（已处理 ${created + updated} 条）：${e instanceof Error ? e.message : '未知错误'}`;
   } finally {
     vocabImportBusy.value = false;
   }
-  llmStatus.value['v-import'] = { text: '导入词汇只在缺失释义时调用 LLM，已有内容不改写。', class: 'llm-alert' };
 }
 
 type DeleteRequest = { proposal_id: string; vocab_id: string; term_en: string };
@@ -1657,6 +1674,38 @@ async function deleteSelectedVocab(list: VocabItem[]): Promise<void> {
     await loadVocab();
     if (firstError) showToast(`已删除 ${done} 个词条，其余失败：${firstError}`, 'error');
     else showToast(`已删除 ${done} 个词条。`);
+  });
+}
+
+/** 批量 LLM 补全每次最多发送的条数（每次补全会调 LLM，分批小一点避免单次请求外部调用过多） */
+const VOCAB_COMPLETE_BATCH = 10;
+/** 批量调用 LLM 补全所选词条缺失的释义（已有内容不改写） */
+async function completeSelectedVocab(list: VocabItem[]): Promise<void> {
+  const ids = vocabSelectedIdsFor(list);
+  if (ids.length === 0) return;
+  await withActionBusy('vocab-complete-selected', async () => {
+    let completed = 0;
+    let skipped = 0;
+    let failed = 0;
+    let firstError = '';
+    try {
+      for (let i = 0; i < ids.length; i += VOCAB_COMPLETE_BATCH) {
+        const res = await api<{ completed: number; skipped: number; failed: number; error?: string }>(
+          '/admin/vocab/batch-complete',
+          { method: 'POST', json: { ids: ids.slice(i, i + VOCAB_COMPLETE_BATCH) } },
+        );
+        completed += res.completed ?? 0;
+        skipped += res.skipped ?? 0;
+        failed += res.failed ?? 0;
+        if (res.error && !firstError) firstError = res.error;
+      }
+    } catch (e) {
+      firstError = e instanceof Error ? e.message : '补全失败';
+    }
+    vocabSelected.value = {};
+    await loadVocab();
+    if (firstError) showToast(`已补全 ${completed} 条，跳过 ${skipped} 条，失败 ${failed} 条：${firstError}`, 'error');
+    else showToast(`已补全 ${completed} 条，跳过 ${skipped} 条（无需补全），失败 ${failed} 条。`);
   });
 }
 
@@ -2115,6 +2164,23 @@ async function approveLo(id: string): Promise<void> {
 
 function toggleOutlineLo(id: string): void {
   outlineOpenLo.value = { ...outlineOpenLo.value, [id]: !outlineOpenLo.value[id] };
+}
+
+function toggleOutlineUnit(id: string): void {
+  outlineOpenUnit.value = { ...outlineOpenUnit.value, [id]: !outlineOpenUnit.value[id] };
+}
+
+/** 公共「编辑」按钮：只选中 1 个知识点时，展开其单元并进入编辑 */
+function editSelectedOutline(): void {
+  if (outlineSelectedIds.value.length !== 1) return;
+  const targetId = outlineSelectedIds.value[0];
+  for (const unit of outlineUnits.value) {
+    const lo = unit.los.find((item) => item.id === targetId);
+    if (!lo) continue;
+    outlineOpenUnit.value = { ...outlineOpenUnit.value, [unit.id]: true };
+    startEditLo(lo);
+    return;
+  }
 }
 
 function startEditLo(lo: OutlineLo): void {
@@ -2832,7 +2898,7 @@ onMounted(() => {
               通过所选（{{ questionSubjectSelectedCount() }}）
             </button>
             <button class="btn ghost" type="button" :disabled="questionSubjectSelectedCount() === 0 || isActionBusy('q-reject')" @click="reviewSelectedQuestions('rejected')">
-              {{ isActionBusy('q-reject') ? '驳回中…' : `驳回所选（${questionSubjectSelectedCount()}）` }}
+              {{ isActionBusy('q-reject') ? '删除中…' : `删除所选（${questionSubjectSelectedCount()}）` }}
             </button>
           </div>
           <p v-if="questionSubjectTotal() === 0" class="muted small">没有待审核题目。</p>
@@ -3247,6 +3313,13 @@ onMounted(() => {
             <button class="btn" type="button" :disabled="outlineUnits.length === 0" @click="toggleOutlineSelectAll">
               {{ outlineAllSelected ? '取消全选' : '全选' }}
             </button>
+            <button
+              class="btn"
+              type="button"
+              :disabled="outlineSelectedIds.length !== 1"
+              :title="outlineSelectedIds.length !== 1 ? '勾选 1 个知识点后可编辑' : '编辑所选知识点'"
+              @click="editSelectedOutline"
+            >编辑</button>
             <button class="btn ghost danger" type="button" :disabled="outlineSelectedCount === 0 || isActionBusy('outline-delete-selected')" @click="deleteSelectedOutline">
               {{ isActionBusy('outline-delete-selected') ? '删除中…' : `删除所选（${outlineSelectedCount}）` }}
             </button>
@@ -3254,18 +3327,26 @@ onMounted(() => {
         </div>
         <p v-if="outlineUnits.length === 0" class="muted small">输入科目代码并点「刷新大纲」。</p>
         <div v-for="unit in outlineUnits" :key="unit.id" class="draft-item">
-          <div class="btn-row">
+          <div class="btn-row outline-unit-head">
             <input
               type="checkbox"
               :checked="!!outlineSelectedUnits[unit.id]"
               :aria-label="`选择单元 ${unit.title_en}`"
               @change="toggleOutlineSelectUnit(unit.id)"
             />
-            <span class="small muted">
-              {{ unit.title_en }}<span v-if="unit.title_zh"> · {{ unit.title_zh }}</span>
-              （{{ unit.los.length }} 个知识点）
-            </span>
+            <button
+              class="outline-arrow"
+              type="button"
+              :aria-expanded="!!outlineOpenUnit[unit.id]"
+              :title="outlineOpenUnit[unit.id] ? '收起单元' : '展开单元'"
+              @click="toggleOutlineUnit(unit.id)"
+            >{{ outlineOpenUnit[unit.id] ? '▾' : '▸' }}</button>
+            <strong class="outline-unit-title" @click="toggleOutlineUnit(unit.id)">
+              {{ unit.title_en }}<span v-if="unit.title_zh" class="outline-unit-zh"> · {{ unit.title_zh }}</span>
+            </strong>
+            <span class="small muted">（{{ unit.los.length }} 个知识点）</span>
           </div>
+          <template v-if="outlineOpenUnit[unit.id]">
           <p v-if="unit.los.length === 0" class="small muted">该单元暂无知识点。</p>
           <div v-for="lo in unit.los" :key="lo.id" class="draft-item">
             <div class="btn-row">
@@ -3275,7 +3356,7 @@ onMounted(() => {
                 :aria-label="`选择知识点 ${lo.code}`"
                 @change="toggleOutlineSelect(lo.id)"
               />
-              <button class="btn ghost" type="button" :title="outlineOpenLo[lo.id] ? '收起正文' : '展开正文'" @click="toggleOutlineLo(lo.id)">
+              <button class="outline-arrow" type="button" :title="outlineOpenLo[lo.id] ? '收起正文' : '展开正文'" @click="toggleOutlineLo(lo.id)">
                 {{ outlineOpenLo[lo.id] ? '▾' : '▸' }}
               </button>
               <span class="small">
@@ -3284,10 +3365,6 @@ onMounted(() => {
                 <span v-if="lo.status !== 'approved'" class="badge warn">{{ lo.status }}</span>
               </span>
               <button v-if="lo.status !== 'approved'" class="btn primary" type="button" @click="approveLo(lo.id)">通过</button>
-              <button class="btn ghost" type="button" @click="startEditLo(lo)">编辑</button>
-              <button class="btn ghost danger" type="button" :disabled="isActionBusy(`lo-del-${lo.id}`)" @click="deleteLo(lo)">
-                {{ isActionBusy(`lo-del-${lo.id}`) ? '删除中…' : '删除' }}
-              </button>
             </div>
             <div v-if="outlineEditingId === lo.id" class="card">
               <div class="form-grid">
@@ -3314,6 +3391,7 @@ onMounted(() => {
               <p v-if="lo.content_zh" class="small">{{ lo.content_zh }}</p>
             </div>
           </div>
+          </template>
         </div>
         </template>
       </div>
@@ -3390,9 +3468,7 @@ onMounted(() => {
       <template v-if="vocabTab === 'import'">
       <div class="card">
         <strong>自定义导入词汇</strong>
-          <p class="small muted">支持 TXT / CSV / PDF / 图片 OCR。支持三种写法：① 词表释义：英文：英文释义/中文释义；多条用 ； 分隔（如 transistor：a semiconductor device/晶体管；）。导入的英文释义和中文释义按原文保存，这是专用学术翻译，不会再自动翻译；只有缺少英文释义或中文释义时，才会用 LLM 自动补齐。② 每行一条：英文,中文释义（或 Tab 分隔；CSV 可带表头 term_en,term_zh,definition_en,definition_zh,ipa）；③ PDF 词表：英文 中文 或 英文 / 中文，多对用 / 隔开（如 base / collector / 基极 / 集电极 会拆成两条）；中文后面的英文解释会存为英文释义。页码、页眉、纯英文段落会自动跳过。导入会分批发送，不限总条数。导入分类可直接输入新名称。</p>
-        <p class="small llm-alert">⚠️ 本操作使用 LLM：点「导入」时，若词条缺少英文释义或中文释义，会用 LLM 自动补齐；已有内容不改写。</p>
-        <p v-if="llmStatusText('v-import')" class="small" :class="llmStatusClass('v-import')">{{ llmStatusText('v-import') }}</p>
+          <p class="small muted">支持 TXT / CSV / PDF / 图片 OCR。支持四种写法：① 用 @ 分隔：单词@英文释义@中文释义（如 inert@Does not react easily@惰性的；不活泼的）；② 词表释义：英文：英文释义/中文释义；多条用 ； 分隔（如 transistor：a semiconductor device/晶体管；）。导入的英文释义和中文释义按原文保存，不会自动翻译；同名词条再次导入会覆盖更新，缺少的释义留空，可稍后在词条管理里点「LLM 补全所选」补全。③ 每行一条：英文,中文释义（或 Tab 分隔；CSV 可带表头 term_en,term_zh,definition_en,definition_zh,ipa）；④ PDF 词表：英文 中文 或 英文 / 中文，多对用 / 隔开（如 base / collector / 基极 / 集电极 会拆成两条）；中文后面的英文解释会存为英文释义。页码、页眉、纯英文段落会自动跳过。导入会分批发送，不限总条数。导入分类可直接输入新名称。</p>
           <div class="form-grid">
             <label>
               导入分类（可新建）
@@ -3451,21 +3527,20 @@ onMounted(() => {
             </div>
           </div>
           <label class="block">
-            词条文本（每行：英文：英文释义/中文释义；或 英文,中文释义；或从 PDF 提取后直接核对）
-            <textarea v-model="vocabImportText" class="input textarea big" placeholder="transistor：a semiconductor device used to amplify signals/晶体管；&#10;abiotic factor,非生物因素&#10;biodiversity,生物多样性" />
+            词条文本（每行：单词@英文释义@中文释义；或 英文：英文释义/中文释义；或 英文,中文释义；或从 PDF 提取后直接核对）
+            <textarea v-model="vocabImportText" class="input textarea big" placeholder="inert@Does not react easily@惰性的；不活泼的&#10;transistor：a semiconductor device used to amplify signals/晶体管；&#10;abiotic factor,非生物因素" />
           </label>
-          <div v-if="vocabImportItems.length > 0" class="vocab-import-preview">
+          <div v-if="vocabImportEdits.length > 0" class="vocab-import-preview">
             <p class="small">
-              解析结果：<strong>{{ vocabImportItems.length }}</strong> 条（下面预览前 {{ Math.min(10, vocabImportItems.length) }} 条，请确认英文词、中文释义、英文解释是否一一对应）
+              解析结果：<strong>{{ vocabImportEdits.length }}</strong> 条（全部列出，可直接修改；英文词、英文释义、中文释义一一对应）
             </p>
-            <ul class="small">
-              <li v-for="(item, i) in vocabImportItems.slice(0, 10)" :key="i">
-                <strong>{{ item.term_en }}</strong>
-                <span class="muted"> → {{ item.term_zh || '（无中文，导入时自动补齐）' }}</span>
-                <span v-if="item.definition_en" class="muted"> ｜ 英释：{{ item.definition_en }}</span>
-                <span v-else class="muted"> ｜ 英释：（无，导入时自动补齐）</span>
-              </li>
-            </ul>
+            <div class="vocab-import-rows">
+              <div v-for="(item, i) in vocabImportEdits" :key="i" class="vocab-import-row">
+                <input v-model="item.term_en" class="input" placeholder="英文词" :aria-label="`第 ${i + 1} 条英文词`" />
+                <input v-model="item.definition_en" class="input" placeholder="英文释义（可空）" :aria-label="`第 ${i + 1} 条英文释义`" />
+                <input v-model="item.term_zh" class="input" placeholder="中文释义（可空）" :aria-label="`第 ${i + 1} 条中文释义`" />
+              </div>
+            </div>
           </div>
           <div class="btn-row">
             <button class="btn primary" type="button" :disabled="vocabImportBusy" @click="importVocab">{{ vocabImportBusy ? '导入中…' : '导入词汇' }}</button>
@@ -3493,6 +3568,9 @@ onMounted(() => {
             </button>
             <button class="btn primary" type="button" :disabled="vocabSelectedIdsFor(filterByVocabSubject(group.pending, vocabTab)).length === 0 || isActionBusy('vocab-approve-selected')" @click="approveSelectedVocab(filterByVocabSubject(group.pending, vocabTab))">
               {{ isActionBusy('vocab-approve-selected') ? '校对中…' : `校对所选（${vocabSelectedIdsFor(filterByVocabSubject(group.pending, vocabTab)).length}）` }}
+            </button>
+            <button class="btn" type="button" title="调用 LLM 只补全缺少的中文释义、英文释义和中文解释，已有内容不改写" :disabled="vocabSelectedIdsFor(filterByVocabSubject(group.pending, vocabTab)).length === 0 || isActionBusy('vocab-complete-selected')" @click="completeSelectedVocab(filterByVocabSubject(group.pending, vocabTab))">
+              {{ isActionBusy('vocab-complete-selected') ? '补全中…' : `LLM 补全所选（${vocabSelectedIdsFor(filterByVocabSubject(group.pending, vocabTab)).length}）` }}
             </button>
             <button class="btn ghost danger" type="button" :disabled="vocabSelectedIdsFor(filterByVocabSubject(group.pending, vocabTab)).length === 0 || isActionBusy('vocab-delete-selected')" @click="deleteSelectedVocab(filterByVocabSubject(group.pending, vocabTab))">
               {{ isActionBusy('vocab-delete-selected') ? '删除中…' : `删除所选（${vocabSelectedIdsFor(filterByVocabSubject(group.pending, vocabTab)).length}）` }}
@@ -3560,6 +3638,9 @@ onMounted(() => {
             <button class="btn ghost" type="button" @click="loadVocab">刷新</button>
             <button class="btn" type="button" :disabled="visibleVocab(group.items, vocabTab).length === 0" @click="toggleVocabSelectAll(visibleVocab(group.items, vocabTab))">
               {{ vocabAllSelectedFor(visibleVocab(group.items, vocabTab)) ? '取消全选' : '全选' }}
+            </button>
+            <button class="btn" type="button" title="调用 LLM 只补全缺少的中文释义、英文释义和中文解释，已有内容不改写" :disabled="vocabSelectedIdsFor(visibleVocab(group.items, vocabTab)).length === 0 || isActionBusy('vocab-complete-selected')" @click="completeSelectedVocab(visibleVocab(group.items, vocabTab))">
+              {{ isActionBusy('vocab-complete-selected') ? '补全中…' : `LLM 补全所选（${vocabSelectedIdsFor(visibleVocab(group.items, vocabTab)).length}）` }}
             </button>
             <button
               class="btn ghost danger"
@@ -4178,7 +4259,7 @@ onMounted(() => {
   border: 1px dashed var(--border);
   border-radius: 8px;
   background: #f8fafc;
-  max-height: 220px;
+  max-height: 360px;
   overflow: auto;
 }
 
@@ -4186,12 +4267,43 @@ onMounted(() => {
   margin: 0 0 6px;
 }
 
-.vocab-import-preview ul {
-  margin: 0;
-  padding-left: 18px;
+.vocab-import-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
-.vocab-import-preview li {
-  margin: 2px 0;
+.vocab-import-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(160px, 1.4fr) minmax(160px, 1.4fr);
+  gap: 8px;
+}
+
+.outline-unit-head {
+  align-items: center;
+}
+
+.outline-unit-title {
+  color: #111827;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.outline-unit-zh {
+  font-weight: 600;
+}
+
+.outline-arrow {
+  background: none;
+  border: none;
+  padding: 0 4px;
+  color: #111827;
+  font-size: 0.95rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.outline-arrow:hover {
+  color: var(--brand);
 }
 </style>

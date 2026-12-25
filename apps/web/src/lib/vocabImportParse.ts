@@ -180,6 +180,33 @@ export function parseGlossaryLine(line: string): VocabImportItem[] {
 }
 
 /**
+ * 「单词@英文释义@中文释义」格式（也可只写两段：单词@中文释义 或 单词@英文释义）。
+ * 用 @ 分隔，缺的部分留空（之后可在词条管理里用「LLM 补全所选」补全）。不符合返回 null。
+ */
+function parseAtFormatLine(line: string): VocabImportItem | null {
+  if (!line.includes('@')) return null;
+  const parts = line.split('@').map((s) => s.trim());
+  if (parts.length < 2 || parts.length > 3) return null;
+  const termRaw = parts[0] ?? '';
+  if (!termRaw || CJK.test(termRaw) || !/^[A-Za-z]/.test(termRaw)) return null;
+  const term = cleanTermEn(termRaw);
+  if (!term) return null;
+  const second = parts[1] ?? '';
+  const third = parts[2] ?? '';
+  const item: VocabImportItem = { term_en: term };
+  if (parts.length === 2) {
+    // 两段：第二段含中文当作中文释义，否则当作英文释义
+    if (CJK.test(second)) item.term_zh = second;
+    else if (second) item.definition_en = second;
+  } else {
+    if (second) item.definition_en = second;
+    if (third) item.term_zh = third;
+  }
+  if (!item.term_zh && !item.definition_en) return null;
+  return item;
+}
+
+/**
  * 「英文：英文释义/中文释义；」格式：
  * - 一行可写多条，用 ； / ; 分隔；
  * - 冒号后按 / 分成英文释义和中文释义（含中文的一段为中文释义），按原文保存，不翻译；
@@ -299,6 +326,11 @@ export function parseVocabImportText(text: string): VocabImportItem[] {
   }
 
   for (const line of lines) {
+    const atItem = parseAtFormatLine(line);
+    if (atItem) {
+      items.push(atItem);
+      continue;
+    }
     const colonItems = parseColonFormatLine(line);
     if (colonItems) {
       items.push(...colonItems);

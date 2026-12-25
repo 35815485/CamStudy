@@ -325,6 +325,8 @@ export interface VocabRepository {
   }): Promise<void>;
   findExistingTerm(termEn: string): Promise<{ id: string } | null>;
   insert(record: VocabInsertRecord): Promise<void>;
+  /** 导入用批量写入：同名词（忽略大小写）存在则覆盖（空字段不覆盖已有值），不存在则插入 */
+  upsertMany(records: VocabInsertRecord[]): Promise<{ created: number; updated: number }>;
   insertSource(record: { id: string; vocabId: string; sourceType: string; sourceId: string; excerptEn: string }): Promise<void>;
 
   // ========== FSRS 词汇复习（阶段 5）==========

@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { vocabExtractSchema, vocabQuerySchema, vocabStatusSchema } from '@camstudy/shared';
 import type { AppEnv } from '../env';
-import type { VocabRow } from '../ports';
+import type { VocabInsertRecord, VocabRow } from '../ports';
 import { ApiError, ok, parseJson, parseQuery } from '../lib/http';
 import { getSessionUser, requireRole, requireUser } from '../lib/auth';
 import { randomHex } from '../lib/crypto';
@@ -1131,12 +1131,11 @@ vocabRoutes.post('/admin/vocab/import', async (c) => {
   if (body.items.length > 2000) throw new ApiError('VALIDATION_FAIL', '单次最多导入 2000 条');
 
   const repo = ports.repositories.vocab;
-  let created = 0;
-  let skippedExisting = 0;
   let skippedInvalid = 0;
-  const seen = new Set<string>();
+  const records: VocabInsertRecord[] = [];
   const prefix = subjectCode ? subjectCode : 'custom';
 
+  // 不查重、不调用 LLM：同名词条交给 upsertMany 覆盖更新，缺的释义留空；释义可由词条管理的「LLM 补全所选」补全
   for (const raw of body.items) {
     if (typeof raw !== 'object' || raw === null) {
       skippedInvalid += 1;
@@ -1148,53 +1147,13 @@ vocabRoutes.post('/admin/vocab/import', async (c) => {
       skippedInvalid += 1;
       continue;
     }
-    const key = termEn.toLowerCase();
-    if (seen.has(key)) {
-      skippedExisting += 1;
-      continue;
-    }
-    seen.add(key);
-    let termZh = typeof item.term_zh === 'string' && item.term_zh.trim() ? item.term_zh.trim().slice(0, 300) : null;
-    let definitionEn = typeof item.definition_en === 'string' && item.definition_en.trim() ? item.definition_en.trim().slice(0, 1000) : null;
+    const termZh = typeof item.term_zh === 'string' && item.term_zh.trim() ? item.term_zh.trim().slice(0, 300) : null;
+    const definitionEn = typeof item.definition_en === 'string' && item.definition_en.trim() ? item.definition_en.trim().slice(0, 1000) : null;
     const definitionZh = typeof item.definition_zh === 'string' && item.definition_zh.trim() ? item.definition_zh.trim().slice(0, 1000) : null;
     const ipa = typeof item.ipa === 'string' && item.ipa.trim() ? item.ipa.trim().slice(0, 120) : null;
     const pos = typeof item.pos === 'string' && item.pos.trim() ? item.pos.trim().slice(0, 40) : null;
-
-    const existing = await repo.findExistingTerm(termEn);
-    if (existing) {
-      skippedExisting += 1;
-      continue;
-    }
-
-    // 导入的英文释义 / 中文释义按原文保存，不额外翻译；只在缺失其中一项时用 LLM 补齐
-    const hadZh = Boolean(termZh);
-    if (!termZh || !definitionEn) {
-      try {
-        const messages = [
-          {
-            role: 'system' as const,
-            content: '你是学科术语词典编辑。根据给定的英文术语和已有释义，只补齐缺失的英文释义或中文释义，已有的内容必须原样保留、不得改写。只输出一个 JSON 对象，不要输出其他任何文字：' +
-              '{"term_zh":"中文释义","definition_en":"英文释义"}',
-          },
-          {
-            role: 'user' as const,
-            content: `英文术语：${termEn}\n英文释义：${definitionEn ?? ''}\n中文释义：${termZh ?? ''}\n\n输出 JSON 对象：`,
-          },
-        ];
-        const llmResult = await ports.llm.completeScore({ purpose: 'score', messages, stream: false });
-        if (llmResult.ok && llmResult.content) {
-          const parsed = parseVocabDefinition(llmResult.content);
-          if (!termZh && parsed.zh) termZh = parsed.zh.slice(0, 300);
-          if (!definitionEn && parsed.definitionEn) definitionEn = parsed.definitionEn.slice(0, 1000);
-        }
-      } catch {
-        // LLM 不可用 → 保留缺失，后台人工补
-      }
-    }
-
-    const id = `v_${prefix}_${randomHex(6)}`;
-    await repo.insert({
-      id,
+    records.push({
+      id: `v_${prefix}_${randomHex(6)}`,
       termEn,
       termZh,
       ipa,
@@ -1204,21 +1163,103 @@ vocabRoutes.post('/admin/vocab/import', async (c) => {
       subjectCode,
       qualification: null,
       sourceType: 'custom_import',
-      translationStatus: hadZh ? 'human' : 'machine',
+      translationStatus: termZh ? 'human' : 'machine',
       status: status === 'approved' ? 'approved' : 'pending',
       audioStatus: 'none',
       category,
     });
-    created += 1;
   }
+
+  const { created, updated } = await repo.upsertMany(records);
 
   return ok({
     category,
     subject_code: subjectCode,
     status,
     created,
-    skipped_existing: skippedExisting,
+    updated,
     skipped_invalid: skippedInvalid,
+  });
+});
+
+/** 管理后台批量 LLM 补全：只补所选词条缺失的释义，已有内容不改写；单次最多 20 条 */
+vocabRoutes.post('/admin/vocab/batch-complete', async (c) => {
+  await requireRole(c, ['admin']);
+  const ports = c.get('ports');
+  const db = c.env.DB;
+  const body = (await c.req.json()) as { ids?: unknown };
+  if (!Array.isArray(body.ids)) throw new ApiError('VALIDATION_FAIL', 'ids 必须是数组');
+  const ids = body.ids.filter((v): v is string => typeof v === 'string' && v.length > 0);
+  if (ids.length === 0) throw new ApiError('VALIDATION_FAIL', '请选择词条');
+  if (ids.length > 20) throw new ApiError('VALIDATION_FAIL', '单次最多补全 20 条');
+
+  const rows = await allRows<{
+    id: string;
+    term_en: string;
+    term_zh: string | null;
+    definition_en: string | null;
+    definition_zh: string | null;
+  }>(
+    db,
+    'SELECT id, term_en, term_zh, definition_en, definition_zh FROM vocabulary WHERE id IN (SELECT value FROM json_each(?))',
+    [JSON.stringify(ids)],
+  );
+
+  const repo = ports.repositories.vocab;
+  let completed = 0;
+  let skipped = 0;
+  let failed = 0;
+  let firstError = '';
+  for (const row of rows) {
+    const needZh = !row.term_zh?.trim();
+    const needDefEn = !row.definition_en?.trim();
+    const needDefZh = !row.definition_zh?.trim();
+    if (!needZh && !needDefEn && !needDefZh) {
+      skipped += 1;
+      continue;
+    }
+    try {
+      const messages = [
+        {
+          role: 'system' as const,
+          content: '你是学科术语词典编辑。根据给定的英文术语和已有释义，补齐缺失的中文释义、英文释义或中文解释，已有的内容必须原样保留、不得改写。只输出一个 JSON 对象，不要输出其他任何文字：' +
+            '{"term_zh":"中文释义","definition_en":"英文释义","definition_zh":"中文解释"}',
+        },
+        {
+          role: 'user' as const,
+          content: `英文术语：${row.term_en}\n英文释义：${row.definition_en ?? ''}\n中文释义：${row.term_zh ?? ''}\n中文解释：${row.definition_zh ?? ''}\n\n输出 JSON 对象：`,
+        },
+      ];
+      const result = await ports.llm.completeScore({ purpose: 'score', messages, stream: false });
+      if (!result.ok) {
+        failed += 1;
+        if (!firstError) firstError = result.message;
+        continue;
+      }
+      const parsed = parseVocabDefinition(result.content);
+      const patch: { termZh?: string | null; definitionEn?: string | null; definitionZh?: string | null } = {};
+      if (needZh && parsed.zh) patch.termZh = parsed.zh.slice(0, 300);
+      if (needDefEn && parsed.definitionEn) patch.definitionEn = parsed.definitionEn.slice(0, 1000);
+      if (needDefZh && parsed.definitionZh) patch.definitionZh = parsed.definitionZh.slice(0, 1000);
+      if (Object.keys(patch).length === 0) {
+        failed += 1;
+        if (!firstError) firstError = 'LLM 未返回可用释义';
+        continue;
+      }
+      await repo.updateFields(row.id, patch);
+      completed += 1;
+    } catch (e) {
+      failed += 1;
+      if (!firstError) firstError = e instanceof Error ? e.message : '补全失败';
+    }
+  }
+
+  return ok({
+    completed,
+    skipped,
+    failed,
+    not_found: ids.length - rows.length,
+    error: firstError || undefined,
   });
 });
 
