@@ -549,7 +549,6 @@ const buildTab = ref<'status' | 'draft' | 'combos'>('status');
 const buildTabs = [
   { key: 'status' as const, label: '任务状态' },
   { key: 'draft' as const, label: '待审核清单' },
-  { key: 'combos' as const, label: '待发布卷组' },
 ];
 /** 科目建档子页签：大纲知识点提取 / 补充知识点提取 / 管理知识点 */
 const buildMode = ref<'index' | 'main' | 'import' | 'outline'>('main');
@@ -3479,6 +3478,24 @@ onMounted(() => {
 
         <template v-if="buildTab === 'draft'">
           <template v-if="buildJob.confirmed || buildJob.draft">
+          <h3>待审核卷组</h3>
+          <p class="small muted">卷组 = 某个资格（IGCSE / AS / A_LEVEL）考哪些试卷的组合，例如「AS：P1,P2」。不是每个科目都需要卷组：不需要可以全部删除（留空）。解析生成草稿时会自动带出索引里已有的卷组，可在这里修改、新增或删除；发布时按资格整体替换卷组。A2 不是独立资格，不能出现在卷组里；卷组引用的试卷必须先在试卷表存在。</p>
+          <div class="btn-row">
+            <button class="btn ghost" type="button" @click="addBuildCombo">新增卷组</button>
+          </div>
+          <div v-for="(combo, index) in buildCombos" :key="index" class="build-combo-row">
+            <label class="build-combo-field">
+              资格
+              <select v-model="combo.qualification" class="input">
+                <option value="IGCSE">IGCSE</option>
+                <option value="AS">AS</option>
+                <option value="A_LEVEL">A_LEVEL</option>
+                <option value="O_LEVEL">O_LEVEL</option>
+              </select>
+            </label>
+            <label class="build-combo-field">试卷（逗号分隔）<input v-model="combo.papers" class="input" placeholder="P1,P2" /></label>
+            <button class="btn ghost" type="button" @click="removeBuildCombo(index)">删除</button>
+          </div>
           <div class="form-grid">
             <label>版本号<input v-model="buildVersion" class="input" /></label>
             <label>考试年份（逗号分隔）<input v-model="buildExamYears" class="input" /></label>
@@ -3569,41 +3586,21 @@ onMounted(() => {
               </table>
             </div>
           </div>
-          </template>
-          <p v-else class="small muted">还没有草稿。在「任务状态」里点「解析 PDF」，再点「生成草稿」。</p>
-
-        </template>
-
-        <template v-if="buildTab === 'combos'">
-          <h3>待发布卷组</h3>
-          <p class="small muted">卷组 = 某个资格（IGCSE / AS / A_LEVEL）考哪些试卷的组合，例如「AS：P1,P2」。不是每个科目都需要卷组：不需要可以全部删除（留空）。解析生成草稿时会自动带出索引里已有的卷组，可在这里修改、新增或删除；发布时按资格整体替换卷组。A2 不是独立资格，不能出现在卷组里；卷组引用的试卷必须先在试卷表存在。</p>
-          <div class="btn-row">
-            <button class="btn ghost" type="button" @click="addBuildCombo">新增卷组</button>
-          </div>
-          <div v-for="(combo, index) in buildCombos" :key="index" class="build-combo-row">
-            <label class="build-combo-field">
-              资格
-              <select v-model="combo.qualification" class="input">
-                <option value="IGCSE">IGCSE</option>
-                <option value="AS">AS</option>
-                <option value="A_LEVEL">A_LEVEL</option>
-                <option value="O_LEVEL">O_LEVEL</option>
-              </select>
-            </label>
-            <label class="build-combo-field">试卷（逗号分隔）<input v-model="combo.papers" class="input" placeholder="P1,P2" /></label>
-            <button class="btn ghost" type="button" @click="removeBuildCombo(index)">删除</button>
-          </div>
-          <div class="btn-row">
+          <div class="btn-row" style="margin-top: 12px;">
             <button
               class="btn primary"
               type="button"
               :disabled="!!buildBusy || buildJob.status === 'published'"
               @click="publishBuild"
             >
-              保存并发布
+              保存并发布（卷组 + 清单）
             </button>
           </div>
+          </template>
+          <p v-else class="small muted">还没有草稿。在「任务状态」里点「解析 PDF」，再点「生成草稿」。</p>
+
         </template>
+
         </template>
         </template>
 
