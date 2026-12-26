@@ -66,6 +66,9 @@ export interface LlmRepository {
   listCallLogs(limit: number): Promise<Array<Record<string, unknown>>>;
   insertHealthLog(record: { id: string; providerId: string; ok: boolean; latencyMs: number | null }): Promise<void>;
   listHealthLogs(limit: number): Promise<Array<Record<string, unknown>>>;
+  /** 后台配置项（app_settings 表） */
+  getSetting(key: string): Promise<string | null>;
+  setSetting(key: string, value: string): Promise<void>;
 }
 
 export interface RagChunk {

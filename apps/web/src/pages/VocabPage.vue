@@ -38,6 +38,8 @@ const keyword = ref('');
 /** 点「查询」后才生效的查找词 */
 const appliedKeyword = ref('');
 const subjects = ref<Array<{ code: string; name_en: string | null }>>([]);
+/** 自定义分类（如 Form4科学），值以 cat: 开头 */
+const categories = ref<string[]>([]);
 const loading = ref(false);
 const error = ref('');
 const message = ref('');
@@ -78,7 +80,12 @@ async function renameUncategorized(): Promise<void> {
 const filteredTerms = computed(() => {
   const kw = appliedKeyword.value.trim().toLowerCase();
   return terms.value.filter((term) => {
-    if (subjectCode.value && term.subject_code !== subjectCode.value) return false;
+    if (subjectCode.value.startsWith('cat:')) {
+      const cat = subjectCode.value.slice(4);
+      if (cat === '未分类') {
+        if (term.category || term.subject_code) return false;
+      } else if (term.category !== cat) return false;
+    } else if (subjectCode.value && term.subject_code !== subjectCode.value) return false;
     if (!kw) return true;
     return [term.term_en, term.term_zh, term.definition_en, term.definition_zh]
       .some((text) => (text ?? '').toLowerCase().includes(kw));
@@ -141,6 +148,12 @@ async function loadSubjects(): Promise<void> {
   } catch {
     subjects.value = [];
   }
+  try {
+    const data = await api<{ categories: string[] }>('/vocab/categories');
+    categories.value = data.categories ?? [];
+  } catch {
+    categories.value = [];
+  }
 }
 
 async function load(): Promise<void> {
@@ -149,7 +162,12 @@ async function load(): Promise<void> {
   try {
     const query = new URLSearchParams();
     query.set('limit', '2000');
-    if (subjectCode.value) query.set('subject_code', subjectCode.value);
+    if (subjectCode.value.startsWith('cat:')) {
+      const cat = subjectCode.value.slice(4);
+      if (cat !== '未分类') query.set('category', cat);
+    } else if (subjectCode.value) {
+      query.set('subject_code', subjectCode.value);
+    }
     if (appliedKeyword.value.trim()) query.set('q', appliedKeyword.value.trim());
     const data = await api<{ vocab: VocabTerm[] }>(`/vocab?${query.toString()}`);
     terms.value = data.vocab ?? [];
@@ -253,12 +271,17 @@ onMounted(() => {
     <div class="card">
       <div class="form-grid">
         <label>
-          科目代码
+          科目代码 / 自定义分类
           <select v-model="subjectCode" class="input" @change="submitQuery">
             <option value="">全部</option>
-            <option v-for="subject in subjects" :key="subject.code" :value="subject.code">
-              {{ subject.code }}{{ subject.name_en ? ' · ' + subject.name_en : '' }}
-            </option>
+            <optgroup v-if="subjects.length > 0" label="科目">
+              <option v-for="subject in subjects" :key="subject.code" :value="subject.code">
+                {{ subject.code }}{{ subject.name_en ? ' · ' + subject.name_en : '' }}
+              </option>
+            </optgroup>
+            <optgroup v-if="categories.length > 0" label="自定义分类">
+              <option v-for="cat in categories" :key="cat" :value="`cat:${cat}`">{{ cat }}</option>
+            </optgroup>
           </select>
         </label>
         <label>

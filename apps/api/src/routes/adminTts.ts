@@ -2,10 +2,43 @@ import { Hono } from 'hono';
 import type { AppEnv } from '../env';
 import { ApiError, ok, parseJson } from '../lib/http';
 import { requireRole } from '../lib/auth';
-import { ttsBatchSchema } from '@camstudy/shared';
+import { ttsBatchSchema, ttsSettingsSchema } from '@camstudy/shared';
 import { runVocabTtsBatch } from '../services/ttsBatch';
 
 export const adminTtsRoutes = new Hono<AppEnv>();
+
+/** 内置 Edge 朗读可选音色（神经语音，接近真人） */
+const EDGE_VOICES = [
+  { id: 'en-GB-SoniaNeural', label: '英式女声（Sonia）' },
+  { id: 'en-GB-RyanNeural', label: '英式男声（Ryan）' },
+  { id: 'en-US-AriaNeural', label: '美式女声（Aria）' },
+  { id: 'en-US-GuyNeural', label: '美式男声（Guy）' },
+] as const;
+
+/** GET /admin/tts/settings：当前词汇发音音色与可选音色 */
+adminTtsRoutes.get('/admin/tts/settings', async (c) => {
+  await requireRole(c, ['admin', 'tutor']);
+  const ports = c.get('ports');
+  const saved = await ports.repositories.llm.getSetting('tts_edge_voice');
+  const voice = saved || ports.config.ttsEdgeVoice || 'en-GB-SoniaNeural';
+  return ok({ voice, voices: EDGE_VOICES }, 200);
+});
+
+/** PUT /admin/tts/settings：保存音色；regenerate=true 时把已有音频重置为待生成 */
+adminTtsRoutes.put('/admin/tts/settings', async (c) => {
+  await requireRole(c, ['admin']);
+  const input = await parseJson(c.req.raw, ttsSettingsSchema);
+  if (!EDGE_VOICES.some((item) => item.id === input.voice)) {
+    throw new ApiError('INVALID_VOICE', '不支持的音色，请从列表中选择', 400);
+  }
+  const ports = c.get('ports');
+  await ports.repositories.llm.setSetting('tts_edge_voice', input.voice);
+  let reset = 0;
+  if (input.regenerate) {
+    reset = await ports.repositories.vocab.resetAllAudioForRegenerate();
+  }
+  return ok({ voice: input.voice, reset }, 200);
+});
 
 /**
  * POST /admin/tts/vocab/batch

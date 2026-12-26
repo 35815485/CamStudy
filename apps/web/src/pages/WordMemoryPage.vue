@@ -89,6 +89,21 @@ function zhOf(word: WordItem): string {
   return (word.term_zh || word.definition_zh || '').trim();
 }
 
+/** 完整中文（词义 + 中文解释），悬停时显示 */
+function fullZhOf(word: WordItem): string {
+  const t = (word.term_zh ?? '').trim();
+  const d = (word.definition_zh ?? '').trim();
+  if (t && d && !t.includes(d)) return `${t}：${d}`;
+  return t || d;
+}
+
+/** 卡片上的简短中文：只取第一个义项，长解释悬停再看 */
+function shortZhOf(word: WordItem): string {
+  const full = zhOf(word);
+  const head = full.split(/[：:；;，,、\n]/)[0]?.trim() ?? '';
+  return head || full;
+}
+
 function pronounce(word: WordItem): void {
   void speak(word.term_en, word.audio_url ?? null, 0.95);
 }
@@ -120,7 +135,8 @@ function startCards(source?: WordItem[]): void {
   }
   error.value = '';
   cardRunning.value = true;
-  cardDeck.value = shuffle(pool).slice(0, source ? pool.length : Math.min(CARD_ROUND, pool.length));
+  // 按词汇表顺序出词，不再打乱
+  cardDeck.value = source ? [...pool] : pool.slice(0, Math.min(CARD_ROUND, pool.length));
   cardIndex.value = 0;
   cardFlipped.value = false;
   cardKnown.value = [];
@@ -239,6 +255,9 @@ interface MatchBurst {
 const BURST_COLORS = ['#ffe14d', '#ff7a59', '#ff4fa3', '#7cf7ff', '#9dff6b', '#ffffff', '#ffb347', '#c084fc'];
 const memTiles = ref<MemTile[]>([]);
 const matchBursts = ref<MatchBurst[]>([]);
+const matchBoardEl = ref<HTMLElement | null>(null);
+const matchHover = ref<{ en: string; zh: string; x: number; below: boolean } | null>(null);
+let matchOrderIdx = 0;
 let burstSeq = 0;
 const memFirst = ref<string | null>(null);
 const memTries = ref(0);
@@ -279,7 +298,16 @@ function seedMatchBatch(layerIndex: number): void {
   const free = freeMatchSlots();
   const pairCount = Math.min(MEMORY_PAIRS, Math.floor(free.length / 2), activeWords.value.length);
   if (pairCount <= 0) return;
-  const picked = shuffle(activeWords.value).slice(0, pairCount);
+  // 按词汇表顺序取词（循环使用范围里的词，每批不重复）
+  const pool = activeWords.value;
+  const picked: WordItem[] = [];
+  let guard = 0;
+  while (picked.length < pairCount && guard < pool.length * 2) {
+    const cand = pool[matchOrderIdx % pool.length]!;
+    matchOrderIdx += 1;
+    guard += 1;
+    if (!picked.some((p) => p.id === cand.id)) picked.push(cand);
+  }
   const tiles: MemTile[] = [];
   let cursor = 0;
   for (const word of picked) {
@@ -292,7 +320,7 @@ function seedMatchBatch(layerIndex: number): void {
     });
     tiles.push({
       key: `${word.id}-zh-${Date.now()}-${layerIndex}`,
-      termId: word.id, kind: 'zh', text: zhOf(word),
+      termId: word.id, kind: 'zh', text: shortZhOf(word),
       word, selected: false, wrong: false, gone: false, layer: layerIndex, slot: zhSlot,
     });
   }
@@ -321,6 +349,8 @@ function startMemory(): void {
   memTiles.value = [];
   matchBursts.value = [];
   memFirst.value = null;
+  matchHover.value = null;
+  matchOrderIdx = 0;
   memTries.value = 0;
   memPairsTotal.value = 0;
   memPairsDone.value = 0;
@@ -365,7 +395,26 @@ function endMatch(): void {
   memTiles.value = [];
   matchBursts.value = [];
   memFirst.value = null;
+  matchHover.value = null;
   memWon.value = false;
+}
+
+/** 鼠标移到牌上：在棋盘上方悬浮显示完整英文 + 完整中文 */
+function showMatchHover(e: Event, tile: MemTile): void {
+  if (tile.gone) return;
+  const board = matchBoardEl.value;
+  const target = e.currentTarget as HTMLElement | null;
+  if (!board || !target) return;
+  const boardRect = board.getBoundingClientRect();
+  const rect = target.getBoundingClientRect();
+  const x = Math.min(Math.max(rect.left + rect.width / 2 - boardRect.left, 120), boardRect.width - 120);
+  const below = rect.top - boardRect.top < 100;
+  matchHover.value = {
+    en: tile.word.term_en,
+    zh: fullZhOf(tile.word),
+    x,
+    below,
+  };
 }
 
 function tileAtSlot(slot: number): MemTile | null {
@@ -508,6 +557,7 @@ function resetGames(): void {
   memTiles.value = [];
   matchBursts.value = [];
   memFirst.value = null;
+  matchHover.value = null;
   memWon.value = false;
   cardRunning.value = false;
   cardDeck.value = [];
@@ -804,7 +854,7 @@ onUnmounted(() => {
         >结束</button>
       </div>
       <template v-if="memTiles.length > 0">
-        <div class="match-board">
+        <div ref="matchBoardEl" class="match-board">
           <div class="match-hud">
             <div class="match-chip">
               <span class="chip-label">已消除</span>
@@ -838,8 +888,9 @@ onUnmounted(() => {
                 type="button"
                 :disabled="memWon || tile.gone"
                 @click="clickTile(slotIndex)"
+                @mouseenter="showMatchHover($event, tile)"
+                @mouseleave="matchHover = null"
               >
-                <span class="tile-badge">{{ tile.kind === 'en' ? '🔤' : '🀄' }}</span>
                 <span v-if="tile.selected" class="tile-check" aria-hidden="true">✓</span>
                 <span class="tile-text">{{ tile.text }}</span>
               </button>
@@ -872,6 +923,15 @@ onUnmounted(() => {
               </div>
             </div>
           </div>
+          <div
+            v-if="matchHover"
+            class="match-hover"
+            :class="{ below: matchHover.below }"
+            :style="{ left: `${matchHover.x}px` }"
+          >
+            <strong class="hv-en">{{ matchHover.en }}</strong>
+            <span class="hv-zh">{{ matchHover.zh }}</span>
+          </div>
         </div>
         <p class="small muted">点一张英文牌和它对应的中文牌，配成一对就消掉；点错会抖动。每隔一段时间自动生成新组合，旧组向上升层。点英文牌会朗读该词。</p>
       </template>
@@ -880,7 +940,7 @@ onUnmounted(() => {
 
     <!-- ================= 祖玛消除 ================= -->
     <div v-else class="card">
-      <ZumaGame :subject-code="scopeLabel" :words="words" />
+      <ZumaGame :subject-code="scopeLabel" :words="activeWords" />
     </div>
       </div>
     </div>
@@ -1249,21 +1309,14 @@ onUnmounted(() => {
 .match-card .tile-text {
   position: relative;
   z-index: 1;
-  display: block;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   max-width: 100%;
-}
-
-.match-card .tile-badge {
-  position: absolute;
-  top: 3px;
-  left: 5px;
-  z-index: 2;
-  padding: 0 4px;
-  border-radius: 999px;
-  font-size: 0.68rem;
-  line-height: 1.25;
-  font-weight: 700;
-  opacity: 0.92;
+  overflow: hidden;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
 }
 
 .match-card.en {
@@ -1273,13 +1326,9 @@ onUnmounted(() => {
     inset 0 -6px 10px rgba(170, 80, 0, 0.14);
 }
 
-.match-card.en .tile-badge {
-  background: rgba(255, 255, 255, 0.65);
-  color: #7a3c00;
-}
-
 .match-card.en .tile-text {
   text-shadow: 0 1px 0 rgba(255, 255, 255, 0.6);
+  text-decoration-color: #dc2626;
 }
 
 .match-card.zh {
@@ -1289,13 +1338,9 @@ onUnmounted(() => {
     inset 0 -6px 10px rgba(0, 30, 80, 0.18);
 }
 
-.match-card.zh .tile-badge {
-  background: rgba(255, 255, 255, 0.35);
-  color: #fff;
-}
-
 .match-card.zh .tile-text {
   text-shadow: 0 2px 2px rgba(0, 30, 80, 0.5);
+  text-decoration-color: #1e3a8a;
 }
 
 .match-card:hover:not(:disabled):not(.gone) {
@@ -1334,6 +1379,52 @@ onUnmounted(() => {
   font-size: 0.75rem;
   font-weight: 900;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+/* 悬停放大浮层：显示完整英文与中文 */
+.match-hover {
+  position: absolute;
+  top: 0;
+  transform: translate(-50%, calc(-100% + 4px));
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  max-width: min(90%, 560px);
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: rgba(6, 16, 32, 0.94);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  text-align: center;
+  line-height: 1.3;
+}
+
+.match-hover.below {
+  top: 0;
+  transform: translate(-50%, 80px);
+}
+
+.match-hover .hv-en {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: #ffe1a8;
+  text-decoration: underline;
+  text-decoration-color: #ef4444;
+  text-decoration-thickness: 3px;
+  text-underline-offset: 3px;
+  word-break: break-word;
+}
+
+.match-hover .hv-zh {
+  font-size: 1rem;
+  color: #ffffff;
+  text-decoration: underline;
+  text-decoration-color: #3b82f6;
+  text-decoration-thickness: 3px;
+  text-underline-offset: 3px;
+  word-break: break-word;
 }
 
 /* 有牌被选中时，其他牌变暗，一眼看出已选 / 未选 */

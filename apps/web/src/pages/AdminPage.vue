@@ -1360,6 +1360,96 @@ function setVocabTab(next: 'extract' | 'import' | 'review' | 'all' | 'delete'): 
   vocabSearch.value = '';
 }
 
+/* ================= 词汇发音：音色设置 + 批量生成 ================= */
+const ttsSettings = ref<{ voice: string; voices: Array<{ id: string; label: string }> }>({ voice: '', voices: [] });
+const ttsVoiceDraft = ref('');
+const ttsRegenerate = ref(true);
+const ttsStats = ref<Record<string, number>>({});
+const ttsBusy = ref(false);
+const ttsMessage = ref('');
+const ttsPendingCount = computed(() => (ttsStats.value.none ?? 0) + (ttsStats.value.failed ?? 0));
+
+function ttsVoiceLabel(id: string): string {
+  return ttsSettings.value.voices.find((item) => item.id === id)?.label ?? id;
+}
+
+async function refreshTtsStats(): Promise<void> {
+  const stats = await api<{ stats: Array<{ audio_status: string; count: number }> }>('/admin/tts/stats');
+  const map: Record<string, number> = {};
+  for (const row of stats.stats ?? []) map[row.audio_status] = Number(row.count);
+  ttsStats.value = map;
+}
+
+async function loadTtsSettings(): Promise<void> {
+  try {
+    const data = await api<{ voice: string; voices: Array<{ id: string; label: string }> }>('/admin/tts/settings');
+    ttsSettings.value = data;
+    ttsVoiceDraft.value = data.voice;
+    await refreshTtsStats();
+  } catch (e) {
+    ttsMessage.value = `发音设置加载失败：${e instanceof Error ? e.message : '未知错误'}`;
+  }
+}
+
+async function saveTtsVoice(): Promise<void> {
+  if (ttsBusy.value || !ttsVoiceDraft.value) return;
+  ttsBusy.value = true;
+  ttsMessage.value = '保存中…';
+  try {
+    const res = await api<{ voice: string; reset: number }>('/admin/tts/settings', {
+      method: 'PUT',
+      json: { voice: ttsVoiceDraft.value, regenerate: ttsRegenerate.value },
+    });
+    ttsSettings.value = { ...ttsSettings.value, voice: res.voice };
+    await refreshTtsStats();
+    ttsMessage.value = `已保存音色：${ttsVoiceLabel(res.voice)}${res.reset > 0 ? `；已重置 ${res.reset} 条发音，点「批量生成发音」按新音色重新生成` : ''}`;
+  } catch (e) {
+    ttsMessage.value = `保存失败：${e instanceof Error ? e.message : '未知错误'}`;
+  } finally {
+    ttsBusy.value = false;
+  }
+}
+
+async function generateAllTts(): Promise<void> {
+  if (ttsBusy.value) return;
+  ttsBusy.value = true;
+  ttsMessage.value = '准备生成…';
+  let generated = 0;
+  let failed = 0;
+  try {
+    // 每次最多 10 条，循环直到没有待生成的词条（最多 300 轮，即 3000 条）
+    for (let i = 0; i < 300; i += 1) {
+      const res = await api<{ queued: number; generated: number; failed: number; released: number }>(
+        '/admin/tts/vocab/batch',
+        { method: 'POST', json: { limit: 10 } },
+      );
+      generated += res.generated;
+      failed += res.failed;
+      if (res.queued === 0) break;
+      ttsMessage.value = `生成中… 已生成 ${generated} 条，失败 ${failed} 条`;
+      if (res.generated === 0 && res.released > 0) {
+        ttsMessage.value = `生成中止：TTS 暂时不可用（已生成 ${generated} 条）。`;
+        return;
+      }
+      if (res.generated === 0 && res.failed > 0) {
+        ttsMessage.value = `生成中止：本批全部失败（已生成 ${generated} 条）。`;
+        return;
+      }
+      if (res.generated === 0) break;
+    }
+    ttsMessage.value = `批量生成完成：新生成 ${generated} 条，失败 ${failed} 条。`;
+  } catch (e) {
+    ttsMessage.value = `批量生成中断（已生成 ${generated} 条）：${e instanceof Error ? e.message : '未知错误'}`;
+  } finally {
+    ttsBusy.value = false;
+    try {
+      await refreshTtsStats();
+    } catch {
+      // 忽略统计刷新失败
+    }
+  }
+}
+
 /* ================= 自定义导入词汇（TXT / CSV / PDF / 图片 OCR） ================= */
 const vocabCategories = ref<string[]>([]);
 const vocabUncategorizedCount = ref(0);
@@ -2844,7 +2934,7 @@ onMounted(() => {
 
     <div class="tabs">
       <button class="tab" :class="{ active: tab === 'build' }" type="button" @click="tab = 'build'">科目建档</button>
-      <button class="tab" :class="{ active: tab === 'vocab' }" type="button" @click="tab = 'vocab'; loadVocab()">词汇管理</button>
+      <button class="tab" :class="{ active: tab === 'vocab' }" type="button" @click="tab = 'vocab'; loadVocab(); loadTtsSettings()">词汇管理</button>
       <button class="tab" :class="{ active: tab === 'questions' }" type="button" @click="tab = 'questions'">题库管理</button>
       <button class="tab" :class="{ active: tab === 'ai' }" type="button" @click="tab = 'ai'; loadAiDrafts()">AI 批改</button>
       <button class="tab" :class="{ active: tab === 'llm' }" type="button" @click="tab = 'llm'">LLM 配置</button>
@@ -3716,6 +3806,35 @@ onMounted(() => {
     </template>
 
     <template v-if="tab === 'vocab'">
+      <div class="card">
+        <strong>词汇发音（音色设置 + 批量生成）</strong>
+        <p class="small muted">
+          词条发音用微软 Edge 在线朗读的神经语音（英式 / 美式，女声 / 男声，接近真人）。同一时间只保存一套 mp3：换音色后重置并重新生成会覆盖旧音频，不需要做两套；没生成 mp3 的词条会临时用浏览器朗读。
+        </p>
+        <div class="form-grid">
+          <label>
+            发音音色
+            <select v-model="ttsVoiceDraft" class="input" :disabled="ttsBusy">
+              <option v-for="voice in ttsSettings.voices" :key="voice.id" :value="voice.id">{{ voice.label }}</option>
+            </select>
+          </label>
+          <label>
+            &nbsp;
+            <span class="small"><input v-model="ttsRegenerate" type="checkbox" :disabled="ttsBusy" /> 保存后重置全部已有发音，按新音色重新生成</span>
+          </label>
+          <label>
+            &nbsp;
+            <button class="btn" type="button" :disabled="ttsBusy || !ttsVoiceDraft" @click="saveTtsVoice">保存音色</button>
+          </label>
+        </div>
+        <div class="btn-row">
+          <button class="btn primary" type="button" :disabled="ttsBusy" @click="generateAllTts">
+            {{ ttsBusy ? '生成中…' : `批量生成发音（待生成 ${ttsPendingCount}，已生成 ${ttsStats.ready ?? 0}）` }}
+          </button>
+          <button class="btn ghost" type="button" :disabled="ttsBusy" @click="loadTtsSettings">刷新</button>
+        </div>
+        <p v-if="ttsMessage" class="small">{{ ttsMessage }}</p>
+      </div>
       <div class="admin-sub-layout">
       <nav class="tabs vocab-tabs admin-sub-tabs" aria-label="词汇管理子页签">
         <button class="tab" :class="{ active: vocabTab === 'extract' }" type="button" @click="setVocabTab('extract')">导入术语</button>

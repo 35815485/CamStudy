@@ -878,6 +878,15 @@ export class D1VocabRepository implements VocabRepository {
     );
   }
 
+  async resetAllAudioForRegenerate(): Promise<number> {
+    const result = await runSql(
+      this.db,
+      `UPDATE vocabulary SET audio_status = 'none', audio_r2_key = NULL, audio_error = NULL, updated_at = datetime('now')
+       WHERE audio_status IN ('ready', 'failed')`,
+    );
+    return Number(result.meta.changes ?? 0);
+  }
+
   async audioStats(subjectCode?: string): Promise<Array<{ audio_status: string; count: number }>> {
     const subjectFilter = subjectCode ? 'WHERE subject_code = ?' : '';
     const params = subjectCode ? [subjectCode] : [];

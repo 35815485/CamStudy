@@ -257,6 +257,13 @@ export const ttsBatchSchema = z.object({
   subject_code: z.string().trim().max(20).optional(),
 });
 
+/** 后台设置词汇发音音色 */
+export const ttsSettingsSchema = z.object({
+  voice: z.string().trim().min(1).max(100),
+  /** true 时把已有音频全部重置为待生成，按新音色重新生成 */
+  regenerate: z.boolean().optional(),
+});
+
 export const importTextSchema = z.object({
   source_type: z.enum(['text', 'url', 'file']).default('text'),
   source_url: z.string().trim().max(1000).optional(),

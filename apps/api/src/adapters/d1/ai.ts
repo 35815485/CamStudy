@@ -127,6 +127,20 @@ export class D1LlmRepository implements LlmRepository {
       `SELECT provider_id, ok, latency_ms, checked_at FROM llm_health_logs ORDER BY checked_at DESC LIMIT ${limit}`,
     );
   }
+
+  async getSetting(key: string): Promise<string | null> {
+    const row = await firstRow<{ value: string }>(this.db, 'SELECT value FROM app_settings WHERE key = ?', [key]);
+    return row?.value ?? null;
+  }
+
+  async setSetting(key: string, value: string): Promise<void> {
+    await runSql(
+      this.db,
+      `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, datetime('now'))
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`,
+      [key, value],
+    );
+  }
 }
 
 export class D1RagRepository implements RagRepository {
@@ -187,6 +201,20 @@ export class D1TtsRepository implements TtsRepository {
       this.db,
       `SELECT id, provider_id, model_name, vocab_id, latency_ms, status, error_code, created_at
        FROM tts_call_logs ORDER BY created_at DESC LIMIT ${Math.min(limit, 200)}`,
+    );
+  }
+
+  async getSetting(key: string): Promise<string | null> {
+    const row = await firstRow<{ value: string }>(this.db, 'SELECT value FROM app_settings WHERE key = ?', [key]);
+    return row?.value ?? null;
+  }
+
+  async setSetting(key: string, value: string): Promise<void> {
+    await runSql(
+      this.db,
+      `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, datetime('now'))
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = datetime('now')`,
+      [key, value],
     );
   }
 }

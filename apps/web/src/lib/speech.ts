@@ -74,8 +74,13 @@ function playMp3(url: string, timeoutMs: number): Promise<void> {
 
 /** 女声优先：浏览器本地语音没有统一性别字段，用已知女声名 / Female 关键字判断 */
 const FEMALE_HINTS = ['female', 'sonia', 'libby', 'hazel', 'maisie', 'serena', 'kate', 'stephanie', 'zira', 'aria', 'jenny', 'susan', 'samantha', 'victoria'];
+/** 已知男声名：尽量不选，避免默认落到男声 */
+const MALE_HINTS = ['male', 'guy', 'ryan', 'george', 'daniel', 'david', 'mark', 'arthur', 'oliver', 'thomas', 'william', 'james', 'eric', 'andrew', 'brian', 'christopher', 'roger', 'steffan'];
 function looksFemale(voice: SpeechSynthesisVoice): boolean {
   const name = voice.name.toLowerCase();
+  // female 里含 male，先判断女声
+  if (name.includes('female')) return true;
+  if (MALE_HINTS.some((hint) => name.includes(hint))) return false;
   return FEMALE_HINTS.some((hint) => name.includes(hint));
 }
 function pickEnGbVoice(): SpeechSynthesisVoice | null {
@@ -86,7 +91,8 @@ function pickEnGbVoice(): SpeechSynthesisVoice | null {
   if (enGbFemale) return enGbFemale;
   const enAny = voices.filter((voice) => voice.lang.toLowerCase().startsWith('en'));
   const enFemale = enAny.find(looksFemale);
-  return enGb[0] ?? enFemale ?? enAny[0] ?? null;
+  // 英式女声 → 任意英文女声 → 英式（含男声）→ 任意英文
+  return enFemale ?? enGb[0] ?? enAny[0] ?? null;
 }
 
 /** Chrome 等浏览器会在第一次调用前异步加载语音列表；没有就等一小段时间再取 */
@@ -132,6 +138,9 @@ export async function speak(text: string, audioUrl?: string | null, rate = 1): P
       // 落到 Web Speech
     }
   }
+  if (token !== generation) return 'silent';
+  // 先等浏览器语音列表加载完，否则第一次会落到系统默认（常常是男声）
+  await ensureVoicesLoaded();
   if (token !== generation) return 'silent';
   return speakWithWebSpeech(text, rate);
 }

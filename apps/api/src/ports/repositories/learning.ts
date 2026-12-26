@@ -382,6 +382,8 @@ export interface VocabRepository {
   releaseAudioClaim(id: string): Promise<void>;
   /** admin 重试：failed → none，清空 audio_error */
   resetAudioForRetry(id: string): Promise<void>;
+  /** 换音色后把已有音频全部退回待生成（返回受影响条数） */
+  resetAllAudioForRegenerate(): Promise<number>;
   /** 按科目统计各音频状态的词汇数（后台排查） */
   audioStats(subjectCode?: string): Promise<Array<{ audio_status: string; count: number }>>;
 }

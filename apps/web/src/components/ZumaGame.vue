@@ -87,7 +87,7 @@ const ballCount = ref(0);
 const loaded = ref<LoadedBall | null>(null);
 const nextLoaded = ref<LoadedBall | null>(null);
 /** 鼠标悬停在球上时显示的放大文字（含对应中/英文） */
-const hoverInfo = ref<{ termId: string; kind: Kind; text: string; other: string } | null>(null);
+const hoverInfo = ref<{ termId: string; kind: Kind; text: string; en: string; zh: string } | null>(null);
 
 let chain: ChainBall[] = [];
 let shots: Shot[] = [];
@@ -114,6 +114,21 @@ let zumaResizeObserver: ResizeObserver | undefined;
 
 function zhOf(w: WordItem): string {
   return (w.term_zh || w.definition_zh || '').trim();
+}
+
+/** 完整中文（词义 + 中文解释），悬停时显示 */
+function fullZh(w: WordItem): string {
+  const t = (w.term_zh ?? '').trim();
+  const d = (w.definition_zh ?? '').trim();
+  if (t && d && !t.includes(d)) return `${t}：${d}`;
+  return t || d;
+}
+
+/** 球上的简短中文：只取第一个义项，太长就截断，完整内容悬停看 */
+function ballZh(w: WordItem): string {
+  const full = zhOf(w);
+  const head = full.split(/[：:；;，,、\n]/)[0]?.trim() || full;
+  return head.length > 7 ? `${head.slice(0, 6)}…` : head;
 }
 
 function ballHue(termId: string, kind: Kind): number {
@@ -198,46 +213,28 @@ function pointAt(s: number): { x: number; y: number } {
 function buildChain(count: number): ChainBall[] {
   const pool = props.words.filter((w) => w.term_en.trim().length > 0 && zhOf(w).length > 0);
   const pairs = Math.max(1, Math.floor(count / 2));
-  // 1. 先按词把对数分匀（每个词最多差一对）
-  const order = [...pool];
-  for (let i = order.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [order[i], order[j]] = [order[j]!, order[i]!];
-  }
-  const byWord = new Map<string, { kind: Kind; text: string }[]>();
+  // 按词汇表顺序分配每一对（词用完后从头循环）
+  const need = new Map<string, number>();
   for (let i = 0; i < pairs; i += 1) {
-    const w = order[i % order.length]!;
-    const list = byWord.get(w.id) ?? [];
-    list.push({ kind: 'en', text: w.term_en });
-    list.push({ kind: 'zh', text: zhOf(w) });
-    byWord.set(w.id, list);
+    const w = pool[i % pool.length]!;
+    need.set(w.id, (need.get(w.id) ?? 0) + 1);
   }
-  // 2. 每次挑剩余球最多、且和上一颗不同词的球，保证相邻不同词
+  // 按词汇表顺序依次出场：英文一轮、中文一轮，避免同词相邻自动消除
+  const maxNeed = Math.max(0, ...need.values());
   const out: ChainBall[] = [];
-  let prevTerm = '';
-  const total = pairs * 2;
-  while (out.length < total) {
-    let bestTerm = '';
-    let bestN = -1;
-    for (const [termId, arr] of byWord) {
-      if (arr.length === 0 || termId === prevTerm) continue;
-      if (arr.length > bestN) {
-        bestN = arr.length;
-        bestTerm = termId;
+  for (let pass = 0; pass < maxNeed; pass += 1) {
+    for (const kind of ['en', 'zh'] as Kind[]) {
+      for (const w of pool) {
+        if ((need.get(w.id) ?? 0) <= pass) continue;
+        out.push({
+          id: `c${++idSeq}`,
+          termId: w.id,
+          kind,
+          text: kind === 'en' ? w.term_en : ballZh(w),
+          s: 0,
+        });
       }
     }
-    if (!bestTerm) {
-      for (const [termId, arr] of byWord) {
-        if (arr.length > 0) {
-          bestTerm = termId;
-          break;
-        }
-      }
-    }
-    const arr = byWord.get(bestTerm)!;
-    const pick = arr.splice(Math.floor(Math.random() * arr.length), 1)[0]!;
-    prevTerm = bestTerm;
-    out.push({ id: `c${++idSeq}`, termId: bestTerm, kind: pick.kind, text: pick.text, s: 0 });
   }
   return out;
 }
@@ -270,23 +267,21 @@ function pickLoaded(excludeTermId?: string): LoadedBall | null {
   if (pool.length === 0) return null;
   // 只挑炮弹能直接打到的球当目标，保证每一发都有解
   const reachable = chain.filter((b) => hasClearShot(b));
-  const candidates = reachable.filter(
-    (b) => pool.some((w) => w.id === b.termId) && b.termId !== excludeTermId,
-  );
-  let target: ChainBall | null = null;
-  if (candidates.length > 0) {
-    target = candidates[Math.floor(Math.random() * candidates.length)]!;
-  } else if (reachable.length > 0) {
-    target = reachable[Math.floor(Math.random() * reachable.length)]!;
-  }
-  if (target) {
-    const w = pool.find((x) => x.id === target!.termId)!;
-    const kind: Kind = target.kind === 'en' ? 'zh' : 'en';
-    return { termId: w.id, kind, text: kind === 'en' ? w.term_en : zhOf(w) };
-  }
-  const w = pool[Math.floor(Math.random() * pool.length)]!;
-  const kind: Kind = Math.random() < 0.5 ? 'en' : 'zh';
-  return { termId: w.id, kind, text: kind === 'en' ? w.term_en : zhOf(w) };
+  // 按词汇表顺序找第一个能打到的词（尽量不和上一颗炮弹同词）
+  const pick = (skipExclude: boolean): LoadedBall | null => {
+    for (const w of pool) {
+      if (skipExclude && w.id === excludeTermId) continue;
+      const b = reachable.find((x) => x.termId === w.id);
+      if (!b) continue;
+      const kind: Kind = b.kind === 'en' ? 'zh' : 'en';
+      return { termId: w.id, kind, text: kind === 'en' ? w.term_en : ballZh(w) };
+    }
+    return null;
+  };
+  const found = pick(true) ?? pick(false);
+  if (found) return found;
+  const w = pool.find((x) => x.id !== excludeTermId) ?? pool[0]!;
+  return { termId: w.id, kind: 'en', text: w.term_en };
 }
 
 function spawnWave(): void {
@@ -762,15 +757,26 @@ function drawBall(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
-  ctx.lineWidth = Math.max(1.6, size * 0.2);
-  ctx.strokeStyle = isEn ? 'rgba(255,247,228,0.9)' : 'rgba(3,16,42,0.95)';
+  const outlineColor = isEn ? 'rgba(255,247,228,0.9)' : 'rgba(3,16,42,0.95)';
   ctx.fillStyle = isEn ? '#241000' : '#ffffff';
   const lineH = size * 1.04;
   const baseY = y + r * 0.06;
   lines.forEach((line, idx) => {
     const ly = baseY + (idx - (lines.length - 1) / 2) * lineH;
+    const textW = ctx.measureText(line).width;
+    ctx.strokeStyle = outlineColor;
+    ctx.lineWidth = Math.max(1.6, size * 0.2);
     ctx.strokeText(line, x, ly);
+    ctx.fillStyle = isEn ? '#241000' : '#ffffff';
     ctx.fillText(line, x, ly);
+    // 英文下划红线，中文下划蓝线
+    const lw = Math.min(textW, r * 1.7);
+    ctx.strokeStyle = isEn ? '#dc2626' : '#93c5fd';
+    ctx.lineWidth = Math.max(1.4, size * 0.11);
+    ctx.beginPath();
+    ctx.moveTo(x - lw / 2, ly + size * 0.55);
+    ctx.lineTo(x + lw / 2, ly + size * 0.55);
+    ctx.stroke();
   });
   ctx.restore();
 }
@@ -1191,7 +1197,8 @@ function refreshHover(): void {
     termId: found.termId,
     kind: found.kind,
     text: found.text,
-    other: w ? (found.kind === 'en' ? zhOf(w) : w.term_en) : '',
+    en: w?.term_en ?? '',
+    zh: w ? fullZh(w) : '',
   };
 }
 
@@ -1312,9 +1319,9 @@ const waveLabel = computed(() => (wave.value > 0 ? `第 ${wave.value} 波` : '-'
       @click="onCanvasClick"
     >
       <canvas></canvas>
-      <div v-if="hoverInfo" class="zuma-hover" :class="hoverInfo.kind">
-        <strong>{{ hoverInfo.text }}</strong>
-        <span v-if="hoverInfo.other">{{ hoverInfo.other }}</span>
+      <div v-if="hoverInfo" class="zuma-hover">
+        <strong>{{ hoverInfo.en }}</strong>
+        <span v-if="hoverInfo.zh">{{ hoverInfo.zh }}</span>
       </div>
       <div v-if="words.length < MIN_WORDS" class="zuma-hint">
         <span class="small muted">该科目可用词汇不足（至少需要 {{ MIN_WORDS }} 个词条）</span>
@@ -1470,31 +1477,31 @@ const waveLabel = computed(() => (wave.value > 0 ? `第 ${wave.value} 波` : '-'
   padding: 8px 16px;
   border-radius: 12px;
   background: rgba(6, 16, 32, 0.92);
-  border: 2px solid #ffb35c;
+  border: 2px solid #cbd5e1;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
   pointer-events: none;
   text-align: center;
   line-height: 1.2;
 }
 
-.zuma-hover.zh {
-  border-color: #5fa8ff;
-}
-
 .zuma-hover strong {
   font-size: 26px;
   font-weight: 800;
   color: #ffe1a8;
+  text-decoration: underline;
+  text-decoration-color: #ef4444;
+  text-decoration-thickness: 3px;
+  text-underline-offset: 3px;
   word-break: break-word;
-}
-
-.zuma-hover.zh strong {
-  color: #d6ecff;
 }
 
 .zuma-hover span {
   font-size: 16px;
-  color: rgba(255, 255, 255, 0.88);
+  color: rgba(255, 255, 255, 0.92);
+  text-decoration: underline;
+  text-decoration-color: #3b82f6;
+  text-decoration-thickness: 3px;
+  text-underline-offset: 3px;
   word-break: break-word;
 }
 

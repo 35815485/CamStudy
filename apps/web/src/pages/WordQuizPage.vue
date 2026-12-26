@@ -91,10 +91,19 @@ const wrongRevealTimer = ref<ReturnType<typeof setTimeout> | null>(null);
 /** 同一题需要连续答对多少次才允许下一题 */
 const CATCHUP_NEED = 3;
 const catchupCorrect = ref(0);
+/** 当前题是否曾经答错或跳过（答错不加“答对”计数） */
+const questionWrong = ref(false);
+/** 当前题的这次错误是否来自“跳过”按钮 */
+const skipped = ref(false);
 
-/** 当前能不能提交答案：第一次作答，或者答对后还需要再拼/再选 */
+/** 当前能不能提交答案：正确答案收起后，还没连续答对 3 次都算 */
 const canAnswer = computed(
-  () => feedback.value === 'idle' || (feedback.value === 'correct' && catchupCorrect.value < CATCHUP_NEED),
+  () => !wrongReveal.value && catchupCorrect.value < CATCHUP_NEED,
+);
+
+/** 只有第一遍可以听发音；连续答对中的第 2、3 遍不能再听 */
+const listenAllowed = computed(
+  () => catchupCorrect.value === 0 && !wrongReveal.value,
 );
 
 function shuffle<T>(list: T[]): T[] {
@@ -300,6 +309,8 @@ function beginQuestions(): void {
   wrongItems.value = [];
   wrongRemovedCount.value = 0;
   catchupCorrect.value = 0;
+  questionWrong.value = false;
+  skipped.value = false;
   announceQuestion();
 }
 
@@ -329,6 +340,29 @@ function clearWrongReveal(): void {
   wrongReveal.value = false;
 }
 
+/** 答错或跳过：正确答案显示 5 秒，然后收起并重新作答（要连续答对 3 次才进下一题） */
+function markWrong(question: QuizQuestion, bySkip: boolean): void {
+  if (wrongRevealTimer.value) clearTimeout(wrongRevealTimer.value);
+  skipped.value = bySkip;
+  questionWrong.value = true;
+  feedback.value = 'wrong';
+  catchupCorrect.value = 0;
+  selected.value = null;
+  input.value = '';
+  if (wrongStreak.value[question.word.id]) {
+    delete wrongStreak.value[question.word.id];
+    saveWrongBank();
+  }
+  wrongItems.value = [...wrongItems.value, { word: question.word, answer: question.answer }];
+  addWrongWord(question.word);
+  wrongReveal.value = true;
+  wrongRevealTimer.value = setTimeout(() => {
+    wrongReveal.value = false;
+    wrongRevealTimer.value = null;
+    if (feedback.value === 'wrong') feedback.value = 'idle';
+  }, 5000);
+}
+
 function submitAnswer(value: string | null): void {
   const question = current.value;
   if (!question || !canAnswer.value) return;
@@ -340,7 +374,9 @@ function submitAnswer(value: string | null): void {
     : raw === question.answer;
   selected.value = raw;
   if (isCorrect) {
-    if (feedback.value !== 'correct') correctCount.value += 1;
+    // 只有第一遍答对才计入“答对”数量
+    if (catchupCorrect.value === 0 && !questionWrong.value) correctCount.value += 1;
+    skipped.value = false;
     feedback.value = 'correct';
     catchupCorrect.value += 1;
     // 答对后自动清空输入框（还要再拼时可以直接重新输入）
@@ -358,26 +394,19 @@ function submitAnswer(value: string | null): void {
       }
     }
   } else {
-    feedback.value = 'wrong';
-    if (wrongStreak.value[question.word.id]) {
-      delete wrongStreak.value[question.word.id];
-      saveWrongBank();
-    }
-    wrongReveal.value = true;
-    catchupCorrect.value = 0;
-    if (wrongRevealTimer.value) clearTimeout(wrongRevealTimer.value);
-    wrongRevealTimer.value = setTimeout(() => {
-      wrongReveal.value = false;
-      wrongRevealTimer.value = null;
-    }, 5000);
-    wrongItems.value = [...wrongItems.value, { word: question.word, answer: question.answer }];
-    addWrongWord(question.word);
+    markWrong(question, false);
   }
 }
 
+/** 跳过：表示不会，按答错处理 */
+function skipQuestion(): void {
+  const question = current.value;
+  if (!question || !canAnswer.value) return;
+  markWrong(question, true);
+}
+
 function nextQuestion(): void {
-  if (feedback.value === 'idle') return;
-  if (catchupCorrect.value > 0 && catchupCorrect.value < CATCHUP_NEED) return;
+  if (catchupCorrect.value < CATCHUP_NEED) return;
   clearWrongReveal();
   if (qIndex.value + 1 >= questions.value.length) {
     phase.value = 'result';
@@ -388,6 +417,8 @@ function nextQuestion(): void {
   selected.value = null;
   feedback.value = 'idle';
   catchupCorrect.value = 0;
+  questionWrong.value = false;
+  skipped.value = false;
   announceQuestion();
 }
 
@@ -409,6 +440,8 @@ function backToSetup(): void {
   feedback.value = 'idle';
   clearWrongReveal();
   catchupCorrect.value = 0;
+  questionWrong.value = false;
+  skipped.value = false;
 }
 
 /* ================= 数据加载 ================= */
@@ -579,12 +612,12 @@ onMounted(() => {
 
       <!-- 发音题：只播放音频，不显示英文 -->
       <div v-if="current.type === 'pronounce'" class="quiz-prompt quiz-listen">
-        <button class="btn primary" type="button" @click="speakWord(current.word)">🔊 播放发音</button>
-        <span class="small muted">听发音，选择正确的中文释义（可重复播放）</span>
+        <button class="btn primary" type="button" :disabled="!listenAllowed" @click="speakWord(current.word)">🔊 播放发音</button>
+        <span class="small muted">{{ listenAllowed ? '听发音，选择正确的中文释义（可重复播放）' : '后面两遍不能再听发音，凭记忆选择' }}</span>
       </div>
       <div v-else class="quiz-prompt">
         <button
-          v-if="current.type === 'translate' && current.direction === 'en2zh'"
+          v-if="current.type === 'translate' && current.direction === 'en2zh' && listenAllowed"
           class="quiz-prompt-text"
           type="button"
           title="点击朗读"
@@ -612,36 +645,47 @@ onMounted(() => {
           :disabled="!canAnswer || input.trim().length === 0"
           @click="submitAnswer(input)"
         >提交</button>
+        <button
+          class="btn ghost"
+          type="button"
+          :disabled="!canAnswer"
+          @click="skipQuestion"
+        >跳过</button>
       </div>
 
       <!-- 发音题 / 翻译题：选择 -->
-      <div v-else class="quiz-options">
-        <button
-          v-for="option in current.options"
-          :key="option"
-          class="quiz-option"
-          :class="{
-            correct: feedback !== 'idle' && option === current.answer,
-            wrong: feedback === 'wrong' && option === selected,
-          }"
-          type="button"
-          :disabled="!canAnswer || wrongReveal"
-          @click="submitAnswer(option)"
-        >{{ option }}</button>
+      <div v-else class="quiz-options-wrap">
+        <div class="quiz-options">
+          <button
+            v-for="option in current.options"
+            :key="option"
+            class="quiz-option"
+            :class="{
+              correct: feedback !== 'idle' && option === current.answer,
+              wrong: feedback === 'wrong' && option === selected,
+            }"
+            type="button"
+            :disabled="!canAnswer || wrongReveal"
+            @click="submitAnswer(option)"
+          >{{ option }}</button>
+        </div>
+        <div class="quiz-skip-row">
+          <button class="btn ghost" type="button" :disabled="!canAnswer" @click="skipQuestion">跳过</button>
+        </div>
       </div>
 
       <div v-if="feedback !== 'idle'" class="quiz-feedback">
         <p class="small" :class="feedback === 'correct' ? 'quiz-ok' : 'quiz-bad'">
-          {{ feedback === 'correct' ? '答对了！' : `答错了，正确答案：${current.answer}` }}
+          {{ feedback === 'correct' ? '答对了！' : `${skipped ? '已跳过' : '答错了'}，正确答案：${current.answer}` }}
         </p>
         <p v-if="wrongReveal" class="small quiz-bad">
-          答错显示正确答案，{{ 5 }} 秒后消失；再连续答对 {{ CATCHUP_NEED }} 次才可进入下一题（已连续对 {{ catchupCorrect }} 次）
+          正确答案 {{ 5 }} 秒后收起，然后重新作答：连续答对 {{ CATCHUP_NEED }} 次才可进入下一题（已连续对 {{ catchupCorrect }} 次）
         </p>
         <p v-if="feedback === 'correct' && catchupCorrect < CATCHUP_NEED" class="small muted">
           {{ current.type === 'spell' ? `再拼对 ${CATCHUP_NEED - catchupCorrect} 次继续（已连续对 ${catchupCorrect} 次）` : `再选对 ${CATCHUP_NEED - catchupCorrect} 次继续（已连续对 ${catchupCorrect} 次）` }}
         </p>
         <button
-          v-if="feedback === 'wrong' || (feedback === 'correct' && catchupCorrect >= CATCHUP_NEED)"
+          v-if="feedback === 'correct' && catchupCorrect >= CATCHUP_NEED"
           class="btn primary"
           type="button"
           @click="nextQuestion"
@@ -649,6 +693,9 @@ onMounted(() => {
           {{ qIndex + 1 >= questions.length ? '查看结果' : '下一题' }}
         </button>
       </div>
+      <p v-if="feedback === 'idle' && questionWrong" class="small muted quiz-retry">
+        {{ current.type === 'spell' ? `请重新拼写：连续答对 ${CATCHUP_NEED} 次才可进入下一题（已连续对 ${catchupCorrect} 次）` : `请重新作答：连续答对 ${CATCHUP_NEED} 次才可进入下一题（已连续对 ${catchupCorrect} 次）` }}
+      </p>
     </div>
 
     <!-- ================= 考核结果 ================= -->
@@ -851,6 +898,22 @@ strong.quiz-prompt-text {
 .quiz-input:focus {
   border-color: var(--brand, #1f4e5f);
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.quiz-options-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.quiz-skip-row {
+  display: flex;
+  justify-content: center;
+}
+
+.quiz-retry {
+  text-align: center;
+  margin: 14px 0 0;
 }
 
 .quiz-options {

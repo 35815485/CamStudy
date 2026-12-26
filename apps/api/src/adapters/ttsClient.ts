@@ -61,9 +61,17 @@ export class TtsClientAdapter implements TtsClient {
     }
     // 内置 Edge 在线朗读（edge-tts 同款服务）：不需要 API Key，默认女声 en-GB-SoniaNeural
     if (this.config.ttsEdgeEnabled !== false) {
+      // 后台设置的音色优先（app_settings.tts_edge_voice），没有再用环境变量
+      let savedVoice: string | null = null;
+      try {
+        savedVoice = await this.llmRepo.getSetting('tts_edge_voice');
+      } catch {
+        savedVoice = null;
+      }
+      const voice = savedVoice || this.config.ttsEdgeVoice || 'en-GB-SoniaNeural';
       configs.push({
         id: 'tts_edge_builtin',
-        name: `Edge TTS（${this.config.ttsEdgeVoice || 'en-GB-SoniaNeural'}）`,
+        name: `Edge TTS（${voice}）`,
         type: 'tts_edge',
         category: 'tts',
         base_url: 'https://speech.platform.bing.com',
@@ -76,7 +84,7 @@ export class TtsClientAdapter implements TtsClient {
         capability: 'strong',
         fail_count: 0,
         cooldown_until: null,
-        voice: this.config.ttsEdgeVoice || 'en-GB-SoniaNeural',
+        voice,
         audio_format: 'mp3',
       });
     }

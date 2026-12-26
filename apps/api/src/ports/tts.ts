@@ -79,6 +79,9 @@ export interface TtsCallLog {
 export interface TtsRepository {
   insertCallLog(record: TtsCallLog): Promise<void>;
   listCallLogs(limit: number): Promise<Array<Record<string, unknown>>>;
+  /** 后台配置项（app_settings 表） */
+  getSetting(key: string): Promise<string | null>;
+  setSetting(key: string, value: string): Promise<void>;
 }
 
 export interface TtsClient {
