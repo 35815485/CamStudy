@@ -2,15 +2,15 @@
   <section class="km-page" :class="{ embedded }">
     <header class="km-head">
       <div>
-        <h1 v-if="!embedded">知识点映射校对</h1>
-        <p class="km-muted">剑桥知识点与国内知识点来源的对应关系。新录入的映射默认待校对，只有「已通过」的映射才会被学生端读取。</p>
+        <h1 v-if="!embedded">知识点对照</h1>
+        <p class="km-muted">用国内教材或平台的中文知识点，对照剑桥大纲知识点，作为学生的补充学习资料。保存后学生端直接可见。</p>
       </div>
       <RouterLink v-if="!embedded" class="btn ghost" to="/admin">← 返回管理后台</RouterLink>
     </header>
 
     <p v-if="notice" class="km-toast" :class="notice.kind">{{ notice.text }}</p>
 
-    <div class="km-tabs" role="tablist" aria-label="知识点映射校对 面板">
+    <div class="km-tabs" role="tablist" aria-label="知识点对照 面板">
       <button
         v-for="t in tabs"
         :key="t.value"
@@ -24,11 +24,11 @@
       </button>
     </div>
 
-    <!-- 校对：节点、来源、映射 -->
+    <!-- 对照：节点、来源、补充资料 -->
     <div v-if="kmTab === 'review'" class="km-layout">
       <aside class="panel km-nodes-panel">
         <div class="panel-head">
-          <h2>知识点节点 <span class="badge soft">{{ nodes.length }}</span></h2>
+          <h2>剑桥大纲知识点 <span class="badge soft">{{ nodes.length }}</span></h2>
         </div>
         <input v-model="nodeSearch" class="input full" placeholder="搜索编号或标题" @keyup.enter="loadNodes" />
         <div v-if="nodes.length" class="node-list">
@@ -42,11 +42,10 @@
           >
             <span class="code">{{ node.code }}</span>
             <span class="node-title">{{ node.title_zh || node.title_en }}</span>
-            <span v-if="node.pending_count" class="pill pending">{{ node.pending_count }}</span>
             <span v-if="node.approved_count" class="pill approved">{{ node.approved_count }}</span>
           </button>
         </div>
-        <p v-else class="empty">暂无节点。点「同步节点」把已通过的剑桥知识点导入。</p>
+        <p v-else class="empty">暂无节点。点「从剑桥知识点同步节点」把已通过的剑桥知识点导入。</p>
       </aside>
 
       <section class="panel km-main">
@@ -61,9 +60,7 @@
           <button type="button" class="btn" :disabled="busy" @click="syncNodes">从剑桥知识点同步节点</button>
           <button type="button" class="btn ghost" :disabled="busy" @click="reloadAll">刷新</button>
           <span class="stats">
-            待校对 <b>{{ stats.pending }}</b> ·
-            已通过 <b>{{ stats.approved }}</b> ·
-            已驳回 <b>{{ stats.rejected }}</b>
+            补充资料 <b>{{ mappings.length }}</b> 条 · 已发布 <b>{{ stats.approved }}</b>
           </span>
         </div>
 
@@ -75,6 +72,11 @@
           </button>
           <div v-if="sourceOpen" class="section-body">
             <div class="form-grid">
+              <select v-model="sourcePreset" class="input" @change="applySourcePreset">
+                <option value="">快捷选择平台链接…</option>
+                <option v-for="p in PLATFORM_LINKS" :key="p.url" :value="p.url">{{ p.label }}</option>
+              </select>
+              <input v-model="sourceForm.base_url" class="input" placeholder="来源主页链接（可下拉选择，也可手动输入）" />
               <input v-model="sourceForm.name" class="input" placeholder="来源名称，如：人教版数学七年级上册" />
               <select v-model="sourceForm.source_type" class="input">
                 <option value="textbook">教材</option>
@@ -82,7 +84,6 @@
                 <option value="taxonomy">课标分类</option>
                 <option value="other">其他</option>
               </select>
-              <input v-model="sourceForm.base_url" class="input" placeholder="来源主页链接（可选）" />
               <input v-model="sourceForm.license_note" class="input" placeholder="版权说明（可选）" />
               <button type="button" class="btn" :disabled="busy" @click="createSource">新增来源</button>
             </div>
@@ -95,32 +96,36 @@
                 <button class="link-btn danger" type="button" :disabled="busy" @click="removeSource(src)">删除</button>
               </div>
             </div>
-            <p v-else class="empty">还没有来源。先登记教材或平台，再给知识点添加映射。</p>
+            <p v-else class="empty">还没有来源。先登记国内教材或平台，再给剑桥知识点添加补充资料。</p>
           </div>
         </div>
 
-        <!-- 新增映射 -->
+        <!-- 新增补充资料 -->
         <div class="section">
           <button type="button" class="section-head" :aria-expanded="addOpen" @click="addOpen = !addOpen">
-            <span>新增映射</span>
+            <span>新增补充资料</span>
             <span class="chevron">{{ addOpen ? '▾' : '▸' }}</span>
           </button>
           <div v-if="addOpen" class="section-body">
             <div class="form-grid">
               <select v-model="mappingForm.node_id" class="input">
-                <option value="">选择知识点节点</option>
+                <option value="">选择剑桥知识点节点</option>
                 <option v-for="node in nodes" :key="node.id" :value="node.id">{{ node.code }} · {{ node.title_zh || node.title_en }}</option>
               </select>
               <select v-model="mappingForm.source_id" class="input">
                 <option value="">选择来源</option>
                 <option v-for="src in sources" :key="src.id" :value="src.id">{{ src.name }}</option>
               </select>
-              <input v-model="mappingForm.source_locator" class="input" placeholder="来源内位置，如 第3章第2节" />
-              <input v-model="mappingForm.source_title" class="input" placeholder="来源条目标题（可选）" />
-              <input v-model="mappingForm.source_url" class="input" placeholder="来源链接（可选）" />
+              <input v-model="mappingForm.source_locator" class="input" placeholder="国内知识点位置，如 七年级上册 第3章第2节" />
+              <input v-model="mappingForm.source_title" class="input" placeholder="中文知识点标题（可选）" />
+              <select v-model="mappingUrlPreset" class="input" @change="applyMappingUrlPreset">
+                <option value="">快捷选择平台链接…</option>
+                <option v-for="p in PLATFORM_LINKS" :key="p.url" :value="p.url">{{ p.label }}</option>
+              </select>
+              <input v-model="mappingForm.source_url" class="input" placeholder="补充资料链接（可下拉选择，也可手动输入）" />
               <select v-model="mappingForm.match_type" class="input">
-                <option value="exact">等同 (exact)</option>
                 <option value="partial">部分对应 (partial)</option>
+                <option value="exact">等同 (exact)</option>
                 <option value="extension">拓展 (extension)</option>
               </select>
               <label class="field-inline">
@@ -128,53 +133,32 @@
                 <input v-model.number="mappingForm.confidence" class="input" type="number" min="0" max="100" />
               </label>
               <input v-model="mappingForm.note" class="input" placeholder="备注（可选）" />
-              <button type="button" class="btn" :disabled="busy" @click="createMapping">添加（待校对）</button>
+              <button type="button" class="btn" :disabled="busy" @click="createMapping">添加并发布</button>
             </div>
           </div>
         </div>
 
-        <!-- 映射表 -->
+        <!-- 对照表 -->
         <div class="section">
           <div class="section-head">
-            <h2>映射表</h2>
-            <div class="tabs-inline" role="tablist" aria-label="映射状态">
-              <button
-                v-for="tab in statusTabs"
-                :key="tab.value"
-                type="button"
-                role="tab"
-                :aria-selected="statusFilter === tab.value"
-                :class="['pill-tab', { active: statusFilter === tab.value }]"
-                @click="switchStatusTab(tab.value)"
-              >
-                {{ tab.label }}
-              </button>
-            </div>
+            <h2>补充资料表</h2>
           </div>
 
           <div class="section-body">
             <div class="toolbar">
               <input v-model="mappingSearch" class="input" placeholder="搜索编号 / 来源 / 备注" @keyup.enter="loadMappings" />
               <button type="button" class="btn ghost" :disabled="busy" @click="loadMappings">搜索</button>
-              <span class="muted">
-                <label class="check"><input type="checkbox" :checked="allSelected" @change="toggleAll" /> 全选本页</label>
-                <span>已选 {{ selectedIds.length }} 条</span>
-              </span>
-              <button type="button" class="btn ok" :disabled="busy || !selectedIds.length" @click="bulkReview('approved')">批量通过</button>
-              <button type="button" class="btn danger" :disabled="busy || !selectedIds.length" @click="bulkReview('rejected')">批量驳回</button>
             </div>
 
-            <p v-if="!mappings.length" class="empty">暂无映射记录。</p>
+            <p v-if="!mappings.length" class="empty">暂无补充资料记录。</p>
             <div v-else class="table-wrap">
               <table class="table">
                 <thead>
                   <tr>
-                    <th></th>
-                    <th>知识点</th>
-                    <th>来源与位置</th>
+                    <th>剑桥知识点</th>
+                    <th>国内知识点来源与位置</th>
                     <th>对应</th>
                     <th>把握</th>
-                    <th>状态</th>
                     <th>操作</th>
                   </tr>
                 </thead>
@@ -182,38 +166,32 @@
                   <template v-for="m in mappings" :key="m.id">
                     <tr :class="{ editing: editingId === m.id }">
                       <td>
-                        <input type="checkbox" :checked="!!selected[m.id]" @change="selected[m.id] = !selected[m.id]" />
-                      </td>
-                      <td>
                         <div class="code">{{ m.node_code }}</div>
                         <div>{{ m.node_title_zh || m.node_title_en }}</div>
                       </td>
                       <td>
                         <div><span class="tag">{{ m.source_name }}</span> {{ m.source_locator }}</div>
                         <div v-if="m.source_title" class="muted">{{ m.source_title }}</div>
-                        <a v-if="m.source_url" :href="m.source_url" target="_blank" rel="noopener noreferrer" class="muted">打开来源链接</a>
+                        <a v-if="m.source_url" :href="m.source_url" target="_blank" rel="noopener noreferrer" class="muted">打开补充资料链接</a>
                         <div v-if="m.note" class="muted">备注：{{ m.note }}</div>
                       </td>
                       <td>{{ LABEL.matchType(m.match_type) }}</td>
                       <td>{{ m.confidence }}</td>
-                      <td>
-                        <span class="status" :class="m.status">{{ LABEL.status(m.status) }}</span>
-                        <div v-if="m.reviewed_at" class="muted small">{{ m.reviewed_at.slice(0, 16) }}</div>
-                      </td>
                       <td class="actions">
-                        <button v-if="m.status !== 'approved'" class="link-btn ok" type="button" :disabled="busy" @click="reviewOne(m.id, 'approved')">通过</button>
-                        <button v-if="m.status !== 'rejected'" class="link-btn danger" type="button" :disabled="busy" @click="reviewOne(m.id, 'rejected')">驳回</button>
-                        <button v-if="m.status !== 'pending'" class="link-btn" type="button" :disabled="busy" @click="reviewOne(m.id, 'pending')">退回</button>
                         <button class="link-btn" type="button" @click="startEdit(m)">编辑</button>
                         <button class="link-btn danger" type="button" :disabled="busy" @click="removeMapping(m)">删除</button>
                       </td>
                     </tr>
                     <tr v-if="editingId === m.id" class="edit-row">
-                      <td colspan="7">
+                      <td colspan="5">
                         <div class="form-grid">
-                          <input v-model="editForm.source_locator" class="input" placeholder="来源内位置" />
-                          <input v-model="editForm.source_title" class="input" placeholder="来源条目标题" />
-                          <input v-model="editForm.source_url" class="input" placeholder="来源链接" />
+                          <input v-model="editForm.source_locator" class="input" placeholder="国内知识点位置" />
+                          <input v-model="editForm.source_title" class="input" placeholder="中文知识点标题" />
+                          <select v-model="editUrlPreset" class="input" @change="applyEditUrlPreset">
+                            <option value="">快捷选择平台链接…</option>
+                            <option v-for="p in PLATFORM_LINKS" :key="p.url" :value="p.url">{{ p.label }}</option>
+                          </select>
+                          <input v-model="editForm.source_url" class="input" placeholder="补充资料链接（可下拉选择，也可手动输入）" />
                           <select v-model="editForm.match_type" class="input">
                             <option value="exact">等同 (exact)</option>
                             <option value="partial">部分对应 (partial)</option>
@@ -241,23 +219,23 @@
     <div v-else class="panel guide">
       <h2>使用说明</h2>
       <p class="muted">
-        这个页面用来建立「剑桥知识点」与「国内知识点来源」的对应关系。新录入的映射默认是待校对，只有已通过的映射会被学生端读取。
+        这个页面用来把「国内教材 / 平台的中文知识点」对照到「剑桥大纲知识点」，作为学生的补充学习资料。保存后直接发布，学生端可见。
       </p>
       <ol class="guide-list">
-        <li><b>选择科目</b>：在「校对」页面的操作栏选择科目；选「全部科目」可以一次看所有科目。</li>
-        <li><b>同步知识点节点</b>：点「从剑桥知识点同步节点」，把该科目已通过的剑桥知识点导入为节点。已存在的不会重复添加。</li>
-        <li><b>登记来源</b>：展开「来源登记」，填写来源名称（如人教版数学七年级上册、国家中小学智慧教育平台），选择来源类型，可填主页链接和版权说明，再点「新增来源」。删除来源会同时删除它下面的所有映射。</li>
-        <li><b>添加映射</b>：展开「新增映射」，选择知识点节点和来源，填写来源内位置（如第3章第2节）、来源条目标题、来源链接、对应类型、把握（0–100）和备注，点「添加（待校对）」。</li>
-        <li><b>校对映射</b>：在「映射表」的状态标签之间切换（待校对 / 已通过 / 已驳回 / 全部），对单条记录点「通过」「驳回」「退回」或「编辑」「删除」。也可以勾选多条后点「批量通过」或「批量驳回」。</li>
-        <li><b>按节点查看</b>：左侧「知识点节点」列出每个节点及其待校对、已通过数量，点节点可只看该节点的映射。</li>
+        <li><b>选择科目</b>：在「对照」页面的操作栏选择科目；选「全部科目」可以一次看所有科目。</li>
+        <li><b>同步剑桥知识点</b>：点「从剑桥知识点同步节点」，把该科目已通过的剑桥知识点导入为节点。已存在的不会重复添加。</li>
+        <li><b>登记来源</b>：展开「来源登记」，在「快捷选择平台链接」下拉里选平台（国家中小学智慧教育平台、精品课、cn-math-taxonomy），也可以手动输入链接；再填来源名称、类型和版权说明，点「新增来源」。</li>
+        <li><b>添加补充资料</b>：展开「新增补充资料」，选择剑桥知识点节点和来源，填写国内知识点位置（如七年级上册 第3章第2节）、中文知识点标题、补充资料链接（同样可下拉选择或手动输入）、对应类型、把握（0–100）和备注，点「添加并发布」。</li>
+        <li><b>管理补充资料</b>：在「补充资料表」里搜索、编辑或删除记录；点「打开补充资料链接」可查看原页面。</li>
+        <li><b>按知识点查看</b>：左侧「剑桥大纲知识点」列出每个节点及其补充资料数量，点节点可只看该节点的补充资料。</li>
       </ol>
-      <p class="muted">提示：「全部科目」下登记来源时不会绑定科目；如需按科目区分，请先在上方选择具体科目再登记。</p>
+      <p class="muted">提示：「全部科目」下登记来源时不会绑定科目；如需按科目区分，请先在上方选择具体科目再登记。国内平台内容只作参考和链接引用，不要整段复制。</p>
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { api } from '../api';
 
 withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false });
@@ -305,12 +283,18 @@ interface MappingItem {
 
 type KmTab = 'review' | 'guide';
 type Status = MappingItem['status'];
-type StatusFilter = '' | Status;
+
+/** 用户之前提供的国内平台链接 */
+const PLATFORM_LINKS: Array<{ label: string; url: string; type: string; name: string }> = [
+  { label: '国家中小学智慧教育平台', url: 'https://basic.smartedu.cn', type: 'platform', name: '国家中小学智慧教育平台' },
+  { label: '国家中小学智慧教育平台 · 精品课', url: 'https://jpk.basic.smartedu.cn', type: 'platform', name: '国家中小学智慧教育平台·精品课' },
+  { label: 'cn-math-taxonomy（国内数学课标知识点）', url: 'https://github.com/xiaoyang111222/cn-math-taxonomy', type: 'taxonomy', name: 'cn-math-taxonomy 数学课标知识点' },
+];
 
 /** 枚举 → 显示文本的统一表，避免散落在模板和方法里 */
 const SOURCE_TYPE_LABEL: Record<string, string> = { textbook: '教材', platform: '平台', taxonomy: '课标分类', other: '其他' };
 const MATCH_TYPE_LABEL: Record<MappingItem['match_type'], string> = { exact: '等同', partial: '部分', extension: '拓展' };
-const STATUS_LABEL: Record<Status, string> = { pending: '待校对', approved: '已通过', rejected: '已驳回' };
+const STATUS_LABEL: Record<Status, string> = { pending: '待发布', approved: '已发布', rejected: '已隐藏' };
 
 const LABEL = {
   sourceType: (v: string) => SOURCE_TYPE_LABEL[v] ?? v,
@@ -332,25 +316,16 @@ const kmTab = ref<KmTab>('review');
 const nodeSearch = ref('');
 const mappingSearch = ref('');
 const filterNodeId = ref('');
-const statusFilter = ref<StatusFilter>('pending');
-const selected = reactive<Record<string, boolean>>({});
 const editingId = ref('');
 const sourceOpen = ref(true);
 const addOpen = ref(true);
 
 const tabs: Array<{ value: KmTab; label: string }> = [
-  { value: 'review', label: '校对' },
+  { value: 'review', label: '对照' },
   { value: 'guide', label: '使用说明' },
 ];
 
-const statusTabs: Array<{ value: StatusFilter; label: string }> = [
-  { value: 'pending', label: '待校对' },
-  { value: 'approved', label: '已通过' },
-  { value: 'rejected', label: '已驳回' },
-  { value: '', label: '全部' },
-];
-
-const sourceForm = ref({ name: '', source_type: 'textbook', base_url: '', license_note: '' });
+const sourceForm = ref({ name: '', source_type: 'platform', base_url: '', license_note: '' });
 const mappingForm = ref({
   node_id: '',
   source_id: '',
@@ -370,18 +345,30 @@ const editForm = ref({
   note: '',
 });
 
-const selectedIds = computed(() => Object.entries(selected).filter(([, v]) => v).map(([k]) => k));
-const allSelected = computed(() => mappings.value.length > 0 && mappings.value.every((m) => selected[m.id]));
+const sourcePreset = ref('');
+const mappingUrlPreset = ref('');
+const editUrlPreset = ref('');
 
-function switchStatusTab(value: StatusFilter): void {
-  statusFilter.value = value;
-  for (const key of Object.keys(selected)) delete selected[key];
-  void loadMappings();
+function findPreset(url: string) {
+  return PLATFORM_LINKS.find((p) => p.url === url);
 }
 
-function toggleAll(): void {
-  const next = !allSelected.value;
-  for (const m of mappings.value) selected[m.id] = next;
+function applySourcePreset(): void {
+  const preset = findPreset(sourcePreset.value);
+  if (!preset) return;
+  sourceForm.value.base_url = preset.url;
+  if (!sourceForm.value.name.trim()) sourceForm.value.name = preset.name;
+  sourceForm.value.source_type = preset.type;
+}
+
+function applyMappingUrlPreset(): void {
+  const preset = findPreset(mappingUrlPreset.value);
+  if (preset) mappingForm.value.source_url = preset.url;
+}
+
+function applyEditUrlPreset(): void {
+  const preset = findPreset(editUrlPreset.value);
+  if (preset) editForm.value.source_url = preset.url;
 }
 
 function showNotice(text: string, kind: 'ok' | 'error' = 'ok'): void {
@@ -424,14 +411,12 @@ async function loadMappings(): Promise<void> {
   const data = await api<{ mappings: MappingItem[]; stats: { pending: number; approved: number; rejected: number } }>(
     `/admin/knowledge/mappings?${buildQuery({
       node_id: filterNodeId.value,
-      status: statusFilter.value,
       q: mappingSearch.value.trim(),
       limit: '300',
     })}`,
   );
   mappings.value = data.mappings ?? [];
   stats.value = data.stats ?? { pending: 0, approved: 0, rejected: 0 };
-  for (const key of Object.keys(selected)) delete selected[key];
 }
 
 async function reloadAll(): Promise<void> {
@@ -467,14 +452,15 @@ async function createSource(): Promise<void> {
     if (f.base_url.trim()) payload.base_url = f.base_url.trim();
     if (f.license_note.trim()) payload.license_note = f.license_note.trim();
     await api('/admin/knowledge/sources', { method: 'POST', json: payload });
-    sourceForm.value = { name: '', source_type: 'textbook', base_url: '', license_note: '' };
+    sourceForm.value = { name: '', source_type: 'platform', base_url: '', license_note: '' };
+    sourcePreset.value = '';
     await loadSources();
     showNotice('来源已登记。');
   });
 }
 
 async function removeSource(src: SourceItem): Promise<void> {
-  if (!window.confirm(`删除来源「${src.name}」会同时删除它的所有映射，确定吗？`)) return;
+  if (!window.confirm(`删除来源「${src.name}」会同时删除它的所有补充资料，确定吗？`)) return;
   await run(async () => {
     await api(`/admin/knowledge/sources/${src.id}`, { method: 'DELETE' });
     await loadSources();
@@ -491,7 +477,7 @@ function mappingPayload(f: typeof mappingForm.value): Record<string, unknown> {
     source_locator: f.source_locator.trim(),
     match_type: f.match_type,
     confidence: Number(f.confidence) || 0,
-    status: 'pending',
+    status: 'approved',
   };
   if (f.source_title.trim()) p.source_title = f.source_title.trim();
   if (f.source_url.trim()) p.source_url = f.source_url.trim();
@@ -510,47 +496,27 @@ function resetMappingForm(): void {
     confidence: 60,
     note: '',
   };
+  mappingUrlPreset.value = '';
 }
 
 async function createMapping(): Promise<void> {
   const form = mappingForm.value;
   if (!form.node_id || !form.source_id) {
-    showNotice('请选择知识点节点和来源。', 'error');
+    showNotice('请选择剑桥知识点节点和来源。', 'error');
     return;
   }
   await run(async () => {
     await api('/admin/knowledge/mappings', { method: 'POST', json: mappingPayload(form) });
     resetMappingForm();
     await loadMappings();
-    showNotice('映射已添加，状态为待校对。');
-  });
-}
-
-async function reviewOne(id: string, status: Status): Promise<void> {
-  await run(async () => {
-    await api(`/admin/knowledge/mappings/${id}/review`, { method: 'PATCH', json: { status } });
-    await loadMappings();
     await loadNodes();
-    showNotice(`已标记为「${LABEL.status(status)}」。`);
-  });
-}
-
-async function bulkReview(status: 'approved' | 'rejected'): Promise<void> {
-  const ids = selectedIds.value;
-  if (!ids.length) return;
-  await run(async () => {
-    const data = await api<{ updated: number }>('/admin/knowledge/mappings/bulk-review', {
-      method: 'PATCH',
-      json: { ids, status },
-    });
-    await loadMappings();
-    await loadNodes();
-    showNotice(`已批量标记 ${data.updated} 条为「${LABEL.status(status)}」。`);
+    showNotice('补充资料已添加并发布，学生端可见。');
   });
 }
 
 function startEdit(m: MappingItem): void {
   editingId.value = m.id;
+  editUrlPreset.value = '';
   editForm.value = {
     source_locator: m.source_locator ?? '',
     source_title: m.source_title ?? '',
@@ -577,17 +543,17 @@ async function saveEdit(id: string): Promise<void> {
     });
     editingId.value = '';
     await loadMappings();
-    showNotice('映射已保存。');
+    showNotice('补充资料已保存。');
   });
 }
 
 async function removeMapping(m: MappingItem): Promise<void> {
-  if (!window.confirm(`删除映射「${m.node_code} → ${m.source_name}」？`)) return;
+  if (!window.confirm(`删除补充资料「${m.node_code} → ${m.source_name}」？`)) return;
   await run(async () => {
     await api(`/admin/knowledge/mappings/${m.id}`, { method: 'DELETE' });
     await loadMappings();
     await loadNodes();
-    showNotice('映射已删除。');
+    showNotice('补充资料已删除。');
   });
 }
 

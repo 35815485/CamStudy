@@ -2983,7 +2983,7 @@ onMounted(() => {
       <button class="tab" :class="{ active: tab === 'questions' }" type="button" @click="tab = 'questions'">题库管理</button>
       <button class="tab" :class="{ active: tab === 'ai' }" type="button" @click="tab = 'ai'; loadAiDrafts()">AI 批改</button>
       <button class="tab" :class="{ active: tab === 'llm' }" type="button" @click="tab = 'llm'">LLM 配置</button>
-      <button class="tab" :class="{ active: tab === 'knowledge' }" type="button" @click="tab = 'knowledge'">知识点映射校对</button>
+      <button class="tab" :class="{ active: tab === 'knowledge' }" type="button" @click="tab = 'knowledge'">知识点对照</button>
     </div>
 
     <p v-if="error" class="badge bad">{{ error }}</p>
