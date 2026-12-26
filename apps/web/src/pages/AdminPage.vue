@@ -4534,6 +4534,7 @@ onMounted(() => {
   text-align: left;
   vertical-align: top;
   word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .build-lo-table th {
@@ -4549,10 +4550,11 @@ onMounted(() => {
   background: #eff6ff;
 }
 
-.build-lo-table th:nth-child(1) { width: 14%; }
-.build-lo-table th:nth-child(2) { width: 20%; }
-.build-lo-table th:nth-child(3) { width: 16%; }
-.build-lo-table th:nth-child(4) { width: 50%; }
+.build-lo-table th:nth-child(1) { width: 36px; }
+.build-lo-table th:nth-child(2) { width: 13%; }
+.build-lo-table th:nth-child(3) { width: 18%; }
+.build-lo-table th:nth-child(4) { width: 15%; }
+.build-lo-table th:nth-child(5) { width: auto; }
 
 .build-col-code {
   white-space: nowrap;

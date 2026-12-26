@@ -666,10 +666,10 @@ function layoutTwoLines(
   const l1 = text.slice(0, cut).trim();
   const l2 = text.slice(cut).trim();
   if (!l1 || !l2) return null;
-  const maxW = r * 1.7;
-  let size = Math.max(11, Math.round(r * 0.56));
+  const maxW = r * 1.82;
+  let size = Math.max(12, Math.round(r * 0.62));
   ctx.font = ballFont(size);
-  while (size > 9 && (ctx.measureText(l1).width > maxW || ctx.measureText(l2).width > maxW)) {
+  while (size > 10 && (ctx.measureText(l1).width > maxW || ctx.measureText(l2).width > maxW)) {
     size -= 1;
     ctx.font = ballFont(size);
   }
@@ -684,15 +684,15 @@ function layoutBallText(
   r: number,
 ): { lines: string[]; size: number } {
   const singleMaxW = r * 1.84;
-  let size = Math.max(12, Math.round(r * 0.72));
+  let size = Math.max(13, Math.round(r * 0.76));
   ctx.font = ballFont(size);
-  while (size > 8 && ctx.measureText(text).width > singleMaxW) {
+  while (size > 9 && ctx.measureText(text).width > singleMaxW) {
     size -= 1;
     ctx.font = ballFont(size);
   }
   if (ctx.measureText(text).width <= singleMaxW) {
     // 一行能放下，但若字太小而单词够长，试试两行能否更大
-    if (size < Math.round(r * 0.45) && text.length >= 6) {
+    if (size < Math.round(r * 0.52) && text.length >= 6) {
       const two = layoutTwoLines(ctx, text, r);
       if (two && two.size > size + 1) return two;
     }
@@ -1013,14 +1013,15 @@ function drawShooter(ctx: CanvasRenderingContext2D): void {
   const my = sp.y + Math.sin(ang) * r * 2.05;
   const cur = loaded.value;
   if (cur) {
-    drawBall(ctx, mx, my, r, cur.kind, cur.text, cur.termId);
+    // 炮台当前炮弹画大一点，球上文字更清楚
+    drawBall(ctx, mx, my, r * 1.18, cur.kind, cur.text, cur.termId);
   }
 
   // 下一个球预览（球在左，文字在右，不重叠）
-  const nx = sp.x + baseR * 1.55;
+  const nx = sp.x + baseR * 1.65;
   const ny = sp.y + baseR * 0.55;
   if (nextLoaded.value) {
-    drawBall(ctx, nx, ny, r * 0.62, nextLoaded.value.kind, nextLoaded.value.text, nextLoaded.value.termId, 0.95);
+    drawBall(ctx, nx, ny, r * 0.78, nextLoaded.value.kind, nextLoaded.value.text, nextLoaded.value.termId, 0.95);
     ctx.fillStyle = 'rgba(255,255,255,0.7)';
     ctx.font = '600 12px system-ui, sans-serif';
     ctx.textAlign = 'left';
