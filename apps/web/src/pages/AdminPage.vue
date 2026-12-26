@@ -189,7 +189,7 @@ const approvedQuestions = ref<AdminQuestion[]>([]);
 const manageSelected = ref<Record<string, boolean>>({});
 const drafts = ref<DraftItem[]>([]);
 /** 管理后台「词汇管理」下的子页签 */
-const vocabTab = ref<'extract' | 'import' | 'review' | 'all' | 'delete'>('review');
+const vocabTab = ref<'extract' | 'import' | 'review' | 'all' | 'delete' | 'tts'>('review');
 const allVocab = ref<VocabItem[]>([]);
 const pendingVocab = computed(() => allVocab.value.filter((item) => item.status === 'pending'));
 /** 待删除词条（学生/管理员申请删除，admin 审核：真删或驳回） */
@@ -589,7 +589,7 @@ const loPayloadEdit = ref<Record<string, string>>({});
 /** 页面打开时，先加载 0580 已发布大纲的顺序和状态，并恢复该科目最近的建档任务 */
 onMounted(() => {
   void loadOutline();
-  void restoreBuildJob();
+  void restoreBuildJob(true);
 });
 
 const paperSubject = ref('9709');
@@ -1351,13 +1351,14 @@ function vocabGroups(items: VocabItem[]): Array<{ code: string; label: string; i
 function visibleVocab(items: VocabItem[], groupKey: string): VocabItem[] {
   return filterByVocabSubject(filteredVocab(items), groupKey).slice(0, 200);
 }
-function setVocabTab(next: 'extract' | 'import' | 'review' | 'all' | 'delete'): void {
+function setVocabTab(next: 'extract' | 'import' | 'review' | 'all' | 'delete' | 'tts'): void {
   vocabTab.value = next;
   vocabSelected.value = {};
   vocabSubjectTab.value = { review: 'all', all: 'all', delete: 'all' };
   deleteRequestSelected.value = {};
   editingVocabId.value = null;
   vocabSearch.value = '';
+  if (next === 'tts') void loadTtsSettings();
 }
 
 /* ================= 词汇发音：音色设置 + 批量生成 ================= */
@@ -1367,14 +1368,17 @@ const ttsRegenerate = ref(true);
 const ttsStats = ref<Record<string, number>>({});
 const ttsBusy = ref(false);
 const ttsMessage = ref('');
-const ttsPendingCount = computed(() => (ttsStats.value.none ?? 0) + (ttsStats.value.failed ?? 0));
+/** 词汇发音页签选择的科目代码，空字符串表示全部科目 */
+const ttsSubject = ref('');
+const ttsPendingCount = computed(() => ttsStats.value.none ?? 0);
 
 function ttsVoiceLabel(id: string): string {
   return ttsSettings.value.voices.find((item) => item.id === id)?.label ?? id;
 }
 
 async function refreshTtsStats(): Promise<void> {
-  const stats = await api<{ stats: Array<{ audio_status: string; count: number }> }>('/admin/tts/stats');
+  const query = ttsSubject.value ? `?subject_code=${encodeURIComponent(ttsSubject.value)}` : '';
+  const stats = await api<{ stats: Array<{ audio_status: string; count: number }> }>(`/admin/tts/stats${query}`);
   const map: Record<string, number> = {};
   for (const row of stats.stats ?? []) map[row.audio_status] = Number(row.count);
   ttsStats.value = map;
@@ -1421,7 +1425,7 @@ async function generateAllTts(): Promise<void> {
     for (let i = 0; i < 300; i += 1) {
       const res = await api<{ queued: number; generated: number; failed: number; released: number }>(
         '/admin/tts/vocab/batch',
-        { method: 'POST', json: { limit: 10 } },
+        { method: 'POST', json: ttsSubject.value ? { limit: 10, subject_code: ttsSubject.value } : { limit: 10 } },
       );
       generated += res.generated;
       failed += res.failed;
@@ -2204,8 +2208,11 @@ function syncBuildForm(job: BuildJob): void {
   buildEditing.value = null;
 }
 
-/** 恢复当前科目代码最近的建档任务（刷新页面后仍可进入任务状态/待审核清单/待发布卷组） */
-async function restoreBuildJob(): Promise<void> {
+/**
+ * 恢复建档任务（刷新页面后仍可进入任务状态/待审核清单/待发布卷组）。
+ * preferPending=true 时（刚进入页面）优先恢复还没发布的（未审核）任务，不管科目代码是什么。
+ */
+async function restoreBuildJob(preferPending = false): Promise<void> {
   const code = buildCode.value.trim();
   buildJob.value = null;
   buildUnits.value = [];
@@ -2215,12 +2222,21 @@ async function restoreBuildJob(): Promise<void> {
   buildUnitOpen.value = {};
   buildSelected.value = null;
   buildEditing.value = null;
-  if (!code) return;
   try {
-    const data = await api<{ jobs: BuildJob[] }>(`/admin/subjects/build?code=${encodeURIComponent(code)}`);
-    const job = data.jobs?.[0];
-    if (!job) return;
+    let job: BuildJob | undefined;
+    if (preferPending) {
+      const data = await api<{ jobs: BuildJob[] }>('/admin/subjects/build');
+      job = (data.jobs ?? []).find((item) => item.status !== 'published');
+      if (!job) return;
+    } else {
+      if (!code) return;
+      const data = await api<{ jobs: BuildJob[] }>(`/admin/subjects/build?code=${encodeURIComponent(code)}`);
+      job = data.jobs?.[0];
+      if (!job) return;
+    }
+    buildCode.value = job.subject_code;
     syncBuildForm(job);
+    buildTab.value = 'status';
     outlineCode.value = job.subject_code;
     await loadOutline();
   } catch {
@@ -2298,6 +2314,27 @@ const buildAllLosChecked = computed(() => buildTotalLoCount.value > 0 && buildCh
 function toggleBuildLoCheck(unitIndex: number, loIndex: number): void {
   const key = buildLosCheckedKey(unitIndex, loIndex);
   buildCheckedLos.value = { ...buildCheckedLos.value, [key]: !buildCheckedLos.value[key] };
+}
+
+/** 某单元下是否全部知识点都已勾选 */
+function buildUnitAllChecked(unitIndex: number): boolean {
+  const unit = buildUnits.value[unitIndex];
+  if (!unit || unit.los.length === 0) return false;
+  return unit.los.every((_, loIndex) => !!buildCheckedLos.value[buildLosCheckedKey(unitIndex, loIndex)]);
+}
+
+/** 单元前的多选框：整单元勾选 / 取消勾选 */
+function toggleBuildUnitCheck(unitIndex: number): void {
+  const unit = buildUnits.value[unitIndex];
+  if (!unit) return;
+  const next = { ...buildCheckedLos.value };
+  const check = !buildUnitAllChecked(unitIndex);
+  unit.los.forEach((_, loIndex) => {
+    const key = buildLosCheckedKey(unitIndex, loIndex);
+    if (check) next[key] = true;
+    else delete next[key];
+  });
+  buildCheckedLos.value = next;
 }
 
 function toggleBuildLosSelectAll(): void {
@@ -3354,7 +3391,7 @@ onMounted(() => {
         <div class="build-main-row">
           <label class="build-combo-field">
             科目代码
-            <select v-model="buildCode" class="input" @change="restoreBuildJob">
+            <select v-model="buildCode" class="input" @change="restoreBuildJob()">
               <option v-for="item in subjectOptionsWith(buildCode)" :key="item.code" :value="item.code">{{ item.code }}{{ item.label ? ' · ' + item.label : '' }}</option>
             </select>
           </label>
@@ -3404,7 +3441,7 @@ onMounted(() => {
             <label>考试年份（逗号分隔）<input v-model="buildExamYears" class="input" /></label>
           </div>
           <h3>待审核清单</h3>
-          <p class="small muted">解析结果可以直接增删改；标题留空的单元或知识点会在保存时忽略。已存在的同顺序单元和同编号知识点会更新，不会重复创建。点击单元行或知识点行选中，再用上方按钮编辑或删除；勾选知识点前的框可多选，再点「全选」或「删除所选」。</p>
+          <p class="small muted">解析结果可以直接增删改；标题留空的单元或知识点会在保存时忽略。已存在的同顺序单元和同编号知识点会更新，不会重复创建。点击单元行或知识点行选中，再用上方按钮编辑或删除；勾选知识点前的框可多选，勾选单元前的框可整单元勾选，再点「全选」或「删除所选」。待审核知识点的通过 / 删除用后面一组按钮。</p>
           <div class="btn-row">
             <button class="btn" type="button" @click="addBuildUnit">新增单元</button>
             <button class="btn" type="button" :disabled="!buildSelected" @click="addBuildLo">新增知识点</button>
@@ -3412,7 +3449,21 @@ onMounted(() => {
             <button class="btn ghost danger" type="button" :disabled="!buildSelected" @click="deleteBuildSelected">删除</button>
             <button class="btn" type="button" :disabled="buildTotalLoCount === 0" @click="toggleBuildLosSelectAll">{{ buildAllLosChecked ? '取消全选' : '全选' }}</button>
             <button class="btn ghost danger" type="button" :disabled="buildCheckedLoCount === 0" @click="deleteCheckedBuildLos">删除所选（{{ buildCheckedLoCount }}）</button>
+            <button class="btn" type="button" :disabled="outlinePendingCount === 0" @click="toggleOutlinePendingSelectAll">
+              {{ outlinePendingAllSelected ? '取消全选待审核' : '全选待审核' }}
+            </button>
+            <button class="btn primary" type="button" :disabled="outlinePendingSelectedIds.length === 0 || isActionBusy('outline-approve-selected')" @click="approveSelectedPendingLo">
+              {{ isActionBusy('outline-approve-selected') ? '通过中…' : `通过所选（${outlinePendingSelectedIds.length}）` }}
+            </button>
+            <button class="btn ghost danger" type="button" :disabled="outlinePendingSelectedIds.length === 0 || isActionBusy('outline-pending-delete-selected')" @click="deleteSelectedPendingLo">
+              {{ isActionBusy('outline-pending-delete-selected') ? '删除中…' : `删除待审核所选（${outlinePendingSelectedIds.length}）` }}
+            </button>
+            <button class="btn primary" type="button" :disabled="outlinePendingCount === 0 || isActionBusy('outline-approve-all')" @click="approveAllPendingLo">
+              {{ isActionBusy('outline-approve-all') ? '通过中…' : `全部通过（${outlinePendingCount}）` }}
+            </button>
           </div>
+          <p v-if="busyFor('build-outline')" class="small card-busy" role="status">{{ busyFor('build-outline') }}</p>
+          <p v-if="lastResult('build-outline')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('build-outline') }">{{ lastResult('build-outline') }}</p>
           <p v-if="buildUnits.length === 0" class="small muted">暂无单元，点「新增单元」添加。</p>
           <div v-for="(unit, unitIndex) in buildUnits" :key="unitIndex" class="build-unit">
             <div
@@ -3423,6 +3474,13 @@ onMounted(() => {
               @click="toggleBuildUnit(unitIndex)"
               @keydown.enter="toggleBuildUnit(unitIndex)"
             >
+              <input
+                type="checkbox"
+                :checked="buildUnitAllChecked(unitIndex)"
+                :aria-label="`选择单元 ${unit.title_en || unit.order_index}`"
+                @click.stop
+                @change="toggleBuildUnitCheck(unitIndex)"
+              />
               <span>{{ buildUnitOpen[unitIndex] ? '▾' : '▸' }}</span>
               <strong>Unit {{ unit.order_index }} · {{ unit.title_en || '（未命名单元）' }}</strong>
               <span class="small muted">（{{ unit.los.length }} 个知识点）</span>
@@ -3481,52 +3539,6 @@ onMounted(() => {
           </template>
           <p v-else class="small muted">还没有草稿。在「任务状态」里点「解析 PDF」，再点「生成草稿」。</p>
 
-          <h3 style="margin-top: 20px;">待审核知识点（{{ outlinePendingCount }}）</h3>
-          <p class="small muted">
-            发布后的新知识点默认 pending，只在这里显示。勾选后点「通过所选」，或点「全部通过」，通过后才会进入「管理知识点」并对学生可见。
-          </p>
-          <p v-if="busyFor('build-outline')" class="small card-busy" role="status">{{ busyFor('build-outline') }}</p>
-          <p v-if="lastResult('build-outline')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('build-outline') }">{{ lastResult('build-outline') }}</p>
-          <div class="build-outline-row">
-            <div class="outline-top">
-              <label class="build-combo-field">
-                科目代码
-                <select v-model="outlineCode" class="input">
-                  <option v-for="item in subjectOptionsWith(outlineCode)" :key="item.code" :value="item.code">{{ item.code }}{{ item.label ? ' · ' + item.label : '' }}</option>
-                </select>
-              </label>
-              <button class="btn" type="button" @click="loadOutline">刷新大纲</button>
-            </div>
-            <div class="btn-row outline-actions">
-              <button class="btn" type="button" :disabled="outlinePendingCount === 0" @click="toggleOutlinePendingSelectAll">
-                {{ outlinePendingAllSelected ? '取消全选' : '全选' }}
-              </button>
-              <button class="btn primary" type="button" :disabled="outlinePendingSelectedIds.length === 0 || isActionBusy('outline-approve-selected')" @click="approveSelectedPendingLo">
-                {{ isActionBusy('outline-approve-selected') ? '通过中…' : `通过所选（${outlinePendingSelectedIds.length}）` }}
-              </button>
-              <button class="btn ghost danger" type="button" :disabled="outlinePendingSelectedIds.length === 0 || isActionBusy('outline-pending-delete-selected')" @click="deleteSelectedPendingLo">
-                {{ isActionBusy('outline-pending-delete-selected') ? '删除中…' : `删除所选（${outlinePendingSelectedIds.length}）` }}
-              </button>
-              <button class="btn primary" type="button" :disabled="outlinePendingCount === 0 || isActionBusy('outline-approve-all')" @click="approveAllPendingLo">
-                {{ isActionBusy('outline-approve-all') ? '通过中…' : `全部通过（${outlinePendingCount}）` }}
-              </button>
-            </div>
-          </div>
-          <p v-if="outlinePendingCount === 0" class="muted small">没有待审核知识点。</p>
-          <div v-for="unit in outlinePendingUnits" :key="unit.id" class="draft-item">
-            <div class="small muted">{{ unit.title_en }}<span v-if="unit.title_zh"> · {{ unit.title_zh }}</span></div>
-            <div v-for="lo in unit.los" :key="lo.id" class="draft-item">
-              <div class="btn-row">
-                <input
-                  type="checkbox"
-                  :checked="!!outlinePendingSelected[lo.id]"
-                  :aria-label="`选择知识点 ${lo.code}`"
-                  @change="toggleOutlinePendingSelect(lo.id)"
-                />
-                <span class="small">{{ lo.code }} · {{ lo.title_en }} <span v-if="lo.title_zh" class="muted">/ {{ lo.title_zh }}</span></span>
-              </div>
-            </div>
-          </div>
         </template>
 
         <template v-if="buildTab === 'combos'">
@@ -3806,35 +3818,6 @@ onMounted(() => {
     </template>
 
     <template v-if="tab === 'vocab'">
-      <div class="card">
-        <strong>词汇发音（音色设置 + 批量生成）</strong>
-        <p class="small muted">
-          词条发音用微软 Edge 在线朗读的神经语音（英式 / 美式，女声 / 男声，接近真人）。同一时间只保存一套 mp3：换音色后重置并重新生成会覆盖旧音频，不需要做两套；没生成 mp3 的词条会临时用浏览器朗读。
-        </p>
-        <div class="form-grid">
-          <label>
-            发音音色
-            <select v-model="ttsVoiceDraft" class="input" :disabled="ttsBusy">
-              <option v-for="voice in ttsSettings.voices" :key="voice.id" :value="voice.id">{{ voice.label }}</option>
-            </select>
-          </label>
-          <label>
-            &nbsp;
-            <span class="small"><input v-model="ttsRegenerate" type="checkbox" :disabled="ttsBusy" /> 保存后重置全部已有发音，按新音色重新生成</span>
-          </label>
-          <label>
-            &nbsp;
-            <button class="btn" type="button" :disabled="ttsBusy || !ttsVoiceDraft" @click="saveTtsVoice">保存音色</button>
-          </label>
-        </div>
-        <div class="btn-row">
-          <button class="btn primary" type="button" :disabled="ttsBusy" @click="generateAllTts">
-            {{ ttsBusy ? '生成中…' : `批量生成发音（待生成 ${ttsPendingCount}，已生成 ${ttsStats.ready ?? 0}）` }}
-          </button>
-          <button class="btn ghost" type="button" :disabled="ttsBusy" @click="loadTtsSettings">刷新</button>
-        </div>
-        <p v-if="ttsMessage" class="small">{{ ttsMessage }}</p>
-      </div>
       <div class="admin-sub-layout">
       <nav class="tabs vocab-tabs admin-sub-tabs" aria-label="词汇管理子页签">
         <button class="tab" :class="{ active: vocabTab === 'extract' }" type="button" @click="setVocabTab('extract')">导入术语</button>
@@ -3842,6 +3825,7 @@ onMounted(() => {
         <button class="tab" :class="{ active: vocabTab === 'review' }" type="button" @click="setVocabTab('review')">待审核词条（{{ pendingVocab.length }}）</button>
         <button class="tab" :class="{ active: vocabTab === 'delete' }" type="button" @click="setVocabTab('delete')">待删除词条（{{ pendingDeleteRequests.length }}）</button>
         <button class="tab" :class="{ active: vocabTab === 'all' }" type="button" @click="setVocabTab('all')">管理词条（{{ allVocab.filter((item) => item.status === 'approved').length }}）</button>
+        <button class="tab" :class="{ active: vocabTab === 'tts' }" type="button" @click="setVocabTab('tts')">词汇发音</button>
       </nav>
       <div class="admin-sub-body">
 
@@ -4039,9 +4023,6 @@ onMounted(() => {
           <div class="manage-head">
             <strong>管理{{ group.label }}（{{ group.items.length }}）</strong>
           </div>
-          <div class="btn-row">
-            <input v-model="vocabSearch" class="input flex-1" placeholder="搜索科目代码 + 英文，可组合，如 0620 atom" />
-          </div>
           <div class="manage-toolbar">
             <label class="manage-subject-field">
               科目代码
@@ -4068,7 +4049,7 @@ onMounted(() => {
           <p v-if="filteredVocab(group.items).length === 0" class="muted small">没有匹配的{{ group.label }}。</p>
           <template v-else>
             <p class="small muted">
-              共 {{ filteredVocab(group.items).length }} 条，显示前 {{ Math.min(200, filteredVocab(group.items).length) }} 条（用搜索缩小范围）。
+              共 {{ filteredVocab(group.items).length }} 条，显示前 {{ Math.min(200, filteredVocab(group.items).length) }} 条（可用「科目代码」筛选缩小范围）。
             </p>
           </template>
           <template v-for="sg in vocabGroups(filterByVocabSubject(group.items, vocabTab))" :key="sg.code || 'none'">
@@ -4155,6 +4136,51 @@ onMounted(() => {
         </div>
         </template>
       </template>
+
+        <div v-if="vocabTab === 'tts'" class="card">
+          <div class="manage-head">
+            <strong>词汇发音（音色设置 + 批量生成）</strong>
+          </div>
+          <p class="small muted">
+            词条发音用微软 Edge 在线朗读的神经语音（英式 / 美式，女声 / 男声，接近真人）。同一时间只保存一套 mp3：换音色后重置并重新生成会覆盖旧音频，不需要做两套；没生成 mp3 的词条会临时用浏览器朗读。
+            批量生成会自动跳过已经有发音的词条，只生成还没生成过（none）的词条；可以在下拉里选一个科目，只生成该科目。
+          </p>
+          <div class="manage-toolbar">
+            <label class="manage-subject-field">
+              科目
+              <select v-model="ttsSubject" class="input" :disabled="ttsBusy" @change="loadTtsSettings">
+                <option value="">全部科目</option>
+                <option v-for="opt in subjectCodeOptions" :key="opt.code" :value="opt.code">{{ opt.label ? `${opt.code} · ${opt.label}` : opt.code }}</option>
+              </select>
+            </label>
+            <button class="btn ghost" type="button" :disabled="ttsBusy" @click="loadTtsSettings">刷新统计</button>
+          </div>
+          <p class="small muted">
+            当前范围：{{ ttsSubject || '全部科目' }} · 待生成 {{ ttsPendingCount }} 条，已生成 {{ ttsStats.ready ?? 0 }} 条，生成中 {{ ttsStats.generating ?? 0 }} 条，失败 {{ ttsStats.failed ?? 0 }} 条。
+          </p>
+          <div class="form-grid">
+            <label>
+              发音音色
+              <select v-model="ttsVoiceDraft" class="input" :disabled="ttsBusy">
+                <option v-for="voice in ttsSettings.voices" :key="voice.id" :value="voice.id">{{ voice.label }}</option>
+              </select>
+            </label>
+            <label>
+              &nbsp;
+              <span class="small"><input v-model="ttsRegenerate" type="checkbox" :disabled="ttsBusy" /> 保存后重置全部已有发音（所有科目），按新音色重新生成</span>
+            </label>
+            <label>
+              &nbsp;
+              <button class="btn" type="button" :disabled="ttsBusy || !ttsVoiceDraft" @click="saveTtsVoice">保存音色</button>
+            </label>
+          </div>
+          <div class="btn-row">
+            <button class="btn primary" type="button" :disabled="ttsBusy" @click="generateAllTts">
+              {{ ttsBusy ? '生成中…' : `批量生成发音（${ttsSubject || '全部科目'}，待生成 ${ttsPendingCount}，已生成 ${ttsStats.ready ?? 0}）` }}
+            </button>
+          </div>
+          <p v-if="ttsMessage" class="small">{{ ttsMessage }}</p>
+        </div>
       </div></div>
     </template>
 
