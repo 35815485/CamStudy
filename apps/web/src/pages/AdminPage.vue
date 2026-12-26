@@ -2368,49 +2368,6 @@ function deleteCheckedBuildLos(): void {
   showToast(`已从草稿移除 ${removed} 个知识点`);
 }
 
-/** 通过所选：先保存并发布草稿，再把勾选的知识点设为通过（学生可见） */
-async function approveSelectedBuildLos(): Promise<void> {
-  const job = buildJob.value;
-  if (!job || buildCheckedLoCount.value === 0) return;
-  const codes: string[] = [];
-  buildUnits.value.forEach((unit, unitIndex) => {
-    unit.los.forEach((lo, loIndex) => {
-      if (buildCheckedLos.value[buildLosCheckedKey(unitIndex, loIndex)] && lo.code.trim()) {
-        codes.push(lo.code.trim());
-      }
-    });
-  });
-  if (codes.length === 0) {
-    showToast('勾选的知识点缺少编号，不能通过。', 'error');
-    return;
-  }
-  await withActionBusy('build-approve-selected', async () => {
-    try {
-      await api(`/admin/subjects/build/${job.id}`, { method: 'PATCH', json: buildDraftPayload() });
-      await api(`/admin/subjects/build/${job.id}/publish`, { method: 'POST' });
-      let done = 0;
-      let failed = 0;
-      for (const code of codes) {
-        const id = `lo_${job.subject_code}_${code.replace(/[^0-9a-zA-Z]/g, '_')}`;
-        try {
-          await api(`/admin/los/${id}/status`, { method: 'PATCH', json: { status: 'approved' } });
-          done += 1;
-        } catch {
-          failed += 1;
-        }
-      }
-      const detail = await api<{ job: BuildJob }>(`/admin/subjects/build/${job.id}`);
-      syncBuildForm(detail.job);
-      outlineCode.value = detail.job.subject_code;
-      await reloadOutline();
-      if (failed > 0) showToast(`已保存发布，通过 ${done} 个知识点，${failed} 个失败。`, 'error');
-      else showToast(`已保存发布，并通过 ${done} 个知识点。`);
-    } catch (e) {
-      showToast(e instanceof Error ? e.message : '通过失败', 'error');
-    }
-  });
-}
-
 function addBuildUnit(): void {
   const nextOrder = buildUnits.value.reduce((max, unit) => Math.max(max, unit.order_index ?? 0), 0) + 1;
   buildUnits.value.push({
@@ -2835,7 +2792,7 @@ async function publishBuild(): Promise<void> {
     syncBuildForm(detail.job);
     outlineCode.value = detail.job.subject_code;
     await reloadOutline();
-    message.value = `${message.value} 可在下方「管理知识点」中把新知识点设为通过。`;
+    message.value = `${message.value} 清单里的知识点已直接通过、学生可见。`;
   });
 }
 
@@ -3501,16 +3458,13 @@ onMounted(() => {
             <label>考试年份（逗号分隔）<input v-model="buildExamYears" class="input" /></label>
           </div>
           <h3>待审核清单</h3>
-          <p class="small muted">解析结果可以直接增删改；标题留空的单元或知识点会在保存时忽略。已存在的同顺序单元和同编号知识点会更新，不会重复创建。点击单元行或知识点行选中，再点上方「编辑」修改；勾选知识点前的框可多选，勾选单元前的框可整单元勾选，再点「全选」「删除所选」或「通过所选」（通过所选会先保存并发布草稿，再把勾选的知识点设为通过）。</p>
+          <p class="small muted">解析结果可以直接增删改；标题留空的单元或知识点会在保存时忽略。已存在的同顺序单元和同编号知识点会更新，不会重复创建。点击单元行或知识点行选中，再点上方「编辑」修改；勾选知识点前的框可多选，勾选单元前的框可整单元勾选，多选只用于「删除所选」。核对无误后点底部「保存并发布（卷组 + 清单）」，发布后清单里的知识点直接通过、学生可见。</p>
           <div class="btn-row">
             <button class="btn" type="button" @click="addBuildUnit">新增单元</button>
             <button class="btn" type="button" :disabled="!buildSelected" @click="addBuildLo">新增知识点</button>
             <button class="btn" type="button" :disabled="!buildSelected" @click="editBuildSelected">编辑</button>
             <button class="btn" type="button" :disabled="buildTotalLoCount === 0" @click="toggleBuildLosSelectAll">{{ buildAllLosChecked ? '取消全选' : '全选' }}</button>
             <button class="btn ghost danger" type="button" :disabled="buildCheckedLoCount === 0" @click="deleteCheckedBuildLos">删除所选（{{ buildCheckedLoCount }}）</button>
-            <button class="btn primary" type="button" :disabled="buildCheckedLoCount === 0 || isActionBusy('build-approve-selected')" @click="approveSelectedBuildLos">
-              {{ isActionBusy('build-approve-selected') ? '通过中…' : `通过所选（${buildCheckedLoCount}）` }}
-            </button>
           </div>
           <p v-if="busyFor('build-outline')" class="small card-busy" role="status">{{ busyFor('build-outline') }}</p>
           <p v-if="lastResult('build-outline')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('build-outline') }">{{ lastResult('build-outline') }}</p>
@@ -3715,7 +3669,7 @@ onMounted(() => {
         <p v-if="busyFor('build-outline')" class="small card-busy" role="status">{{ busyFor('build-outline') }}</p>
         <p v-if="lastResult('build-outline')" class="small card-result" :class="{ 'card-result-error': !resultIsOk('build-outline') }">{{ lastResult('build-outline') }}</p>
         <p class="small muted">
-          只显示已通过（approved）的知识点；待审核知识点请在「大纲知识点提取 → 待审核清单」里通过。
+          只显示已通过（approved）的知识点；新知识点在「大纲知识点提取 → 待审核清单」点「保存并发布」后直接通过。
         </p>
         <div class="build-outline-row">
           <div class="outline-top">

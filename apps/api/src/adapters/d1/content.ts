@@ -368,7 +368,7 @@ export class D1BuildRepository implements BuildRepository {
           this.db
             .prepare(
               `INSERT INTO learning_outcomes (id, unit_id, code, title_en, title_zh, tier_scope, content_stage, content_en, status)
-               VALUES (?,?,?,?,?,?,?,?, 'pending')
+               VALUES (?,?,?,?,?,?,?,?, 'approved')
                ON CONFLICT(id) DO UPDATE SET unit_id = excluded.unit_id, title_en = excluded.title_en,
                  title_zh = COALESCE(excluded.title_zh, learning_outcomes.title_zh),
                  tier_scope = COALESCE(excluded.tier_scope, learning_outcomes.tier_scope),
