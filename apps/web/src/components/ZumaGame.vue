@@ -91,10 +91,10 @@ const hoverInfo = ref<{ termId: string; kind: Kind; text: string; en: string; zh
 
 let chain: ChainBall[] = [];
 let shots: Shot[] = [];
-/** 本局已经出现过的词 id */
-let appearedTerms = new Set<string>();
-/** 本局已经击中（配对消除）过的词 id */
-let hitTerms = new Set<string>();
+/** 本局还没出场的原始单词（按范围顺序） */
+let wordQueue: WordItem[] = [];
+/** 本局打错过的词，稍后会随机中途重新加入 */
+let wrongQueue: WordItem[] = [];
 let particles: Particle[] = [];
 let popups: Popup[] = [];
 
@@ -210,30 +210,18 @@ function pointAt(s: number): { x: number; y: number } {
 
 /* ================= 球链生成与选词 ================= */
 
-function buildChain(count: number): ChainBall[] {
-  const pool = props.words.filter((w) => w.term_en.trim().length > 0 && zhOf(w).length > 0);
-  const pairs = Math.max(1, Math.floor(count / 2));
-  // 按词汇表顺序分配每一对（词用完后从头循环）
-  const need = new Map<string, number>();
-  for (let i = 0; i < pairs; i += 1) {
-    const w = pool[i % pool.length]!;
-    need.set(w.id, (need.get(w.id) ?? 0) + 1);
-  }
-  // 按词汇表顺序依次出场：英文一轮、中文一轮，避免同词相邻自动消除
-  const maxNeed = Math.max(0, ...need.values());
+/** 按给定顺序把一批单词组成球链：先英文一轮、再中文一轮，避免同词相邻自动消除 */
+function buildChainFor(words: WordItem[]): ChainBall[] {
   const out: ChainBall[] = [];
-  for (let pass = 0; pass < maxNeed; pass += 1) {
-    for (const kind of ['en', 'zh'] as Kind[]) {
-      for (const w of pool) {
-        if ((need.get(w.id) ?? 0) <= pass) continue;
-        out.push({
-          id: `c${++idSeq}`,
-          termId: w.id,
-          kind,
-          text: kind === 'en' ? w.term_en : ballZh(w),
-          s: 0,
-        });
-      }
+  for (const kind of ['en', 'zh'] as Kind[]) {
+    for (const w of words) {
+      out.push({
+        id: `c${++idSeq}`,
+        termId: w.id,
+        kind,
+        text: kind === 'en' ? w.term_en : ballZh(w),
+        s: 0,
+      });
     }
   }
   return out;
@@ -280,22 +268,50 @@ function pickLoaded(excludeTermId?: string): LoadedBall | null {
   };
   const found = pick(true) ?? pick(false);
   if (found) return found;
-  const w = pool.find((x) => x.id !== excludeTermId) ?? pool[0]!;
-  return { termId: w.id, kind: 'en', text: w.term_en };
+  // 兜底：只从当前球链里挑，避免拿到不在场上的词
+  const b = chain.find((x) => x.termId !== excludeTermId) ?? chain[0];
+  if (!b) return null;
+  const w = pool.find((x) => x.id === b.termId);
+  if (!w) return null;
+  const kind: Kind = b.kind === 'en' ? 'zh' : 'en';
+  return { termId: w.id, kind, text: kind === 'en' ? w.term_en : ballZh(w) };
 }
 
 function spawnWave(): void {
-  wave.value += 1;
   const sp = spacingPx();
   const spacingF = sp / Math.max(1, pathLen);
   const maxBalls = Math.floor((0.56 * pathLen) / sp) + 1;
-  let want = Math.min(36, 24 + (wave.value - 1) * 2, maxBalls);
+  let want = Math.min(36, 24 + Math.min(4, wave.value) * 2, maxBalls);
   want -= want % 2;
-  const count = Math.max(8, want);
-  chain = buildChain(count);
+  const maxPairs = Math.max(1, Math.floor(Math.max(8, want) / 2));
+
+  // 1) 按范围顺序取还没出场的词，每个词只出一次
+  const picked: WordItem[] = [];
+  while (picked.length < maxPairs && wordQueue.length > 0) picked.push(wordQueue.shift()!);
+
+  // 2) 打错过的词随机中途加入（每波最多 2 个，插在中间位置）
+  let injected = 0;
+  while (matchWrongAvailable(picked) && injected < 2 && picked.length < maxPairs + 2) {
+    if (wordQueue.length > 0 && Math.random() > 0.6) break;
+    const candidates = wrongQueue.filter((w) => !picked.some((p) => p.id === w.id));
+    if (candidates.length === 0) break;
+    const w = candidates[Math.floor(Math.random() * candidates.length)]!;
+    wrongQueue = wrongQueue.filter((x) => x.id !== w.id);
+    const pos = picked.length > 0 ? 1 + Math.floor(Math.random() * picked.length) : 0;
+    picked.splice(pos, 0, w);
+    injected += 1;
+  }
+  if (picked.length === 0) {
+    // 只剩打错词时，强制加入一个，避免空转
+    const w = wrongQueue.shift();
+    if (w) picked.push(w);
+  }
+  if (picked.length === 0) return;
+
+  wave.value += 1;
+  chain = buildChainFor(picked);
   chain.forEach((b, i) => {
     b.s = 0.01 + i * spacingF;
-    appearedTerms.add(b.termId);
   });
   shots = [];
   loaded.value = pickLoaded();
@@ -310,11 +326,14 @@ function spawnWave(): void {
   });
 }
 
+function matchWrongAvailable(picked: WordItem[]): boolean {
+  return wrongQueue.some((w) => !picked.some((p) => p.id === w.id));
+}
+
 /* ================= 控制 ================= */
 
 function allWordsDone(): boolean {
-  const pool = props.words.filter((w) => w.term_en.trim().length > 0 && zhOf(w).length > 0);
-  return pool.length > 0 && pool.every((w) => appearedTerms.has(w.id) && hitTerms.has(w.id));
+  return wordQueue.length === 0 && wrongQueue.length === 0;
 }
 
 function startGame(): void {
@@ -323,8 +342,8 @@ function startGame(): void {
   buildPath();
   chain = [];
   shots = [];
-  appearedTerms = new Set<string>();
-  hitTerms = new Set<string>();
+  wordQueue = props.words.filter((w) => w.term_en.trim().length > 0 && zhOf(w).length > 0);
+  wrongQueue = [];
   won.value = false;
   particles = [];
   popups = [];
@@ -439,8 +458,6 @@ function spawnBurst(x: number, y: number, kind: Kind, termId: string): void {
 
 function popPair(a: ChainBall, b: ChainBall): void {
   const r = ballRadius();
-  hitTerms.add(a.termId);
-  hitTerms.add(b.termId);
   chain = chain.filter((c) => c.id !== a.id && c.id !== b.id);
   combo.value = Math.min(9, combo.value + 1);
   comboTimer = COMBO_WINDOW;
@@ -517,7 +534,6 @@ function insertShot(shot: Shot): void {
     s: newS,
   };
   chain.splice(idx, 0, newBall);
-  appearedTerms.add(newBall.termId);
 
   // 把前面的球往前推，保持不重叠
   for (let i = idx + 1; i < chain.length; i += 1) {
@@ -533,7 +549,11 @@ function insertShot(shot: Shot): void {
   } else if (right && right.termId === newBall.termId && right.kind !== newBall.kind) {
     popPair(newBall, right);
   } else if (r > 0) {
-    // 没打中：球留在链里，链子更长了
+    // 没打中：球留在链里，链子更长了；这个词算打错，稍后随机中途重新加入
+    if (!wrongQueue.some((w) => w.id === newBall.termId)) {
+      const w = props.words.find((x) => x.id === newBall.termId);
+      if (w) wrongQueue.push(w);
+    }
     ballCount.value = chain.length;
   }
 }
@@ -613,9 +633,9 @@ function tick(dt: number): void {
       running.value = false;
       paused.value = false;
     }
-  } else if (wave.value >= 1) {
+  } else if (wave.value >= 1 || wordQueue.length > 0) {
     if (allWordsDone()) {
-      // 所有单词都出现过且都击中过：不再出新波次，本局通关
+      // 范围内的词都出过并消除，且没有待加入的打错词：本局通关
       score.value += WAVE_BONUS;
       won.value = true;
       ended.value = true;
@@ -1101,7 +1121,7 @@ function draw(ctx: CanvasRenderingContext2D): void {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#ffffff';
     ctx.font = '800 26px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText(won.value ? '通关！所有单词都击中过了' : lost.value ? '龙头碰到了炮台' : '游戏结束', w / 2, h / 2 - 22);
+    ctx.fillText(won.value ? '通关！范围内的单词都出过并消除了' : lost.value ? '龙头碰到了炮台' : '游戏结束', w / 2, h / 2 - 22);
     ctx.fillStyle = '#ffe14d';
     ctx.font = '700 18px system-ui, sans-serif';
     ctx.fillText(`得分 ${score.value} · 第 ${wave.value} 波`, w / 2, h / 2 + 14);
@@ -1222,6 +1242,8 @@ watch(
     if (!running.value && !ended.value) {
       chain = [];
       shots = [];
+      wordQueue = [];
+      wrongQueue = [];
       ballCount.value = 0;
     }
   },

@@ -2230,7 +2230,7 @@ async function restoreBuildJob(preferPending = false): Promise<void> {
     } else {
       if (!code) return;
       const data = await api<{ jobs: BuildJob[] }>(`/admin/subjects/build?code=${encodeURIComponent(code)}`);
-      job = data.jobs?.[0];
+      job = (data.jobs ?? []).find((item) => item.status !== 'published');
       if (!job) return;
     }
     buildCode.value = job.subject_code;
@@ -2787,12 +2787,21 @@ async function publishBuild(): Promise<void> {
     const data = await api<Record<string, unknown>>(`/admin/subjects/build/${job.id}/publish`, {
       method: 'POST',
     });
-    message.value = `已发布：${JSON.stringify(data)}`;
-    const detail = await api<{ job: BuildJob }>(`/admin/subjects/build/${job.id}`);
-    syncBuildForm(detail.job);
-    outlineCode.value = detail.job.subject_code;
-    await reloadOutline();
-    message.value = `${message.value} 清单里的知识点已直接通过、学生可见。`;
+    outlineCode.value = job.subject_code;
+    // 发布完成后清空任务状态与待审核清单
+    buildJob.value = null;
+    buildUnits.value = [];
+    buildCheckedLos.value = {};
+    buildCombos.value = [];
+    buildVersion.value = '';
+    buildExamYears.value = '';
+    buildText.value = '';
+    buildUnitOpen.value = {};
+    buildSelected.value = null;
+    buildEditing.value = null;
+    buildTab.value = 'status';
+    await loadOutline();
+    message.value = `已发布：${JSON.stringify(data)} 清单里的知识点已直接通过、学生可见。`;
   });
 }
 

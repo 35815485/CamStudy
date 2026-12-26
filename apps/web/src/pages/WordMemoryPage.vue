@@ -257,7 +257,13 @@ const memTiles = ref<MemTile[]>([]);
 const matchBursts = ref<MatchBurst[]>([]);
 const matchBoardEl = ref<HTMLElement | null>(null);
 const matchHover = ref<{ en: string; zh: string; x: number; below: boolean } | null>(null);
-let matchOrderIdx = 0;
+/** 本局还没出场的原始单词（按范围顺序） */
+let matchQueue: WordItem[] = [];
+/** 本局配错过的词，稍后随机中途重新加入 */
+let matchWrong: WordItem[] = [];
+let matchLayerNo = 0;
+let matchTileSeq = 0;
+let matchWrongTimer: ReturnType<typeof setTimeout> | undefined;
 let burstSeq = 0;
 const memFirst = ref<string | null>(null);
 const memTries = ref(0);
@@ -269,7 +275,6 @@ let memLock = false;
 let memTimer: number | undefined;
 let memAutoTimer: ReturnType<typeof setTimeout> | undefined;
 const MATCH_NEW_MS = 7000;
-const MATCH_MAX_LAYERS = 8;
 
 function stopMemTimer(): void {
   if (memTimer !== undefined) {
@@ -283,6 +288,10 @@ function clearMatchAutoTimer(): void {
     clearTimeout(memAutoTimer);
     memAutoTimer = undefined;
   }
+  if (matchWrongTimer) {
+    clearTimeout(matchWrongTimer);
+    matchWrongTimer = undefined;
+  }
 }
 
 function freeMatchSlots(): number[] {
@@ -292,34 +301,25 @@ function freeMatchSlots(): number[] {
   return shuffle(free);
 }
 
-function seedMatchBatch(layerIndex: number): void {
-  // 清掉上一轮已经消掉的牌，只保留还在场上的牌（位置不变）
-  memTiles.value = memTiles.value.filter((t) => !t.gone);
-  const free = freeMatchSlots();
-  const pairCount = Math.min(MEMORY_PAIRS, Math.floor(free.length / 2), activeWords.value.length);
-  if (pairCount <= 0) return;
-  // 按词汇表顺序取词（循环使用范围里的词，每批不重复）
-  const pool = activeWords.value;
-  const picked: WordItem[] = [];
-  let guard = 0;
-  while (picked.length < pairCount && guard < pool.length * 2) {
-    const cand = pool[matchOrderIdx % pool.length]!;
-    matchOrderIdx += 1;
-    guard += 1;
-    if (!picked.some((p) => p.id === cand.id)) picked.push(cand);
-  }
+function hasPendingMatchWords(): boolean {
+  return matchQueue.length > 0 || matchWrong.length > 0;
+}
+
+function appendMatchTiles(picked: WordItem[], free: number[], layerIndex: number): void {
   const tiles: MemTile[] = [];
   let cursor = 0;
   for (const word of picked) {
     const enSlot = free[cursor++]!;
     const zhSlot = free[cursor++]!;
+    matchTileSeq += 1;
     tiles.push({
-      key: `${word.id}-en-${Date.now()}-${layerIndex}`,
+      key: `${word.id}-en-${matchTileSeq}-${layerIndex}`,
       termId: word.id, kind: 'en', text: word.term_en,
       word, selected: false, wrong: false, gone: false, layer: layerIndex, slot: enSlot,
     });
+    matchTileSeq += 1;
     tiles.push({
-      key: `${word.id}-zh-${Date.now()}-${layerIndex}`,
+      key: `${word.id}-zh-${matchTileSeq}-${layerIndex}`,
       termId: word.id, kind: 'zh', text: shortZhOf(word),
       word, selected: false, wrong: false, gone: false, layer: layerIndex, slot: zhSlot,
     });
@@ -328,17 +328,103 @@ function seedMatchBatch(layerIndex: number): void {
   memPairsTotal.value += picked.length;
 }
 
+function seedMatchBatch(layerIndex: number): void {
+  // 清掉上一轮已经消掉的牌，只保留还在场上的牌（位置不变）
+  memTiles.value = memTiles.value.filter((t) => !t.gone);
+  const free = freeMatchSlots();
+  const pairCount = Math.min(MEMORY_PAIRS, Math.floor(free.length / 2));
+  if (pairCount <= 0) return;
+  // 按范围顺序取词，每个词只出一次；配错过的词随机中途加入
+  const picked: WordItem[] = [];
+  let injected = 0;
+  while (picked.length < pairCount) {
+    const canInject = matchWrong.length > 0
+      && injected < 2
+      && picked.length > 0
+      && Math.random() < 0.35;
+    if (canInject) {
+      const idx = Math.floor(Math.random() * matchWrong.length);
+      const w = matchWrong.splice(idx, 1)[0]!;
+      if (!picked.some((p) => p.id === w.id)) {
+        picked.push(w);
+        injected += 1;
+        continue;
+      }
+      matchWrong.push(w);
+    }
+    if (matchQueue.length > 0) {
+      picked.push(matchQueue.shift()!);
+      continue;
+    }
+    if (matchWrong.length > 0) {
+      const idx = Math.floor(Math.random() * matchWrong.length);
+      picked.push(matchWrong.splice(idx, 1)[0]!);
+      continue;
+    }
+    break;
+  }
+  if (picked.length === 0) return;
+  appendMatchTiles(picked, free, layerIndex);
+}
+
+/** 配错时：把错的词放进待加入队列，稍后随机中途插回来 */
+function markMatchWrong(word: WordItem): void {
+  if (!matchWrong.some((w) => w.id === word.id)) matchWrong.push(word);
+}
+
+function scheduleWrongInject(): void {
+  if (matchWrongTimer || memWon.value) return;
+  const delay = 1500 + Math.random() * 2000;
+  matchWrongTimer = setTimeout(() => {
+    matchWrongTimer = undefined;
+    if (!matchRunning.value || matchPaused.value || memWon.value) return;
+    if (matchWrong.length > 0) {
+      const free = freeMatchSlots();
+      if (free.length >= 2) {
+        const idx = Math.floor(Math.random() * matchWrong.length);
+        const w = matchWrong.splice(idx, 1)[0]!;
+        matchLayerNo += 1;
+        appendMatchTiles([w], free.slice(0, 2), matchLayerNo);
+      }
+    }
+    if (matchWrong.length > 0) scheduleWrongInject();
+  }, delay);
+}
+
 function refillMatch(): void {
-  if (memWon.value) return;
-  if (memLayer.value >= MATCH_MAX_LAYERS) {
-    // 层数上限：不再新增，只保留已消除进度提示；不结束游戏
+  if (memWon.value || !matchRunning.value || matchPaused.value) return;
+  if (!hasPendingMatchWords()) return;
+  if (freeMatchSlots().length >= 2) {
+    matchLayerNo += 1;
+    seedMatchBatch(matchLayerNo);
+  }
+  if (hasPendingMatchWords()) {
+    memAutoTimer = setTimeout(() => {
+      refillMatch();
+    }, MATCH_NEW_MS);
+  }
+}
+
+/** 牌面空了：还有待出的词就继续出，全部出完并消除才算通关 */
+function checkMatchWin(): void {
+  if (memWon.value || !matchRunning.value) return;
+  const live = memTiles.value.filter((t) => !t.gone).length;
+  if (live > 0) return;
+  if (hasPendingMatchWords()) {
+    const free = freeMatchSlots();
+    if (free.length >= 2) {
+      matchLayerNo += 1;
+      seedMatchBatch(matchLayerNo);
+    }
     return;
   }
-  seedMatchBatch(memLayer.value + 1);
-  memAutoTimer = setTimeout(() => {
-    refillMatch();
-  }, MATCH_NEW_MS);
+  if (memPairsTotal.value > 0 && memPairsDone.value >= memPairsTotal.value) {
+    memWon.value = true;
+    clearMatchAutoTimer();
+    stopMemTimer();
+  }
 }
+
 
 function startMemory(): void {
   clearMatchAutoTimer();
@@ -350,7 +436,10 @@ function startMemory(): void {
   matchBursts.value = [];
   memFirst.value = null;
   matchHover.value = null;
-  matchOrderIdx = 0;
+  matchQueue = [...activeWords.value];
+  matchWrong = [];
+  matchLayerNo = 0;
+  matchTileSeq = 0;
   memTries.value = 0;
   memPairsTotal.value = 0;
   memPairsDone.value = 0;
@@ -367,10 +456,13 @@ function startMemory(): void {
   memTimer = window.setInterval(() => {
     memSeconds.value += 1;
   }, 1000);
-  seedMatchBatch(1);
-  memAutoTimer = setTimeout(() => {
-    refillMatch();
-  }, MATCH_NEW_MS);
+  matchLayerNo = 1;
+  seedMatchBatch(matchLayerNo);
+  if (hasPendingMatchWords()) {
+    memAutoTimer = setTimeout(() => {
+      refillMatch();
+    }, MATCH_NEW_MS);
+  }
 }
 
 function pauseMatch(): void {
@@ -382,9 +474,12 @@ function pauseMatch(): void {
 function resumeMatch(): void {
   if (!matchRunning.value || !matchPaused.value || memWon.value) return;
   matchPaused.value = false;
-  memAutoTimer = setTimeout(() => {
-    refillMatch();
-  }, MATCH_NEW_MS);
+  if (hasPendingMatchWords()) {
+    memAutoTimer = setTimeout(() => {
+      refillMatch();
+    }, MATCH_NEW_MS);
+  }
+  if (matchWrong.length > 0) scheduleWrongInject();
 }
 
 function endMatch(): void {
@@ -392,6 +487,8 @@ function endMatch(): void {
   matchPaused.value = false;
   clearMatchAutoTimer();
   stopMemTimer();
+  matchQueue = [];
+  matchWrong = [];
   memTiles.value = [];
   matchBursts.value = [];
   memFirst.value = null;
@@ -487,14 +584,13 @@ function clickTile(slot: number): void {
     );
     memFirst.value = null;
     memPairsDone.value += 1;
-    if (memPairsDone.value >= memPairsTotal.value) {
-      memWon.value = true;
-      clearMatchAutoTimer();
-      stopMemTimer();
-    }
+    checkMatchWin();
     return;
   }
-  // 配对失败：抖动提示后取消选择
+  // 配对失败：抖动提示后取消选择；这两个词算打错，稍后随机中途重新加入
+  markMatchWrong(first.word);
+  markMatchWrong(tile.word);
+  scheduleWrongInject();
   memLock = true;
   const wrongKeys = new Set([first.key, tile.key]);
   memTiles.value = memTiles.value.map((item) =>
@@ -529,7 +625,8 @@ const memTimeLabel = computed(() => {
 
 const memLayer = computed(() => {
   // 层数 = 已刷新批次数（每次新组合向上升一层）
-  return memTiles.value.reduce((max, t) => Math.max(max, t.layer), 0) || 1;
+  const maxTileLayer = memTiles.value.reduce((max, t) => Math.max(max, t.layer), 0);
+  return Math.max(maxTileLayer, matchLayerNo) || 1;
 });
 
 function memTileClass(tile: MemTile): Record<string, boolean> {
@@ -552,6 +649,8 @@ function memTileStyle(tile: MemTile): Record<string, string> {
 function resetGames(): void {
   stopMemTimer();
   clearMatchAutoTimer();
+  matchQueue = [];
+  matchWrong = [];
   matchRunning.value = false;
   matchPaused.value = false;
   memTiles.value = [];
