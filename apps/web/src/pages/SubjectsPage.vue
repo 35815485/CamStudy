@@ -75,6 +75,17 @@ interface QuestionItem {
   status: string;
 }
 
+interface LoMappingItem {
+  id: string;
+  source_name: string;
+  source_locator: string;
+  source_title: string | null;
+  source_url: string | null;
+  match_type: 'exact' | 'partial' | 'extension';
+  confidence: number;
+  note: string | null;
+}
+
 const subjects = ref<SubjectDto[]>([]);
 const keyword = ref('');
 const selectedCode = ref('');
@@ -82,6 +93,7 @@ const detail = ref<SubjectDetail | null>(null);
 const syllabus = ref<SyllabusPayload | null>(null);
 const activeLo = ref<{ id: string; code: string; title_en: string; title_zh: string | null; content_en: string | null; content_zh: string | null; tier_scope: string | null; status: string } | null>(null);
 const loQuestions = ref<QuestionItem[]>([]);
+const loMappings = ref<LoMappingItem[]>([]);
 const loading = ref(false);
 const error = ref('');
 /** 右侧三个卡片：默认折叠 */
@@ -122,6 +134,7 @@ async function selectSubject(code: string): Promise<void> {
   selectedCode.value = code;
   activeLo.value = null;
   loQuestions.value = [];
+  loMappings.value = [];
 
   expandedUnits.value = {};
   try {
@@ -154,17 +167,20 @@ async function openLo(lo: LoItem): Promise<void> {
   if (activeLo.value?.id === lo.id) {
     activeLo.value = null;
     loQuestions.value = [];
+    loMappings.value = [];
     return;
   }
   loadingLoId.value = lo.id;
   error.value = '';
   try {
-    const [loData, questionData] = await Promise.all([
+    const [loData, questionData, mappingData] = await Promise.all([
       api<{ lo: typeof activeLo.value }>(`/los/${lo.id}`),
       api<{ questions: QuestionItem[] }>(`/los/${lo.id}/questions`),
+      api<{ mappings: LoMappingItem[] }>(`/knowledge/mappings?lo_id=${encodeURIComponent(lo.id)}&limit=50`),
     ]);
     activeLo.value = loData.lo;
     loQuestions.value = questionData.questions ?? [];
+    loMappings.value = mappingData.mappings ?? [];
   } catch (e) {
     error.value = e instanceof Error ? e.message : '知识点加载失败';
   } finally {
@@ -317,6 +333,21 @@ onMounted(() => {
                     <p v-if="!activeLo.content_en && !activeLo.content_zh" class="small muted">该知识点暂无正文。</p>
                     <p class="small muted">点英文里的高亮术语可看释义并发音（mp3 优先，缺失时用 en-GB 朗读）。点「朗读整句」读整段英文。</p>
 
+                    <div v-if="loMappings.length" class="lo-mappings">
+                      <h3>国内知识点对比（补充学习资料）</h3>
+                      <div v-for="m in loMappings" :key="m.id" class="mapping-item">
+                        <div class="mapping-head">
+                          <span class="badge soft">{{ m.source_name }}</span>
+                          <span v-if="m.source_locator" class="small muted">{{ m.source_locator }}</span>
+                        </div>
+                        <div v-if="m.source_title" class="mapping-title">{{ m.source_title }}</div>
+                        <div v-if="m.source_url" class="mapping-link">
+                          <a :href="m.source_url" target="_blank" rel="noopener noreferrer">打开补充资料 ↗</a>
+                        </div>
+                        <p v-if="m.note" class="small muted">备注：{{ m.note }}</p>
+                      </div>
+                    </div>
+
                     <h3>关联题目（{{ loQuestions.length }}）</h3>
                     <p v-if="loQuestions.length === 0" class="muted small">该知识点暂无已审核题目。</p>
                     <div v-for="question in loQuestions" :key="question.id" class="question-preview highlight-zone">
@@ -446,5 +477,41 @@ onMounted(() => {
   color: var(--brand);
   text-decoration: underline;
   cursor: pointer;
+}
+
+.lo-mappings {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  background: #f8fafc;
+}
+
+.mapping-item {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+.mapping-item:first-of-type {
+  border-top: none;
+  padding-top: 0;
+}
+
+.mapping-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.mapping-title {
+  margin-top: 4px;
+  font-weight: 600;
+}
+
+.mapping-link {
+  margin-top: 4px;
+  font-size: 0.9rem;
 }
 </style>
